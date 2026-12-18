@@ -43,7 +43,7 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 |---|---|
 | Tenant call | Live. Mazed video room, Percept 1 sees and talks |
 | Tool calls | Live. The Mazed agent calls our MCP tools over HTTPS |
-| Case and plan | Live. The agent classifies the case on the call, the company rules check that classification, and the plan follows from the result and the building file |
+| Case and plan | Live. The agent classifies the case on the call, the company rules check it and win where they match, and the plan follows from the result and the building file |
 | Case state and dashboard | Live. In-memory store, pushed to the board by server-sent events |
 | Plumber call | A real phone call through Mazed when the Mazed key is set. Without it, the board asks for the Mazed console button, and offline our `/plumber` page with a scripted plumber stands in |
 | Texts and emails | Simulated. They appear on the board, nothing is sent |
@@ -64,7 +64,7 @@ The voice agent decides which tool to call. Our backend runs the tool and enforc
 | `draft_owner_email` | Drafts the owner update, held for Approve |
 | `draft_insurance_report` | Drafts the damage report, held for Approve |
 | `check_case_status` | Tells the agent the arrival time once the plumber has confirmed it |
-| `end_call` | Ends the call after the goodbye and runs any step still open. A call with no tool use for 60 seconds ends the same way, unless its plumber call is still open |
+| `end_call` | Ends the call after the goodbye and runs any step still open. A call with no tool use for 3 minutes ends the same way, but never before its case is open and never while its plumber call is open |
 
 If the agent skips a planned step, the autopilot runs it 30 seconds after the case opened or when the call ends. Every step is logged with its time and reason.
 
@@ -72,7 +72,8 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 
 - **Safety steps come only from the building file.** Safety codes come from a fixed list, and the backend turns them into text with the valve location from `demo-data.json`. The agent never reads out a location, a price or an arrival time that is not in a tool result.
 - **Nothing reaches the owner or the insurer without one click.** Both drafts stay in "waiting for approval" until the manager clicks Approve on the dashboard.
-- **The rules check the agent.** The agent's classification must use the fixed lists, only five categories can be emergencies, gas always is, and a fraud attempt never gets a contractor. If the rules see a different category or emergency level than the agent, the case gets a "Manager review" badge and the timeline says "Rules disagree".
+- **The company rules win.** Where a rule matches what the caller said, its classification stands. If the agent said something else, the case gets a "Manager review" badge and the timeline says "Rules overruled the agent". Where no rule matches, the agent decides within the fixed lists: only five categories can be emergencies, gas always is, and a fraud attempt never gets a contractor.
+- **Danger to people reaches the manager at once.** Gas or a break-in alerts the manager right away, not only in the morning summary.
 - **Owner limits are respected.** Costs above the owner's limit in the building file go to the owner as a draft, never as a decision.
 - **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
