@@ -53,7 +53,7 @@ export function createApp(config) {
   }
 
   const routes = [
-    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), tenantModel: config.tenantModel, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
+    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), tenantModel: config.tenantModel, room: config.mazedRoom, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],

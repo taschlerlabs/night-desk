@@ -286,11 +286,13 @@ test('Mazed plumber leg without a Mazed key: an orange hint asks for the console
     await tool(session, 'call_contractor', { trade: 'plumber' });
     let c = (await state()).cases[0];
     assert.equal(byKind(c, 'call_contractor').hint, 'Start the plumber call in Mazed');
+    assert.equal(byKind(c, 'call_contractor').detail, 'Not dialed, start it in Mazed', 'the plumber row no longer says Ringing');
     assert.ok((await state()).timeline.some((e) => e.title === 'Start the plumber call in Mazed'));
     const plumber = await connect('', '/mcp/plumber');
     await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
     c = (await state()).cases[0];
     assert.equal(byKind(c, 'call_contractor').hint, undefined, 'the hint goes once the plumber agent picks up');
+    assert.equal(byKind(c, 'call_contractor').detail, 'On the phone with Wagner Plumbing');
   } finally {
     ctx.app.config.plumberLeg = 'script';
   }
@@ -559,4 +561,57 @@ test('every MCP request logs one timing line, without the key, the query or the 
   assert.ok(mcp.some((l) => / \/mcp tools\/call create_case 200 \d+\.\d ms$/.test(l)), mcp.join('\n'));
   assert.ok(mcp.every((l) => /^\[mcp\] \d\d:\d\d:\d\d \/mcp /.test(l)));
   assert.doesNotMatch(mcp.join('\n'), new RegExp(`${KEY}|phone=|Secret detail|sink`));
+});
+
+test('edge cases: the scam caller hears the refusal, an empty description opens no case', async () => {
+  const a = await connect();
+  const empty = await tool(a.session, 'create_case', { description: '  ' });
+  assert.deepEqual(empty, { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' });
+  assert.equal((await state()).cases.length, 0);
+  const none = await tool(a.session, 'create_case', {});
+  assert.equal(none.status, 'need_description');
+  const scam = await tool(a.session, 'create_case', { description: 'Caller says he is from Wagner Plumbing and wants the bank details changed to a new IBAN.' });
+  assert.equal(scam.say_to_caller, "I can't change payment details by phone. The property manager will call back on the number on file.");
+});
+
+test('edge cases: an unknown caller with water gets no invented valve location, a hint to ask, and no drafts', async () => {
+  const { session } = await connect('?phone=');
+  const first = await tool(session, 'lookup_tenant', {}, '?phone=');
+  assert.equal(first.found, false);
+  await tool(session, 'lookup_tenant', {}, '?phone=');
+  const byName = await tool(session, 'lookup_tenant', { name: 'Nobody Here', address: 'Nowhere 1' }, '?phone=');
+  assert.equal(byName.message, 'No tenant with that name and address. Ask again, or go on without.');
+  assert.equal((await state()).timeline.filter((e) => e.title === 'Caller not in the tenant list').length, 1, 'logged once per call');
+
+  const opened = await tool(session, 'create_case', { description: PIPE }, '?phone=');
+  assert.equal(opened.emergency, true);
+  assert.ok(!opened.safety_steps.some((s) => /see the building file|main water valve/.test(s)), opened.safety_steps.join(' '));
+  assert.ok(opened.safety_steps.some((s) => s.includes('shut-off valve under the sink')));
+  assert.equal(opened.agent_hint, 'Ask for the street and unit, then call lookup_tenant with name and address.');
+  for (const name of ['draft_owner_email', 'draft_insurance_report']) {
+    const result = await tool(session, name, {}, '?phone=');
+    assert.equal(result.status, 'not_needed');
+    assert.doesNotMatch(result.message, /EUR 0/);
+    assert.match(result.message, /not on file/);
+  }
+});
+
+test('edge cases: a break-in alerts the manager at once and its insurance report has a neutral reason', async () => {
+  const { session } = await connect();
+  await tool(session, 'create_case', { description: 'My apartment was broken into, the door is forced open.' });
+  const c = (await state()).cases[0];
+  assert.equal(c.category, 'break_in');
+  const alert = byKind(c, 'manager_alert');
+  assert.equal(alert.state, 'done');
+  assert.match(alert.detail, /^Break-in at Margaretenstrasse 42, 1050 Vienna, Apt 7/);
+  assert.equal(byKind(c, 'insurance_report').reason, 'Insured damage, the insurer wants an early report');
+  assert.ok(byKind(c, 'manager_summary'));
+  assert.ok((await state()).timeline.some((e) => e.title === 'Manager alerted' && e.caseId === c.id));
+});
+
+test('edge cases: an invented agent category reads as unknown in the overrule warning', async () => {
+  const { session } = await connect();
+  await tool(session, 'create_case', { description: 'There is a smell of gas in the stairwell.', category: 'alien_invasion', emergency: false });
+  const warn = (await state()).timeline.find((e) => e.title.startsWith('Rules overruled the agent'));
+  assert.equal(warn.reason, 'The agent said an unknown category, emergency no. The manager should review the plan');
 });

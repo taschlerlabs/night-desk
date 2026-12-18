@@ -112,6 +112,8 @@ test('backup: locked out calls the locksmith and warns about the cost', async ()
   assert.match(byKind(caseRecord, 'notify_tenant').message.body, /will be with you at about \d\d:\d\d, in around 25 minutes/);
   assert.equal(byKind(caseRecord, 'owner_email'), undefined, 'no owner email, the tenant pays');
   assert.ok(tenantCall.transcript.some((l) => l.role === 'agent' && l.text.startsWith('Good evening')));
+  const { body: after } = await get(ctx.base, '/api/state');
+  assert.ok(after.timeline.some((e) => e.reason === 'Scripted locksmith (replay)'), 'the scripted contractor is named by its trade');
 });
 
 test('backup: the scam call is refused and flagged, nothing is called or sent', async () => {

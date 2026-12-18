@@ -222,8 +222,11 @@ const SAFETY_TEXT = {
 };
 
 // Safety steps only ever come from this table and the building file, never from a model.
+// Without a known building there is no valve location, so that step is left out instead of guessed.
 export function safetySteps(codes, building) {
-  return codes.filter((code) => SAFETY_TEXT[code]).map((code) => SAFETY_TEXT[code](building || { main_water_valve: 'see the building file' }));
+  return codes
+    .filter((code) => SAFETY_TEXT[code] && (code !== 'close_main_valve' || building?.main_water_valve))
+    .map((code) => SAFETY_TEXT[code](building));
 }
 
 // The rough cost the owner sees, from the contractor's own rates. Shown as an estimate everywhere.

@@ -42,6 +42,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
     // The live model that takes the tenant's video call in Mazed, as the board names it.
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
+    // The Mazed room the tenant's video call runs in, as the board names it.
+    mazedRoom: env.NIGHTDESK_MAZED_ROOM || 'night-desk-vision',
     // The reasoning model behind the Mazed agent, which classifies the case on the call.
     reasoningModel: env.NIGHTDESK_REASONING_MODEL || 'Grok 4.5',
     // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up. Never before a case is open.

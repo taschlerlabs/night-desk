@@ -1,5 +1,5 @@
 import { classifyCase } from './classify.js';
-import { buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
+import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
 import * as text from './messages.js';
 import { etaSystemMessage } from './prompts.js';
 
@@ -42,8 +42,11 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const tenant = directory.findTenantByPhone(phone || call?.from) || (name ? directory.findTenantByName(name, address) : null);
     if (!tenant) {
-      store.log({ kind: 'case', title: 'Caller not in the tenant list', detail: phone || call?.from, callId: ctx.callId });
-      return { found: false, message: 'No tenant with this number. Ask for name and address, then call lookup_tenant again.' };
+      // Logged once per call, however often the agent asks again.
+      if (!call?.notFoundLogged) store.log({ kind: 'case', title: 'Caller not in the tenant list', detail: phone || call?.from, callId: ctx.callId });
+      if (call) call.notFoundLogged = true;
+      const byName = Boolean(name || address);
+      return { found: false, message: byName ? 'No tenant with that name and address. Ask again, or go on without.' : 'No tenant with this number. Ask for name and address, then call lookup_tenant again.' };
     }
     if (call) {
       call.tenantId = tenant.id;
@@ -66,7 +69,7 @@ export function createOrchestrator({ config, store, directory }) {
       result.reasoning = 'No company rule matched, the agent judged it from the call';
     }
     const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
-    const said = `${categoryLabel(raw.category)}, emergency ${raw.emergency === undefined ? 'not given' : raw.emergency ? 'yes' : 'no'}`;
+    const said = `${CATEGORIES.includes(raw.category) ? categoryLabel(raw.category) : 'an unknown category'}, emergency ${raw.emergency === undefined ? 'not given' : raw.emergency ? 'yes' : 'no'}`;
     return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : "the agent's choice was overruled", overruled, said };
   }
 
@@ -94,6 +97,7 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const existing = caseOf(ctx);
     if (existing) return agentView(existing);
+    if (!String(description ?? '').trim()) return { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' };
 
     // create_case identifies the caller itself when nobody asked yet, so a Mazed agent needs one tool step, not two.
     if (call && !call.tenantId && !(call.tools || []).some((t) => t.name === 'lookup_tenant')) lookupTenant({ phone: args.phone }, ctx);
@@ -270,6 +274,8 @@ export function createOrchestrator({ config, store, directory }) {
       // A Mazed call's plan already runs, so only what is still open for the agent is listed, usually nothing.
       // The arrival text goes out by itself once the contractor confirms, so it is never the agent's step.
       next_actions: (mazed ? steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)) : steps).map((a) => a.kind),
+      // For the agent, not to be read out: without a known building there is no valve location or contractor yet.
+      ...(!caseRecord.buildingId && !fraud ? { agent_hint: 'Ask for the street and unit, then call lookup_tenant with name and address.' } : {}),
       contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
       cost_warning: caseRecord.tenantPays && caseRecord.contractor ? `Callout EUR ${caseRecord.contractor.callout} and EUR ${caseRecord.contractor.hourly} per hour, paid by the tenant` : null,
       ticket_due: caseRecord.ticketDue ? caseRecord.ticketDue.en : null,
@@ -302,7 +308,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (action.state !== 'planned') return { status: action.state, contractor: caseRecord.contractor.company, detail: action.detail };
     const call = calls.ringContractor({ caseId: caseRecord.id, contractorId: caseRecord.contractorId, scenario: caseRecord.scenario, scripted: caseRecord.scripted });
     caseRecord.callIds.push(call.id);
-    setAction(caseRecord, action, 'running', { detail: 'Ringing', callId: call.id, by });
+    setAction(caseRecord, action, 'running', { detail: action.hint ? 'Not dialed, start it in Mazed' : 'Ringing', callId: call.id, by });
     const cost = actionOf(caseRecord, 'cost_warning');
     if (cost?.state === 'planned') notifyTenant({ kind: 'cost_warning' }, { caseId: caseRecord.id }, by);
     return {
@@ -355,6 +361,7 @@ export function createOrchestrator({ config, store, directory }) {
 
   function draft(kind, ctx, by = 'agent') {
     const caseRecord = caseOf(ctx);
+    if (!caseRecord?.buildingId) return { status: 'not_needed', message: 'The caller is not on file, so there is no building, owner or insurer to write to yet.' };
     const action = actionOf(caseRecord, kind);
     if (!action) {
       const why = kind === 'owner_email' ? `The estimate is not above the owner's limit of EUR ${caseRecord?.ownerLimit}.` : 'No insurance report is needed for this case.';
@@ -506,7 +513,10 @@ export function createOrchestrator({ config, store, directory }) {
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) delete action.hint;
     if (action?.state === 'running') setAction(caseRecord, action, 'running', { detail: `On the phone with ${caseRecord.contractor.company}` });
-    log(caseRecord, { kind: 'call', title: `${who(caseRecord)} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the plumber line', callId: call.id });
+    // A script speaks the contractor's lines on auto-answer, and always without an xAI key: the board says so.
+    const scripted = call.answeredBy === 'script' || (config.mock && call.answeredBy !== 'mazed');
+    const reason = scripted ? `Scripted ${caseRecord.contractor.trade || 'contractor'} (replay)` : { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the contractor line';
+    log(caseRecord, { kind: 'call', title: `${who(caseRecord)} picked up`, reason, callId: call.id });
   }
 
   function onContractorMissed(call) {
@@ -537,6 +547,7 @@ export function createOrchestrator({ config, store, directory }) {
     const who = lookupTenant({ phone }, { callId: call.id });
     const result = await createCase({ description: summary || transcript || '', caller_language: language }, { callId: call.id });
     const caseRecord = store.getCase(result.case_id);
+    if (!caseRecord) return { ...result, tenant: who.found ? who : null };
     runRemaining(caseRecord, 'Reported by webhook, nobody on our line');
     managerSummary(caseRecord);
     return { ...result, tenant: who.found ? who : null };
