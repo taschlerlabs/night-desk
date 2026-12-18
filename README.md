@@ -23,14 +23,14 @@ The dashboard shows all of it live, with the time and the reason for every step.
 
 ![Both drafts approved with one click, case closed](docs/img/dashboard-closed.png)
 
-The screenshots come from the scripted run, so the case card says "Classified by the company rules".
+The screenshots come from the scripted run, so the case card says "Classified by the company rules". On a live Mazed call it says "Classified on the call by the agent (Grok 4.5 reasoning on Mazed), checked against company rules".
 
 ## Who does what on the call
 
 | Model | Role |
 |---|---|
 | **Percept 1**, Mazed's own model | Carries the tenant's video call. It sees the caller's camera and talks with him |
-| **Grok 4.5** | The reasoning model on Mazed. It decides what happens next, picks the tools and fills their arguments |
+| **Grok 4.5** | The reasoning model on Mazed. It classifies the case on the call, decides what happens next, picks the tools and fills their arguments |
 | **Grok Voice 3.0** | Carries the plumber call, a real phone call placed through Mazed |
 
 Mazed runs both conversations: the video room, the phone call, turn-taking and interruptions. Its agents reach our backend as a custom MCP server and choose the tools themselves. Agent instructions and the exact Mazed setup are in [docs/mazed-connection.md](docs/mazed-connection.md).
@@ -43,7 +43,7 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 |---|---|
 | Tenant call | Live. Mazed video room, Percept 1 sees and talks |
 | Tool calls | Live. The Mazed agent calls our MCP tools over HTTPS |
-| Case and plan | Live. The company rules decide category, safety steps and plan from what the caller said and the building file |
+| Case and plan | Live. The agent classifies the case on the call, the company rules check that classification, and the plan follows from the result and the building file |
 | Case state and dashboard | Live. In-memory store, pushed to the board by server-sent events |
 | Plumber call | A real phone call through Mazed when the Mazed key is set. Without it, the board asks for the Mazed console button, and offline our `/plumber` page with a scripted plumber stands in |
 | Texts and emails | Simulated. They appear on the board, nothing is sent |
@@ -56,7 +56,7 @@ The voice agent decides which tool to call. Our backend runs the tool and enforc
 | Tool | What happens |
 |---|---|
 | `lookup_tenant` | Finds the caller, the unit and the building file |
-| `create_case` | Opens the case and returns the plan: category, emergency or not, safety steps, next actions, cost warning, ticket date |
+| `create_case` | Opens the case with the agent's own classification (category, emergency, urgency, safety codes, trade, other units affected), checked by the company rules. Returns the plan: safety steps, next actions, cost warning, ticket date |
 | `log_observation` | Writes what the agent sees on the caller's camera to the board as "Seen on camera" |
 | `call_contractor` | Phones the right trade (plumber, electrician, locksmith) and gets an arrival time |
 | `notify_tenant` | Texts the caller the arrival time, a cost warning or the ticket date |
@@ -72,6 +72,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 
 - **Safety steps come only from the building file.** Safety codes come from a fixed list, and the backend turns them into text with the valve location from `demo-data.json`. The agent never reads out a location, a price or an arrival time that is not in a tool result.
 - **Nothing reaches the owner or the insurer without one click.** Both drafts stay in "waiting for approval" until the manager clicks Approve on the dashboard.
+- **The rules check the agent.** The agent's classification must use the fixed lists, only five categories can be emergencies, gas always is, and a fraud attempt never gets a contractor. If the rules see a different category or emergency level than the agent, the case gets a "Manager review" badge and the timeline says "Rules disagree".
 - **Owner limits are respected.** Costs above the owner's limit in the building file go to the owner as a draft, never as a decision.
 - **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
