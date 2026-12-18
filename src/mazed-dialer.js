@@ -51,7 +51,7 @@ export function createMazedDialer({ config, store }) {
     return { ok: false, error: reason };
   }
 
-  // After a dial: GET {MAZED_API_URL}/calls/{id} every mazedPollMs (10 s timeout each) for at most mazedPollMaxMs,
+  // After a dial: GET {MAZED_API_URL}/calls/{id} every mazedPollMs (5 s timeout each) for at most mazedPollMaxMs,
   // until Mazed reports the call over or isOver() says our side already ended it. Never logs the key.
   function watch(callId, { isOver, onEnd }) {
     if (!callId) return null;
@@ -69,7 +69,7 @@ export function createMazedDialer({ config, store }) {
         const res = await fetch(`${callsUrl()}/${encodeURIComponent(callId)}`, {
           headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
           redirect: 'error',
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(5000),
         });
         const reply = res.ok ? await res.json().catch(() => null) : null;
         const raw = reply && typeof reply === 'object' ? reply.status ?? reply.state ?? reply.call?.status ?? reply.data?.status : null;

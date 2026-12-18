@@ -62,7 +62,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     // A Mazed plumber call with no tool use for this long is over, Mazed sends no end for it.
     mazedPlumberIdleEndMs: num(env.NIGHTDESK_MAZED_PLUMBER_IDLE_END_MS, 75000),
     // After a dial, GET {MAZED_API_URL}/calls/{id} this often, for at most this long, until Mazed reports the call over.
-    mazedPollMs: num(env.NIGHTDESK_MAZED_POLL_MS, 10000),
+    // At most 5 s, so the arrival read from the ended call's transcript lands within 10 s of the hang-up.
+    mazedPollMs: Math.min(num(env.NIGHTDESK_MAZED_POLL_MS, 4000) || 4000, 5000),
     mazedPollMaxMs: num(env.NIGHTDESK_MAZED_POLL_MAX_MS, 15 * 60000),
     // A new MCP session that starts with create_case after this long of quiet on the caller ID's call is a new caller.
     mazedNewCallerAfterMs: num(env.NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS, 60000),

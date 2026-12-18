@@ -614,6 +614,14 @@ export function createOrchestrator({ config, store, directory }) {
     }
   }
 
+  // Mazed's transcript can arrive after our side already ended the plumber call: its minutes still count.
+  function arrivalFromTranscript(call) {
+    const caseRecord = store.getCase(call?.caseId);
+    if (!caseRecord || caseRecord.eta) return null;
+    const minutes = minutesFromTranscript(call.transcript);
+    return minutes ? confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { reason: 'Read from the plumber call transcript' }) : null;
+  }
+
   function onContractorAnswered(call) {
     const caseRecord = store.getCase(call.caseId);
     const action = actionOf(caseRecord, 'call_contractor');
@@ -669,6 +677,7 @@ export function createOrchestrator({ config, store, directory }) {
     approve,
     intake,
     onCallEnded,
+    arrivalFromTranscript,
     onContractorAnswered,
     onContractorMissed,
     clearTimers() {

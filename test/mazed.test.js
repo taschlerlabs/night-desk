@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { startApp, post, get, waitUntil, byKind } from './helpers.js';
+import { loadConfig } from '../src/config.js';
 
 // The Mazed connection: the MCP endpoint the Mazed agent calls during the call, and the webhook after it.
 const KEY = 'test-key';
@@ -986,4 +987,47 @@ test('a description-only create_case gets the category, the safety steps and the
   assert.equal(c.category, 'water_damage');
   assert.ok(c.safety.length >= 3);
   assert.equal((await state()).calls.filter((x) => x.role === 'contractor').length, 1);
+});
+
+test('the arrival from the plumber transcript lands within 10 s of the call end, also after the plumber agent hung up first', async () => {
+  const defaults = loadConfig({}, {});
+  assert.ok(defaults.mazedPollMs <= 5000, 'the default poll is at most 5 s');
+  assert.equal(loadConfig({}, { NIGHTDESK_MAZED_POLL_MS: '10000' }).mazedPollMs, 5000, 'a slower poll is capped');
+  for (const plumberHangsUpFirst of [false, true]) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    let over = false;
+    const mazed = http.createServer(async (req, res) => {
+      for await (const chunk of req) void chunk;
+      res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+      if (req.method === 'POST') return res.end(JSON.stringify({ id: 'call_end' }));
+      res.end(JSON.stringify(over ? { id: 'call_end', status: 'completed', transcript: [{ role: 'user', text: 'I can be there in 40 minutes.' }] } : { id: 'call_end', status: 'in_progress' }));
+    });
+    await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+    const saved = { ...ctx.app.config };
+    Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+    try {
+      const { session } = await connect();
+      await tool(session, 'create_case', { description: PIPE });
+      await waitUntil(async () => ctx.app.store.state.cases[0]?.actions.find((a) => a.kind === 'call_contractor')?.mazedDial === 'queued', 3000, 'the dial');
+      if (plumberHangsUpFirst) {
+        const plumber = await connect('', '/mcp/plumber');
+        await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+        await tool(plumber.session, 'end_call', {}, '', '/mcp/plumber');
+        assert.equal((await state()).calls.find((c) => c.role === 'contractor').status, 'ended');
+      }
+      over = true;
+      const endedAt = Date.now();
+      const s = await waitUntil(async () => {
+        const now = await state();
+        return now.cases[0]?.eta ? now : null;
+      }, 10000, 'the arrival from the transcript');
+      assert.ok(Date.now() - endedAt < 10000);
+      assert.equal(s.cases[0].eta.minutes, 40, `plumber hung up first: ${plumberHangsUpFirst}`);
+      assert.equal(byKind(s.cases[0], 'call_contractor').state, 'done');
+      assert.ok(s.timeline.some((e) => e.reason === 'Read from the plumber call transcript'));
+    } finally {
+      Object.assign(ctx.app.config, saved);
+      mazed.close();
+    }
+  }
 });

@@ -207,12 +207,15 @@ export function createCallManager({ config, store, directory, orchestrator, dial
           // Mazed sends no end for the plumber call: its REST API says when the call is over.
           if (!result?.ok || !result.callId || !dialer.watch) return;
           dialer.watch(result.callId, {
-            isOver: () => store.getCall(call.id) !== call || ['ended', 'missed'].includes(call.status),
+            // A call our side ended first (end_call, quiet time) is still watched while the case has no arrival time,
+            // so the minutes in Mazed's transcript count once Mazed reports the call over.
+            isOver: () => store.getCall(call.id) !== call || call.status === 'missed' || (call.status === 'ended' && Boolean(store.getCase(caseId)?.eta)),
             onEnd: (status, reply) => {
               // The ended call's transcript, so the arrival minutes the plumber said can still be read.
               const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);
               if (lines.length && !call.transcript.length) call.transcript.push(...lines);
-              endCall(call.id, `Mazed reports the plumber call ${status}`);
+              if (call.status === 'ended') orchestrator.arrivalFromTranscript(call);
+              else endCall(call.id, `Mazed reports the plumber call ${status}`);
             },
           });
         }).catch(() => {
