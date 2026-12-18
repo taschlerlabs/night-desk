@@ -64,7 +64,7 @@ test('initialize answers with the protocol version, the tools and a session id',
   assert.equal(init.body.result.serverInfo.name, 'night-desk');
 
   const { body } = await rpc('tools/list', {}, { session: init.session });
-  assert.deepEqual(body.result.tools.map((t) => t.name), ['lookup_tenant', 'create_case', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report', 'check_case_status', 'log_observation', 'end_call']);
+  assert.deepEqual(body.result.tools.map((t) => t.name), ['open_case_now', 'lookup_tenant', 'create_case', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report', 'check_case_status', 'log_observation', 'end_call']);
   for (const t of body.result.tools) assert.equal(t.inputSchema.type, 'object', `${t.name} has an input schema`);
 
   const older = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'old', version: '1' } });
@@ -1100,5 +1100,104 @@ test('the plumber agent: a skipped brief comes first once, and a second confirm_
     assert.equal(after.timeline.length, before.timeline.length, 'nothing new on the timeline');
   } finally {
     Object.assign(ctx.app.config, { plumberLeg: 'script', mazedAuthKey: '' });
+  }
+});
+
+// A fake Mazed REST API with one tenant session whose transcript and status the test changes.
+async function mazedSessions() {
+  const fake = { sessions: [], requests: [] };
+  fake.server = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    fake.requests.push({ url: req.url, auth: req.headers.authorization, method: req.method });
+    const url = new URL(req.url, 'http://x');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (url.pathname === '/sessions') {
+      const data = fake.sessions.filter((s) => s.status === 'active' && url.searchParams.get('agent_id') === s.agent_id && url.searchParams.get('status') === 'active');
+      return res.end(JSON.stringify({ object: 'list', data: data.map(({ transcript, ...rest }) => rest), has_more: false, next_cursor: null }));
+    }
+    const one = fake.sessions.find((s) => url.pathname === `/sessions/${s.id}`);
+    if (!one) {
+      res.statusCode = 404;
+      return res.end('{}');
+    }
+    res.end(JSON.stringify(one));
+  });
+  await new Promise((r) => fake.server.listen(0, '127.0.0.1', r));
+  fake.config = { mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${fake.server.address().port}`, mazedTenantAgent: 'prj_tenant', mazedSessionPollMs: 50 };
+  fake.add = (id) => {
+    const session = { id, object: 'session', agent_id: 'prj_tenant', channel: 'video', status: 'active', started_at: new Date().toISOString(), transcript: [] };
+    fake.sessions.push(session);
+    return session;
+  };
+  fake.say = (session, role, text) => session.transcript.push({ role, text, at: new Date(Date.now() + session.transcript.length).toISOString() });
+  return fake;
+}
+
+test('session watchdog: a live Mazed session is a call at once, its transcript streams in, a clear sentence opens the case, the end ends the call', async () => {
+  const fake = await mazedSessions();
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, fake.config);
+  try {
+    const session = fake.add('ses_watch000001');
+    const t0 = Date.now();
+    const card = await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant' && c.mazedSessionId === session.id), 2000, 'the call card');
+    assert.ok(Date.now() - t0 < 500, 'the call is on the board within a few polls');
+    assert.equal(card.channel, 'mazed');
+    assert.ok((await state()).timeline.some((e) => e.title === 'Incoming Mazed call' && e.callId === card.id));
+    fake.say(session, 'agent', 'Night Desk, how can I help?');
+    fake.say(session, 'end_user', 'Hello, can you hear me?');
+    await waitUntil(async () => (await state()).calls.find((c) => c.id === card.id).transcript.length === 2, 2000, 'the transcript lines');
+    assert.equal((await state()).cases.length, 0, 'no problem said yet');
+    fake.say(session, 'end_user', 'Water is coming out of the wall under my sink');
+    fake.say(session, 'agent', 'I can see the water under your sink on your camera.');
+    const s = await waitUntil(async () => {
+      const now = await state();
+      return now.cases.length ? now : null;
+    }, 1500, 'the case from the transcript');
+    const c = s.cases[0];
+    assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN);
+    assert.equal(c.callIds[0], card.id);
+    assert.ok(s.timeline.some((e) => e.caseId === c.id && /^Opened by the server from the call transcript\./.test(e.reason || '')));
+    await waitUntil(async () => (await state()).timeline.some((e) => e.title === 'Seen on camera: I can see the water under your sink on your camera'), 1500, 'the observation');
+    // The agent's later tools land on the same call and the same case.
+    const { session: mcpSession } = await connect();
+    const later = await tool(mcpSession, 'create_case', { description: PIPE });
+    assert.equal(later.case_id, c.id);
+    assert.match(later.say_to_caller, /shut-off valve under the sink/);
+    assert.equal((await state()).calls.filter((x) => x.role === 'tenant').length, 1, 'one call');
+    assert.ok(fake.requests.every((r) => r.method === 'GET' && r.auth === 'Bearer mk-test'));
+    session.status = 'completed';
+    await waitUntil(async () => (await state()).calls.find((x) => x.id === card.id).status === 'ended', 2000, 'the call to end');
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    fake.server.close();
+  }
+});
+
+test('session watchdog: open_case_now opens the case from the watched transcript, check_case_status too, and a vanished session ends', async () => {
+  const fake = await mazedSessions();
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, fake.config);
+  try {
+    for (const name of ['open_case_now', 'check_case_status']) {
+      await post(ctx.base, `/api/reset?key=${KEY}`);
+      fake.sessions.length = 0;
+      const session = fake.add(name === 'open_case_now' ? 'ses_open0000001' : 'ses_stat0000001');
+      fake.say(session, 'end_user', 'Hi, my kitchen sink');
+      await waitUntil(async () => (await state()).calls.find((c) => c.mazedSessionId === session.id)?.transcript.length, 2000, 'the line');
+      assert.equal((await state()).cases.length, 0);
+      const { session: mcpSession } = await connect();
+      const opened = await tool(mcpSession, name);
+      assert.ok(opened.case_id, name);
+      const s = await state();
+      assert.match(s.cases[0].summaryEn, /my kitchen sink/i, `${name}: the description is the caller's words`);
+      assert.equal(s.calls.filter((c) => c.role === 'tenant').length, 1);
+      assert.equal(s.cases[0].callIds[0], s.calls.find((c) => c.mazedSessionId === session.id).id);
+    }
+    fake.sessions.length = 0;
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant').status === 'ended', 2000, 'the vanished session to end');
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    fake.server.close();
   }
 });

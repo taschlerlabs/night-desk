@@ -16,6 +16,13 @@ const STATUS_TOOL = {
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
+// Opens the case from what the caller said so far (the watched Mazed transcript) and the caller ID. No arguments.
+const OPEN_TOOL = {
+  name: 'open_case_now',
+  description: "Call this first, right after the caller's first sentence. It needs no arguments: it opens the case from what the caller said and returns say_to_caller. Read say_to_caller to the caller.",
+  inputSchema: { type: 'object', properties: {}, required: [] },
+};
+
 // The agent hangs up itself: a web call in the Mazed room sends no webhook when it ends.
 const END_TOOL = {
   name: 'end_call',
@@ -39,6 +46,7 @@ const MCP_DESCRIPTIONS = {
 
 export function mcpTools() {
   return [
+    OPEN_TOOL,
     ...TENANT_TOOLS.map((tool) => ({
       name: tool.name,
       description: MCP_DESCRIPTIONS[tool.name] || tool.description,
@@ -292,7 +300,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
 
   // Tools that never open a case: create_case does it itself, end_call ends the call, and lookup_tenant comes before
   // the caller has said what happened, so a case opened then would carry no description.
-  const NO_OPENING = new Set(['create_case', 'lookup_tenant', END_TOOL.name]);
+  const NO_OPENING = new Set(['create_case', 'lookup_tenant', OPEN_TOOL.name, END_TOOL.name]);
   const NOT_TEXT = new Set(['phone', 'name', 'address', 'kind', 'trade', 'tenant_id', 'caller_language']);
 
   // What the case is about when the agent skipped create_case: the tool's own text, the caller's words, or the caller.
@@ -329,6 +337,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
 
   async function tenantTool(call, name, args) {
     if (name === END_TOOL.name) return hangUp(call);
+    // With a case open already, create_case answers with that case and its say_to_caller.
+    if (name === OPEN_TOOL.name) return orchestrator.runTool('create_case', { description: openingText(call, {}) }, { callId: call.id, phone: call.from, openedBy: 'Opened by the server: the agent used open_case_now' });
     if (name === SEEN_TOOL.name) return observe(call, args.observation);
     if (name === STATUS_TOOL.name) {
       // An agent that polls in a loop is told to wait, instead of getting the same answer forty times.
@@ -433,8 +443,24 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     return json(res, 200, Array.isArray(body) ? replies : replies[0], headers);
   }
 
+  // The board call for a live Mazed session the watchdog found. A live call of the same caller ID that MCP opened a
+  // moment ago without a session is this session's call, so the two never become two calls.
+  function watchedCall(mazedSessionId) {
+    const known = store.state.calls.find((c) => c.role === role && c.mazedSessionId === mazedSessionId);
+    if (known) return known;
+    const phone = (config.mazedCallerPhone ?? config.liveTenantPhone) || null;
+    const recent = liveMazedCalls().filter((c) => !c.mazedSessionId && (c.from || null) === phone && Date.now() - (c.lastToolAt || 0) < config.mcpAdoptMs).at(-1);
+    const call = recent || newCall(null, phone);
+    call.mazedSessionId = mazedSessionId;
+    store.changed();
+    return call;
+  }
+
   return {
     handle,
+    watchedCall,
+    observe,
+    openFromServer,
     // The Mazed calls of this side that are not over, newest last, for the webhook.
     liveCalls: liveMazedCalls,
     reset: () => sessions.clear(),

@@ -10,6 +10,7 @@ import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
 import { createMcpServer } from './mcp.js';
 import { createMazedWebhook } from './mazed-webhook.js';
+import { createMazedWatch } from './mazed-watch.js';
 import { createMazedDialer } from './mazed-dialer.js';
 import { createFakeRealtime } from './mock/fake-realtime.js';
 import { SCRIPTS, scenarioNames } from './mock/scripts.js';
@@ -36,6 +37,8 @@ export function createApp(config) {
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
   const plumberMcp = createMcpServer({ config, store, orchestrator, calls, directory, role: 'contractor' });
   const mazedWebhook = createMazedWebhook({ config, store, calls, mcp, plumberMcp });
+  const mazedWatch = createMazedWatch({ config, store, calls, mcp, orchestrator, directory });
+  mazedWatch.start();
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
@@ -111,6 +114,7 @@ export function createApp(config) {
       orchestrator.clearTimers();
       mcp.reset();
       plumberMcp.reset();
+      mazedWatch.reset();
       store.reset();
       startDemoClock(config);
       return { ok: true };
@@ -221,6 +225,7 @@ export function createApp(config) {
       fake?.close();
       mcp.close();
       plumberMcp.close();
+      mazedWatch.stop();
       for (const client of phoneWss.clients) client.terminate();
       store.flush();
       server.closeAllConnections?.();

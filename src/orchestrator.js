@@ -31,7 +31,7 @@ export const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line
 const MAIN_TENANT = 'T-MG42-07';
 const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|wasser|rohr)\w*/i;
 const MAIN_WATER = classifyByRules('A pipe burst, water is leaking into the apartment below.');
-function mainWater(tenant, said) {
+export function mainWater(tenant, said) {
   if (tenant?.id !== MAIN_TENANT || !WATER_WORDS.test(said)) return false;
   // A clear company rule still decides: a dripping tap or no hot water stays a ticket, gas and fire stay what they are.
   const rules = classifyByRules(said);
