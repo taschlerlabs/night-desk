@@ -50,7 +50,7 @@ Exit when: the caller has the safety steps.
 - Call each tool at most once per case unless the result asks you to retry.`;
 }
 
-export const TENANT_GREETING = 'Good evening, this is Night Desk for Danube View Property Management. How can I help you?';
+export const TENANT_GREETING = 'Night Desk for Danube View Property Management, how can I help you?';
 
 export function contractorInstructions({ company, contractor, caseRecord, building, tenant }) {
   const startLanguage = contractor.languages.includes('en') ? 'English' : 'German';

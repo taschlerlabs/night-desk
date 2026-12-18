@@ -19,7 +19,9 @@ const greeting = (date) => {
   const { hour } = viennaParts(date);
   if (hour >= 5 && hour < 12) return 'Good morning';
   if (hour >= 12 && hour < 18) return 'Good afternoon';
-  return 'Good evening';
+  // The middle of the night is not an evening.
+  if (hour >= 18) return 'Good evening';
+  return 'Hello';
 };
 
 const REPORT_OF = { plumber: "the plumber's report", locksmith: "the locksmith's report", electrician: "the electrician's report" };

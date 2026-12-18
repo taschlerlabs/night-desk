@@ -3,7 +3,7 @@
 
 const say = (text) => ({ say: text });
 const calls = (...list) => ({ calls: list.map(([name, args = {}]) => ({ name, args })) });
-const GREETING = say('Good evening, this is Night Desk for Danube View Property Management. How can I help you?');
+const GREETING = say('Night Desk for Danube View Property Management, how can I help you?');
 
 export const SCRIPTS = {
   main_demo: {
@@ -64,14 +64,14 @@ export const SCRIPTS = {
     title: 'Dripping tap, not urgent',
     language: 'en',
     from: '+43 660 0000004',
-    caller: ['Good evening, this is Mehmet Yilmaz from Apartment 4 at Margaretenstrasse 42. The tap in my bathroom has been dripping since yesterday.', 'Okay, thanks.'],
+    caller: ['Hello, this is Mehmet Yilmaz from Apartment 4 at Margaretenstrasse 42. The tap in my bathroom has been dripping since yesterday.', 'Okay, thanks.'],
     agent: [
       GREETING,
       calls(['lookup_tenant', { phone: '{caller}' }]),
       calls(['create_case', { description: 'The bathroom tap has been dripping since yesterday.', caller_language: 'en' }]),
       calls(['notify_tenant', { kind: 'ticket' }]),
       say("Thank you, Mr. Yilmaz. This isn't an emergency, so I won't send anyone tonight. Our office will take care of it on Monday from eight in the morning, and you'll get a text about it."),
-      say('You are welcome. Have a nice evening.'),
+      say('You are welcome. Good night.'),
     ],
   },
 };
@@ -89,7 +89,7 @@ const CONTRACTOR = {
   locksmith: {
     caller: ["Yes, Mayr here. I'll be there in 25 minutes."],
     agent: [
-      say('Good evening, this is Night Desk calling for Danube View Property Management. Ms. Novak at Wiedner Hauptstrasse 7, Apartment twelve, has locked herself out. Can you go there tonight, and how soon can you be there?'),
+      say('Hello, this is Night Desk calling for Danube View Property Management. Ms. Novak at Wiedner Hauptstrasse 7, Apartment twelve, has locked herself out. Can you go there tonight, and how soon can you be there?'),
       calls(['confirm_arrival', { eta_minutes: 25 }]),
       say("Thank you, 25 minutes. I'll let Ms. Novak know right away. Good night."),
     ],
