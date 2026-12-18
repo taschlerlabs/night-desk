@@ -126,7 +126,10 @@ select {
   white-space: nowrap;
 }
 .pill.muted { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
-#mode { background: var(--brand); color: var(--on-fill); }
+#mode { background: transparent; color: var(--brand); box-shadow: inset 0 0 0 1.5px var(--brand); }
+/* Presenter mode: the demo controls leave the stage (P toggles, ?present=1). */
+.presenting #scenario, .presenting #run, .presenting #reset { display: none; }
+.presenting .controls { border-left: 0; padding-left: 0; }
 .clock { font-family: var(--serif); font-variant-numeric: tabular-nums; font-size: 1.45rem; font-weight: 600; min-width: 3.6rem; text-align: right; }
 
 .grid {
@@ -143,9 +146,9 @@ select {
   scrollbar-width: none;
   scroll-behavior: smooth;
   margin: 0 -0.6rem;
-  padding: 0.6rem 0.6rem 2.2rem;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 1.8rem), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 1.8rem), transparent);
+  padding: 0.6rem 0.6rem 3.6rem;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3.6rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3.6rem), transparent);
 }
 .col::-webkit-scrollbar { display: none; }
 
@@ -161,6 +164,8 @@ select {
   gap: 0.7rem;
 }
 .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.col > .section-title { position: sticky; top: -0.6rem; z-index: 3; background: var(--bg); padding: 0.85rem 0 0.35rem; margin-top: -0.6rem; }
+.col > .section-title:first-child { margin-top: -0.6rem; }
 .col-transcript:has(.callbox.live) .section-title::before {
   content: "";
   width: 0.5rem;
@@ -210,7 +215,7 @@ select {
 .transcript .empty { font-size: 0.9rem; padding: 1.1rem 1.2rem; box-shadow: none; background: transparent; border: 1px dashed var(--line-strong); }
 /* The waiting board, the first frame of the demo: three columns of equal height, a large moon resting
    in the case card. Before a case the card fills its column; before the first step so do the placeholders. */
-#case > .empty { min-height: calc(100vh - 8rem); display: flex; flex-direction: column; padding: 3rem 2.6rem; }
+#case > .empty { min-height: calc(100vh - 11.6rem); display: flex; flex-direction: column; padding: 3rem 2.6rem; }
 #case > .empty strong { font-size: 3.1rem; letter-spacing: -0.02em; margin-bottom: 0.9rem; max-width: 12ch; text-wrap: balance; }
 #case > .empty strong::before { display: block; width: 0.7rem; height: 0.7rem; margin: 0 0 1.6rem; }
 #case > .empty::after { width: 19rem; height: 19rem; right: 1.2rem; bottom: -3.6rem; animation-duration: 14s; }
@@ -226,7 +231,7 @@ select {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
-#timeline .timeline-empty, #transcript .empty { min-height: calc(100vh - 10.1rem); border: 1px solid var(--line); background: var(--panel-2); }
+#timeline .timeline-empty, #transcript .empty { min-height: calc(100vh - 11.6rem); border: 1px solid var(--line); background: var(--panel-2); }
 
 
 .case {
@@ -253,17 +258,18 @@ select {
   text-transform: uppercase;
 }
 .badge.outline { background: transparent; color: var(--muted); border: 1px solid var(--line-strong); }
-.case-summary { font-size: 1.12rem; line-height: 1.45; margin: 0.6rem 0 1.15rem; max-width: 36rem; text-wrap: pretty; }
+.case-summary { font-size: 1.08rem; line-height: 1.45; margin: 0.95rem 0 1rem; max-width: 36rem; text-wrap: pretty; }
 
-.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem 1.4rem; margin: 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem 1.2rem; margin: 0; padding-top: 0.95rem; border-top: 1px solid var(--line); }
 .facts div { min-width: 0; }
-.facts dt { color: var(--muted); font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; }
-.facts dd { margin: 0.15rem 0 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.facts dt { color: var(--muted); font-size: 0.74rem; font-weight: 600; }
+.facts dd { margin: 0.1rem 0 0; font-size: 0.92rem; font-weight: 500; line-height: 1.35; overflow-wrap: break-word; }
+.facts .span2 { grid-column: span 2; }
 .facts .wide { grid-column: 1 / -1; }
 
 .eta {
-  margin-top: 1.1rem;
-  padding: 0.9rem 1.1rem;
+  margin-top: 1rem;
+  padding: 0.85rem 1.15rem 0.95rem;
   border-radius: 14px;
   position: relative;
   isolation: isolate;
@@ -271,11 +277,12 @@ select {
   font-family: var(--serif);
   font-size: 1.6rem;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
 }
 .eta::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--ok-soft); transform-origin: left center; }
 .eta small { display: block; font-family: var(--sans); font-size: 0.78rem; font-weight: 550; color: var(--muted); margin-top: 0.15rem; }
-.eta.calling { color: var(--brand); font-size: 1.3rem; }
+.eta.calling { color: var(--brand); font-size: 1.45rem; }
 .eta.calling::before { background: var(--brand-soft); }
 .eta small .badge, .action .why .badge { margin-left: 0.45rem; padding: 0.12rem 0.55rem; font-size: 0.7rem; letter-spacing: 0.01em; text-transform: none; vertical-align: 0.05em; white-space: nowrap; }
 .live-dot {
@@ -291,7 +298,7 @@ select {
 .live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; animation: ring 1.6s var(--ease) infinite; }
 
 .case.closed::before { background: var(--ok); }
-.resolved { display: flex; align-items: center; gap: 0.9rem; margin: -0.1rem 0 1.1rem; padding: 0.8rem 1.1rem; border-radius: 14px; background: var(--ok-soft); }
+.resolved { display: flex; align-items: center; gap: 0.9rem; margin: 1rem 0 0; padding: 0.85rem 1.15rem; border-radius: 14px; background: var(--ok-soft); }
 .resolved strong { display: block; font-family: var(--serif); font-size: 1.45rem; font-weight: 650; color: var(--ok); line-height: 1.2; }
 .resolved small { display: block; font-size: 0.82rem; color: var(--text); }
 .resolved-mark { position: relative; flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ok); }
@@ -306,7 +313,7 @@ select {
   border-width: 0 0.2rem 0.2rem 0;
   transform: rotate(45deg);
 }
-.classified { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--line); font-size: 0.76rem; font-weight: 600; color: var(--brand); }
+.classified { margin-top: 0.4rem; font-size: 0.76rem; font-weight: 500; color: var(--muted); text-wrap: pretty; }
 
 .actions { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
 .action {
@@ -373,7 +380,7 @@ select {
 .message.preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   cursor: pointer;
   padding-bottom: 0;
@@ -399,7 +406,16 @@ select {
 .entry::after { content: ""; position: absolute; left: 0.55rem; top: 1.6rem; bottom: -0.5rem; width: 1px; background: var(--line); }
 .entry:last-child::after { display: none; }
 .entry .time { color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
-.entry .title { font-weight: 620; font-size: 0.95rem; }
+.entry .title { font-weight: 600; font-size: 0.95rem; }
+.entry .since { margin-left: 0.5rem; color: var(--muted); opacity: 0.85; }
+/* Housekeeping as quiet one-liners. */
+.entry.compact { display: flex; align-items: baseline; gap: 0.7rem; padding-top: 0.2rem; padding-bottom: 0.25rem; }
+.entry.compact::before { top: 0.55rem; width: 0.4rem; height: 0.4rem; left: 0.25rem; }
+.entry.compact::after { top: 1.05rem; }
+.entry.compact .time { flex: none; }
+.entry.compact .title { font-size: 0.8rem; font-weight: 500; color: var(--muted); }
+.entry.compact .title .reason { font-size: inherit; }
+.entry.compact:first-child .title { color: var(--text); }
 .entry .reason { color: var(--muted); font-size: 0.76rem; }
 .entry:first-child::before { border-color: var(--brand); background: var(--brand); }
 .entry.kind-fraud::before, .entry.kind-warn::before { border-color: var(--signal); background: var(--signal); }
@@ -436,7 +452,7 @@ select {
 .callbox h3 { margin: 0 0 0.3rem; font-size: 0.8rem; display: flex; gap: 0.6rem; align-items: center; font-weight: 600; color: var(--muted); }
 /* Two lines: who, then the direction; the status sits right of both. */
 .callbox h3 { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.8rem; row-gap: 0.05rem; }
-.callbox h3 .who { grid-column: 1; color: var(--text); font-weight: 700; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.callbox h3 .who { grid-column: 1; color: var(--text); font-weight: 600; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .callbox h3 .dir { grid-column: 1; font-weight: 550; font-size: 0.74rem; }
 .callbox h3 > :last-child { grid-column: 2; grid-row: 1 / 3; align-self: center; justify-self: end; }
 .callbox h3 > :last-child { margin-left: auto; }
@@ -448,11 +464,11 @@ select {
   border-radius: 16px 16px 16px 5px;
   background: var(--panel-2);
   border: 1px solid var(--line);
-  max-width: 92%;
+  max-width: 80%;
   line-height: 1.45;
 }
 .line.caller, .line.contractor { align-self: flex-end; border-radius: 16px 16px 5px 16px; background: var(--brand-soft); border-color: transparent; }
-.line .speaker { display: block; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 0.1rem; }
+.line .speaker { display: block; font-size: 0.72rem; font-weight: 600; color: var(--muted); margin-bottom: 0.1rem; }
 .line.agent .speaker { color: var(--brand); }
 .line.tool {
   position: relative;
@@ -470,7 +486,7 @@ select {
   line-height: 1.35;
 }
 .line.tool + .line.tool .speaker { display: none; }
-.line.tool .speaker { flex: none; order: 2; margin: 0 0 0 auto; font-size: 0.58rem; color: var(--muted); }
+.line.tool .speaker { flex: none; order: 2; margin: 0 0 0 auto; font-size: 0.66rem; color: var(--muted); }
 .line.tool::before {
   content: "";
   position: absolute;
@@ -624,3 +640,17 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Calls out of focus shrink to their header and last line. */
+.callbox.collapsed { box-shadow: none; background: var(--panel-2); padding-bottom: 0.8rem; }
+.callbox.collapsed .line { font-size: 0.82rem; }
+.callbox .earlier { margin: -0.1rem 0 0; font-size: 0.72rem; color: var(--muted); }
+.badge.outline.review { color: var(--signal); border-color: var(--signal); }
+.case.settled .facts .early, .case.settled .case-summary { display: none; }
+.case.settled .facts { margin-top: 1rem; }
+/* Done steps shrink to one line: the state and the label. */
+.action.done { padding-top: 0.55rem; padding-bottom: 0.55rem; }
+.action.done .why, .action.done .detail, .action.done details { display: none; }
+.action.done .label { font-weight: 600; color: var(--muted); }
+.action.waiting_approval .detail { display: none; }
+.action.waiting_approval details { margin-top: 0.1rem; }

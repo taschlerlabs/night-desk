@@ -3,12 +3,13 @@ import { api, esc, hasKey, onState, time } from './common.js';
 const $ = (id) => document.getElementById(id);
 const seenEntries = new Set();
 const seenLines = new Set();
-const shownApprovals = new Set();
 const detailsOpen = new Map(); // what the presenter opened or closed by hand survives every re-render
 const fullMessages = new Set();
 let firstRender = true;
 let manager = 'The manager';
-let tenantModel = 'Percept 1';
+// What runs the calls, from /api/health: the tenant's model, the plumber's model and the Mazed room.
+let models = { tenant: 'Percept 1 on Mazed', plumber: 'Grok Voice on Mazed', reasoning: 'Grok' };
+let room = 'night-desk';
 let wasClosed = false;
 // One-shot animations: the board re-renders on every push, so only what is new this render gets `fresh` or `changed`.
 let lastCaseId = null;
@@ -45,64 +46,66 @@ function renderCase(c, state) {
     }</div>`;
   }
   const b = c.building;
+  // Three columns: short facts side by side, the valve and the estimate as the only full-width rows.
   const facts = [
     ...(c.tenant
       ? [['Tenant', c.tenant.name], ['Unit', c.tenant.unit]]
       : [['Caller', c.callerPhone || 'Number withheld'], ['Tenant list', 'Not on file']]),
-    ...(b
-      ? [
-          ['Building', b.address, 'wide'],
-          ['Insurance', `${b.insurer}, ${b.policy}`, 'wide'],
-          ['Deductible', `EUR ${b.deductible}`],
-          ['Owner', b.owner],
-          ...(c.category === 'water_damage' ? [['Main water valve', b.mainValve, 'wide']] : []),
-        ]
-      : []),
-    ...(c.estimate ? [['Estimate', `about EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide']] : []),
+    ...(b ? [['Owner', b.owner], ['Building', b.address, 'early'], ['Insurance', `${b.insurer}, ${b.policy}, EUR ${b.deductible} deductible`, 'span2 early']] : []),
+    ...(b && c.category === 'water_damage' ? [['Main water valve', b.mainValve, 'wide early']] : []),
+    ...(c.estimate ? [['Estimate', `About EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide']] : []),
     ...(c.ticketDue ? [['Next step', `Office, ${c.ticketDue.en}`, 'wide']] : []),
-    ...(c.observations?.length ? [['Seen on camera', c.observations.map((o) => o.text).join('. '), 'wide seen']] : []),
+    ...(c.observations?.length ? [['Seen on camera', c.observations.slice(-2).map((o) => cut(o.text, 120)).join(' '), 'wide seen']] : []),
   ];
+  const by = c.classifiedBy || {};
   const how =
-    c.classifiedBy?.source === 'grok'
-      ? `Classified by Grok (${esc(c.classifiedBy.model)}) in ${(c.classifiedBy.ms / 1000).toFixed(1)} s`
-      : c.classifiedBy?.source === 'agent'
-        ? `Classified on the call by the agent (${esc(c.classifiedBy.model || 'Grok')} reasoning${c.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
-        : `Classified by the company rules${c.classifiedBy?.note ? `, ${esc(c.classifiedBy.note)}` : ''}`;
+    by.source === 'grok'
+      ? `Classified by Grok (${esc(by.model)}) in ${(by.ms / 1000).toFixed(1)} s`
+      : by.source === 'agent'
+        ? `Classified on the call by the agent (${esc(by.model || models.reasoning)} reasoning${by.platform === 'mazed' || !by.platform ? ' on Mazed' : ''}), checked against company rules`
+        : by.overruled
+          ? "Classified by the company rules, the agent's choice was overruled"
+          : `Classified by the company rules${by.note ? `, ${esc(by.note)}` : ''}`;
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
-  let eta = '';
-  const etaKind = c.eta ? 'arrived' : contractorCall?.state === 'running' ? 'calling' : '';
+  const closedNow = c.status === 'closed';
+  // The news of the moment sits right under the headline: calling, arrival, or closed.
+  const etaKind = closedNow ? 'closed' : c.eta ? 'arrived' : contractorCall?.state === 'running' ? 'calling' : '';
   const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
   lastEta = etaKind;
-  if (c.eta) eta = `<div class="eta ${etaFresh}">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}<small>${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
+  let news = '';
+  if (closedNow) {
+    const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
+    news = `<div class="resolved ${etaFresh}"><span class="resolved-mark" aria-hidden="true"></span><div><strong>Case closed</strong><small>${
+      approvals.length ? `${esc(manager)} approved ${approvals.length === 1 ? 'the draft' : 'both drafts'} with one click.${c.eta ? ` ${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}.` : ''}` : 'Every step is done.'
+    }</small></div></div>`;
+  } else if (c.eta) news = `<div class="eta ${etaFresh}">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}<small>${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
   else if (contractorCall?.state === 'running') {
     const ringing = contractorCall.detail === 'Ringing';
     const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
-    eta = `<div class="eta calling ${etaFresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}${hint}</small></div>`;
+    news = `<div class="eta calling ${etaFresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}${hint}</small></div>`;
   }
-  const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
-  const closed =
-    c.status === 'closed'
-      ? `<div class="resolved ${!wasClosed && !firstRender ? 'fresh' : ''}"><span class="resolved-mark" aria-hidden="true"></span><div><strong>Case closed</strong><small>${
-          approvals.length ? `${esc(manager)} approved ${approvals.length === 1 ? 'the draft' : 'both drafts'} with one click. Every step is done.` : 'Every step is done.'
-        }</small></div></div>`
-      : '';
-  const fraud = c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : '';
+  const badge = c.emergency
+    ? closedNow ? '<span class="badge outline">Emergency handled</span>' : '<span class="badge">Emergency</span>'
+    : c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : '<span class="badge outline">Not urgent</span>';
   const caseFresh = !firstRender && c.id !== lastCaseId ? 'fresh' : '';
   lastCaseId = c.id;
-  return `<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${c.status === 'closed' ? 'closed' : ''} ${caseFresh}">
-    ${closed}
+  // Once help is booked, the card keeps what the rest of the story needs: who, the owner and the estimate.
+  const settled = c.eta || closedNow ? 'settled' : '';
+  return `<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${closedNow ? 'closed' : ''} ${settled} ${caseFresh}">
     <div class="case-id">Case ${esc(c.id)} · opened ${time(c.createdAt, false)}</div>
     <div class="case-head">
       <h1 class="case-title">${esc(c.categoryLabel)}</h1>
-      ${c.emergency ? '<span class="badge">Emergency</span>' : fraud || '<span class="badge outline">Not urgent</span>'}
-      ${c.flags.includes('review') ? '<span class="badge outline">Manager review</span>' : ''}
+      ${badge}
+      ${c.flags.includes('review') ? '<span class="badge outline review">Manager review</span>' : ''}
     </div>
+    <div class="classified">${how}</div>
+    ${news}
     <p class="case-summary">${esc(c.summaryEn)}</p>
     <dl class="facts">${facts.map(([k, v, wide]) => `<div class="${wide || ''}"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    ${eta}
-    <div class="classified">${how}</div>
   </article>`;
 }
+
+const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
 
 function renderAction(c, a) {
   const waiting = a.state === 'waiting_approval';
@@ -128,8 +131,8 @@ function renderAction(c, a) {
   </li>`;
 }
 
-// The plan arrives as one "Planned: ..." entry per step within a second. The timeline shows them as one entry with
-// the steps listed, so the story stays readable and every decision stays visible.
+// The plan arrives as one "Planned: ..." entry per step within a second. The timeline shows it as one line, since the
+// action list on the left already shows every step with its state.
 function groupPlans(entries) {
   const out = [];
   for (const e of entries) {
@@ -141,24 +144,30 @@ function groupPlans(entries) {
   return out;
 }
 
+// Housekeeping steps read as compact one-liners, so the decisions stand out.
+const HOUSEKEEPING = /^(Caller identified|Incoming |Mazed call resumed|.* picked up$|.* ended$|Call to .* ended$|Tenant call ended$|Mazed call finished$)/;
+
+const since = (at, start) => {
+  const s = Math.max(0, Math.round((new Date(at) - start) / 1000));
+  return s < 60 ? `+${s} s` : `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
 function renderTimeline(entries, caseId) {
-  const relevant = groupPlans(entries.filter((e) => !caseId || !e.caseId || e.caseId === caseId).slice(-80)).reverse();
+  const scoped = entries.filter((e) => !caseId || !e.caseId || e.caseId === caseId).slice(-80);
+  const relevant = groupPlans(scoped).reverse();
   if (!relevant.length) return '<li class="timeline-empty">Every step Night Desk takes appears here, with its time and the reason.</li>';
+  const start = new Date(scoped[0].at);
   return relevant
     .map((e) => {
       const fresh = !firstRender && !seenEntries.has(e.id);
       seenEntries.add(e.id);
+      const when = `<div class="time">${time(e.at)}<span class="since">${since(e.at, start)}</span></div>`;
       if (e.steps?.length > 1) {
-        return `<li class="entry kind-plan-group ${fresh ? 'fresh' : ''}">
-        <div class="time">${time(e.at)}</div>
-        <div class="title">Plan: ${e.steps.length} steps</div>
-        <div class="reason">From the company rules and the building file</div>
-        <ol class="plan-steps">${e.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>
-      </li>`;
+        return `<li class="entry kind-plan-group compact ${fresh ? 'fresh' : ''}">${when}<div class="title">Plan: ${e.steps.length} steps <span class="reason">from the company rules and the building file</span></div></li>`;
       }
       const title = e.steps ? `Planned: ${e.steps[0]}` : e.title;
-      return `<li class="entry kind-${esc(e.kind)} ${fresh ? 'fresh' : ''}">
-        <div class="time">${time(e.at)}</div>
+      if (HOUSEKEEPING.test(title)) return `<li class="entry kind-${esc(e.kind)} compact ${fresh ? 'fresh' : ''}">${when}<div class="title">${esc(title)}</div></li>`;
+      return `<li class="entry kind-${esc(e.kind)} ${fresh ? 'fresh' : ''}">${when}
         <div class="title">${esc(title)}</div>
         ${e.reason ? `<div class="reason">${esc(e.reason)}</div>` : ''}
       </li>`;
@@ -166,23 +175,38 @@ function renderTimeline(entries, caseId) {
     .join('');
 }
 
+const CHANNEL = { scripted: 'Scripted replay' };
+
 function renderCalls(calls, names, c) {
   if (!calls.length) return '<div class="empty">No calls yet</div>';
+  // One call in focus: the newest live or ringing one, else the one that ended last. The others shrink to their last line.
+  const open = calls.filter((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
+  const latest = (list, field) => list.reduce((a, b) => (new Date(b[field] || 0) > new Date(a[field] || 0) ? b : a));
+  const focus = open.length ? latest(open, 'startedAt') : latest(calls, 'endedAt');
   return calls
     .map((call) => {
       const tenantName = c?.tenant && call.caseId === c.id ? c.tenant.name : null;
+      const scripted = call.channel === 'scripted';
+      const via = scripted ? CHANNEL.scripted : call.channel === 'mazed' ? (call.role === 'tenant' ? models.tenant : models.plumber) : '';
       const who =
         call.role === 'tenant'
-          ? `<span class="who">${esc(tenantName || call.from || 'Unknown caller')}</span><span class="dir">calls Night Desk</span>`
-          : `<span class="who">${esc(names[call.contractorId] || call.to || 'Contractor')}</span><span class="dir">Night Desk calls</span>`;
-      const status = call.status === 'ringing' ? '<span class="ringing">Ringing</span>' : `<span class="badge outline">${esc(CALL_STATUS[call.status] || call.status)}</span>`;
+          ? `<span class="who">${esc(tenantName || call.from || 'Unknown caller')}</span><span class="dir">calls Night Desk${via ? ` · ${esc(via)}` : ''}</span>`
+          : `<span class="who">${esc(names[call.contractorId] || call.to || 'Contractor')}</span><span class="dir">Night Desk calls${via ? ` · ${esc(via)}` : ''}</span>`;
+      const label = call.status === 'live' && scripted ? 'Replay' : CALL_STATUS[call.status] || call.status;
+      const status = call.status === 'ringing' ? '<span class="ringing">Ringing</span>' : `<span class="badge outline">${esc(label)}</span>`;
       const spoken = call.transcript.filter((l) => l.role !== 'system');
+      const roomNote = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length
+        ? [{ role: 'system-note', text: `Video call in the Mazed room ${room}, ${models.tenant.replace(/ on Mazed$/, '')} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }]
+        : [];
       // Repeats in a row (an agent polling for the arrival time) show once.
-      const room = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length ? [{ role: 'system-note', text: `Video call in the Mazed room night-desk, ${tenantModel} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }] : [];
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
-      const lines = [...spoken, ...room, ...steps]
-        .map((l, i) => {
-          const id = `${call.id}-${i}`;
+      const all = [...spoken, ...roomNote, ...steps];
+      const collapsed = call !== focus && calls.length > 1 && all.length > 1;
+      const shown = collapsed ? all.slice(-1) : all;
+      const offset = all.length - shown.length;
+      const lines = shown
+        .map((l, j) => {
+          const id = `${call.id}-${offset + j}`;
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
           const speaker =
@@ -190,7 +214,8 @@ function renderCalls(calls, names, c) {
           return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
         })
         .join('');
-      return `<div class="callbox ${call.status === 'live' ? 'live' : ''}"><h3>${who}${status}</h3>${lines}</div>`;
+      const earlier = collapsed ? `<p class="earlier">${offset} earlier ${offset === 1 ? 'line' : 'lines'}</p>` : '';
+      return `<div class="callbox ${call.status === 'live' ? 'live' : ''} ${collapsed ? 'collapsed' : ''}"><h3>${who}${status}</h3>${earlier}${lines}</div>`;
     })
     .join('');
 }
@@ -200,13 +225,11 @@ function render(state) {
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
   const names = Object.fromEntries(state.cases.filter((x) => x.contractor).map((x) => [x.contractorId, x.contractor.contact ? `${x.contractor.contact}, ${x.contractor.company}` : x.contractor.company]));
   $('case').innerHTML = renderCase(c, state);
-  $('actions').innerHTML = c ? c.actions.map((a) => renderAction(c, a)).join('') : '';
+  // What needs attention first: drafts to approve, then what runs, what is planned, and what is done.
+  const ORDER = { waiting_approval: 0, running: 1, failed: 2, planned: 3, done: 4 };
+  const sorted = c ? c.actions.map((a, i) => [a, i]).sort(([a, i], [b, j]) => (ORDER[a.state] ?? 3) - (ORDER[b.state] ?? 3) || i - j).map(([a]) => a) : [];
+  $('actions').innerHTML = sorted.map((a) => renderAction(c, a)).join('');
   $('actions-title').classList.toggle('hidden', !c);
-  // A draft that starts waiting for approval scrolls to the top of its column, so both Approve buttons are on screen.
-  const waiting = c ? c.actions.filter((a) => a.state === 'waiting_approval') : [];
-  const newWaiting = waiting.filter((a) => !shownApprovals.has(a.id));
-  if (newWaiting.length && !firstRender) document.querySelector(`[data-approve="${c.id}/${waiting[0].id}"]`)?.closest('li')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  for (const a of newWaiting) shownApprovals.add(a.id);
   // The last approval closes the case: back to the top, where the case card says so.
   const closed = c?.status === 'closed';
   if (closed && !wasClosed && !firstRender) $('case').parentElement.scrollTo({ top: 0, behavior: 'smooth' });
@@ -253,7 +276,7 @@ $('reset').addEventListener('click', async () => {
     return;
   }
   disarm();
-  for (const set of [seenEntries, seenLines, shownApprovals, fullMessages]) set.clear();
+  for (const set of [seenEntries, seenLines, fullMessages]) set.clear();
   lastActionState.clear();
   lastCaseId = null;
   lastEta = '';
@@ -265,18 +288,33 @@ $('reset').addEventListener('click', async () => {
 
 $('run').addEventListener('click', () => api('/api/demo/run', { scenario: $('scenario').value }).catch(() => {}));
 
+// Presenter mode hides the demo controls (scenario, Run, Reset) for the stage and the video: ?present=1, or P to toggle.
+// The public board never shows them. Approve stays, it is part of the story.
+const presentParam = new URLSearchParams(location.search).get('present');
+if (presentParam !== null) sessionStorage.setItem('nd-present', presentParam === '0' ? '0' : '1');
+const setPresenting = (on) => {
+  document.body.classList.toggle('presenting', on);
+  sessionStorage.setItem('nd-present', on ? '1' : '0');
+};
+setPresenting(sessionStorage.getItem('nd-present') === '1');
+
 // Light or dark in one keystroke, to match the screen on the spot.
 $('theme').addEventListener('click', () => window.ndToggleTheme());
 document.addEventListener('keydown', (event) => {
-  if (event.key.toLowerCase() === 't' && !event.metaKey && !event.ctrlKey && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) window.ndToggleTheme();
+  if (event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+  const k = event.key.toLowerCase();
+  if (k === 't') window.ndToggleTheme();
+  if (k === 'p') setPresenting(!document.body.classList.contains('presenting'));
 });
 
 async function init() {
   const health = await api('/api/health');
-  $('mode').textContent = health.voiceLabel || (health.mode === 'mock' ? 'Mock mode' : 'Live · Grok Voice');
+  if (health.models) models = { ...models, ...health.models };
+  if (health.room) room = health.room;
+  $('mode').textContent = health.runMode === 'scripted' ? 'Scripted replay' : health.voiceLabel || models.tenant;
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
-  if (health.tenantModel) tenantModel = health.tenantModel;
+  if (health.tenantModel && !health.models) models.tenant = `${health.tenantModel} on Mazed`;
   if (!health.locked) canControl = true;
   for (const id of ['scenario', 'run', 'reset']) $(id).classList.toggle('hidden', !canControl);
   const scenarios = await api('/api/scenarios').catch(() => []);
@@ -291,14 +329,16 @@ async function init() {
 
 // The clock follows the server's demo clock (the story's evening), not the real time on stage.
 let clockOffset = 0;
+const tick = () => ($('clock').textContent = new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' }));
 const syncClock = () =>
   api('/api/clock')
     .then((c) => {
       clockOffset = c.now - Date.now();
+      tick();
       if (!$('office').dataset.fromCase) $('office').textContent = c.officeOpen ? 'Office open' : 'Office closed';
     })
     .catch(() => {});
 syncClock();
 setInterval(syncClock, 10000);
-setInterval(() => ($('clock').textContent = new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' })), 1000);
+setInterval(tick, 1000);
 init();
