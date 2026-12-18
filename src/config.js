@@ -4,6 +4,11 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const num = (value, fallback) => (value === undefined || value === '' ? fallback : Number(value));
+// A blank or unreadable dial limit keeps the default. It must not turn the cap off.
+const dialNum = (value, fallback) => {
+  const n = num(value, fallback);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
 
 // Every setting in one place. Tests pass overrides and an empty env instead of touching process.env.
 export function loadConfig(overrides = {}, env = process.env) {
@@ -47,6 +52,9 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
     mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
     mazedFromNumber: env.MAZED_FROM_NUMBER || '',
+    // Real calls are rationed: at most one dial per gap and this many per server lifetime.
+    mazedDialMinGapMs: dialNum(env.NIGHTDESK_DIAL_MIN_GAP_MS, 180000),
+    mazedDialMax: dialNum(env.NIGHTDESK_DIAL_MAX, 6),
     // Safety net: planned steps the agent did not trigger run this long after the case opened.
     autopilotMs: num(env.NIGHTDESK_AUTOPILOT_MS, mock ? 0 : 30000),
     maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),

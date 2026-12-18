@@ -11,7 +11,20 @@ export function toE164(phone) {
   return digits;
 }
 
+// Guards for real phone calls: only the team's own plumber phone is dialed, and only so often.
+export const ONLY_TEAM_PHONE = 'Only the team plumber phone is dialed in this demo';
+export const DIAL_LIMIT = 'Dial limit reached, start the call in Mazed';
+const E164 = /^\+[1-9]\d{6,15}$/;
+
+// A missing or unreadable limit keeps the default, so a bad env value cannot turn the cap off.
+function dialBudget(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
 export function createMazedDialer({ config, store }) {
+  // Counted per server lifetime, across all cases: every real POST attempt, answered or not.
+  const dials = { count: 0, lastAt: -Infinity };
   const callsUrl = () => `${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/calls`;
 
   // The board is public. A Mazed error must not carry the auth key, even if the body echoes it.
@@ -46,16 +59,24 @@ export function createMazedDialer({ config, store }) {
       const agentId = config.mazedPlumberAgent || config.mazedPlumberProject || '';
       const to = toE164(contractor?.phone);
       // Refuse before the request: an empty agent or a number that is not E.164 must not become a real call.
-      if (!agentId || !/^\+[1-9]\d{6,15}$/.test(to)) {
+      if (!agentId || !E164.test(to)) {
         const reason = !agentId ? 'No Mazed plumber agent is set' : 'The plumber number is not a phone number Mazed can dial';
         return fail(action, caseRecord, reason);
       }
+      // The contractors in the demo data are invented: a real call only ever goes to the team's own phone.
+      const team = toE164(config.livePlumberPhone);
+      if (!E164.test(team) || to !== team) return fail(action, caseRecord, ONLY_TEAM_PHONE);
+      const gapMs = dialBudget(config.mazedDialMinGapMs, 180000);
+      const maxDials = dialBudget(config.mazedDialMax, 6);
+      if (dials.count >= maxDials || Date.now() - dials.lastAt < gapMs) return fail(action, caseRecord, DIAL_LIMIT);
+      dials.count += 1;
+      dials.lastAt = Date.now();
       action.mazedDial = 'sending';
       try {
         const res = await fetch(callsUrl(), {
           method: 'POST',
           headers: { Authorization: `Bearer ${config.mazedAuthKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agent_id: agentId, to }),
+          body: JSON.stringify({ agent_id: agentId, to: team }),
           redirect: 'error',
           signal: AbortSignal.timeout(10000),
         });

@@ -1,12 +1,13 @@
 # Night Desk state
 
-Last updated: 2026-12-18 by Grok (plumber dial over the Mazed REST API)
+Last updated: 2026-12-18 by Grok (team plumber phone and dial limit)
 
 ## Now
 - Built today from 12:04 at the Grok Build Hackathon Vienna.
 - Working end to end: a caller reaches the Night Desk agent in a Mazed video room, the agent uses the backend's MCP tools to identify the tenant, open the case and plan the actions, and the dashboard shows every step live with its reason. Owner email and insurance report wait for one-click approval.
 - Voice and reasoning: Percept 1 on Mazed takes the tenant call and can see the caller's camera, Grok 4.5 is the reasoning model on Mazed, Grok Voice 3.0 on Mazed places the call to the plumber.
 - `call_contractor` places that plumber call with one `POST /v1/calls` (`agent_id` and `to` in E.164). A failure shows "Start the plumber call in Mazed" and does not dial again.
+- A real dial goes only to `LIVE_PLUMBER_PHONE`. Other contractors are refused. At most one dial every 3 minutes, and 6 per server start (`NIGHTDESK_DIAL_MIN_GAP_MS`, `NIGHTDESK_DIAL_MAX`). A bad value keeps those defaults. The plumber brief names the tenant and leaves out the phone number.
 - Public board at https://nightdesk.taschler.net, read-only without the access key.
 
 ## Open
@@ -21,6 +22,7 @@ Last updated: 2026-12-18 by Grok (plumber dial over the Mazed REST API)
 - 12:40 The board is public and read-only. Every change needs the access key.
 - 13:00 Percept 1 takes the tenant call because it sees the camera and chains the tools reliably. Grok Voice 3.0 keeps the plumber call.
 - 13:40 The plumber call is one POST to Mazed's REST API, not a second POST and not a call with an empty agent id. The auth key is stripped from any error Mazed sends back, because the board is public. A redirect is refused so a 307 cannot place a second call.
+- 14:05 Real calls dial only the team's plumber phone, because the other numbers in the demo data are invented. The cap is per server start so Reset cannot be used to place more calls. An unreadable limit keeps the default instead of removing the cap.
 
 ## Done
 - 12:14 Server, live event stream and dashboard.

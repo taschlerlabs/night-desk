@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { startApp, post, get, waitUntil, byKind } from './helpers.js';
-import { toE164, createMazedDialer } from '../src/mazed-dialer.js';
+import { toE164, createMazedDialer, ONLY_TEAM_PHONE, DIAL_LIMIT } from '../src/mazed-dialer.js';
 
 // The plumber dial over Mazed's REST API: POST /v1/calls against a stand-in for Mazed, once per case.
 const KEY = 'k';
@@ -34,11 +34,11 @@ async function app(mazedApiUrl, overrides = {}) {
   return ctx;
 }
 
-// A minimal MCP client for the tenant's tools.
-function client(base) {
+// A minimal MCP client for the tenant's tools, or the plumber's on /mcp/plumber.
+function client(base, { query = '', path = '/mcp' } = {}) {
   let session;
   const rpc = async (method, params, id = 1) => {
-    const res = await fetch(`${base}/mcp`, {
+    const res = await fetch(`${base}${path}${query}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'x-nightdesk-key': KEY, ...(session ? { 'Mcp-Session-Id': session } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, ...(params ? { params } : {}) }),
@@ -114,7 +114,7 @@ test('call_contractor asks Mazed once to dial the plumber, with exactly agent_id
 test('the dialer itself never posts twice for the same case, also while the first request runs', async () => {
   const mazed = await fakeMazed(201, { call_id: 'call_9' });
   const log = [];
-  const config = { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `${mazed.url}/`, mazedPlumberAgent: 'agt_plumber', mazedPlumberProject: 'prj_plumber' };
+  const config = { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `${mazed.url}/`, mazedPlumberAgent: 'agt_plumber', mazedPlumberProject: 'prj_plumber', livePlumberPhone: '+43 660 0000201' };
   const dialer = createMazedDialer({ config, store: { log: (e) => log.push(e) } });
   const caseRecord = { id: 'ND-1', actions: [{ kind: 'call_contractor', state: 'running' }] };
   const contractor = { phone: '+43 660 0000201' };
@@ -153,7 +153,7 @@ test('Mazed refusing the call shows the operator hint and the case keeps waiting
 test('a missing plumber agent never places a call', async () => {
   const mazed = await fakeMazed(201, { id: 'call_x' });
   const log = [];
-  const config = { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: mazed.url, mazedPlumberAgent: '', mazedPlumberProject: '' };
+  const config = { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: mazed.url, mazedPlumberAgent: '', mazedPlumberProject: '', livePlumberPhone: '+43 660 0000201' };
   const dialer = createMazedDialer({ config, store: { log: (e) => log.push(e) } });
   const caseRecord = { id: 'ND-1', actions: [{ kind: 'call_contractor', state: 'running' }] };
   const result = await dialer.dial({ caseRecord, contractor: { phone: '+43 660 0000201' } });
@@ -194,4 +194,89 @@ test('an unreachable Mazed shows the operator hint within 11 s', { timeout: 1500
   assert.equal(action.state, 'running');
   assert.match(s.timeline.find((e) => e.kind === 'warn').detail, /^Mazed (could not be reached|did not answer)/);
   await post(base, `/api/reset?key=${KEY}`);
+});
+
+// Guards for real calls: only the team's own phone, and a global limit on how often Mazed is asked to dial.
+const plumberCase = (id) => ({ id, actions: [{ kind: 'call_contractor', state: 'running' }] });
+const TEAM = { phone: '+43 660 0000201' };
+const dialerConfig = (url, overrides = {}) => ({ plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: url, mazedPlumberAgent: 'agt_plumber', livePlumberPhone: '+43 660 0000201', ...overrides });
+
+test('a locksmith case never dials the invented locksmith number', async () => {
+  const mazed = await fakeMazed(201, { id: 'call_lock' });
+  const { base } = await app(mazed.url);
+  const tenant = client(base, { query: `?phone=${encodeURIComponent('+43 660 0000012')}` });
+  await tenant.connect();
+  assert.equal((await tenant.tool('lookup_tenant', {})).name, 'Lena Novak');
+  await tenant.tool('create_case', { description: 'I locked myself out of my apartment.' });
+  await tenant.tool('call_contractor', { trade: 'locksmith' });
+  const s = await waitUntil(async () => {
+    const now = await state(base);
+    return byKind(now.cases[0], 'call_contractor')?.hint ? now : null;
+  }, 5000, 'the operator hint');
+  assert.equal(s.cases[0].category, 'locked_out');
+  assert.equal(mazed.seen.length, 0, 'no request reaches Mazed');
+  const warn = s.timeline.find((e) => e.kind === 'warn' && e.title === 'Start the plumber call in Mazed');
+  assert.equal(warn.detail, ONLY_TEAM_PHONE);
+  assert.match(warn.reason, new RegExp(ONLY_TEAM_PHONE));
+});
+
+test('an empty or invalid team phone never dials', async () => {
+  const mazed = await fakeMazed(201, { id: 'call_x' });
+  for (const livePlumberPhone of ['', 'LIVE_PLUMBER_PHONE', '123']) {
+    const dialer = createMazedDialer({ config: dialerConfig(mazed.url, { livePlumberPhone }), store: { log: () => {} } });
+    const result = await dialer.dial({ caseRecord: plumberCase('ND-1'), contractor: TEAM });
+    assert.deepEqual(result, { ok: false, error: ONLY_TEAM_PHONE }, livePlumberPhone);
+  }
+  assert.equal(mazed.seen.length, 0);
+});
+
+test('two plumber cases within the gap place one call, the second gets the dial limit', async () => {
+  const mazed = await fakeMazed(201, { id: 'call_1' });
+  const log = [];
+  const dialer = createMazedDialer({ config: dialerConfig(mazed.url), store: { log: (e) => log.push(e) } });
+  const first = plumberCase('ND-1');
+  const second = plumberCase('ND-2');
+  assert.equal((await dialer.dial({ caseRecord: first, contractor: TEAM })).ok, true);
+  assert.deepEqual(await dialer.dial({ caseRecord: second, contractor: TEAM }), { ok: false, error: DIAL_LIMIT });
+  assert.equal(mazed.seen.length, 1);
+  assert.equal(second.actions[0].hint, 'Start the plumber call in Mazed');
+  assert.equal(log.at(-1).detail, DIAL_LIMIT);
+});
+
+test('the dial maximum holds even with no gap, and failed attempts count', async () => {
+  const mazed = await fakeMazed(500, { error: 'busy' });
+  const dialer = createMazedDialer({ config: dialerConfig(mazed.url, { mazedDialMinGapMs: 0, mazedDialMax: 1 }), store: { log: () => {} } });
+  assert.equal((await dialer.dial({ caseRecord: plumberCase('ND-1'), contractor: TEAM })).ok, false);
+  assert.equal(mazed.seen.length, 1);
+  assert.deepEqual(await dialer.dial({ caseRecord: plumberCase('ND-2'), contractor: TEAM }), { ok: false, error: DIAL_LIMIT });
+  assert.equal(mazed.seen.length, 1, 'the second case is refused before any request');
+});
+
+test('the dial limits come from the environment', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  assert.deepEqual([loadConfig({}, {}).mazedDialMinGapMs, loadConfig({}, {}).mazedDialMax], [180000, 6]);
+  const env = loadConfig({}, { NIGHTDESK_DIAL_MIN_GAP_MS: '5000', NIGHTDESK_DIAL_MAX: '2' });
+  assert.deepEqual([env.mazedDialMinGapMs, env.mazedDialMax], [5000, 2]);
+  const bad = loadConfig({}, { NIGHTDESK_DIAL_MIN_GAP_MS: 'soon', NIGHTDESK_DIAL_MAX: '-3' });
+  assert.deepEqual([bad.mazedDialMinGapMs, bad.mazedDialMax], [180000, 6]);
+});
+
+test('an unreadable dial limit still blocks the next call', async () => {
+  const mazed = await fakeMazed(201, { id: 'call_bad' });
+  const dialer = createMazedDialer({ config: dialerConfig(mazed.url, { mazedDialMinGapMs: 'soon', mazedDialMax: Number.NaN }), store: { log: () => {} } });
+  assert.equal((await dialer.dial({ caseRecord: plumberCase('ND-1'), contractor: TEAM })).ok, true);
+  assert.deepEqual(await dialer.dial({ caseRecord: plumberCase('ND-2'), contractor: TEAM }), { ok: false, error: DIAL_LIMIT });
+  assert.equal(mazed.seen.length, 1);
+});
+
+test('the plumber brief names the tenant without the phone number', async () => {
+  const mazed = await fakeMazed(201, { id: 'call_b' });
+  const { base } = await app(mazed.url);
+  await openCase(base);
+  const plumber = client(base, { path: '/mcp/plumber' });
+  await plumber.connect();
+  const brief = await plumber.tool('get_case_brief', {});
+  assert.equal(brief.tenant, 'Nikolas Taschler');
+  assert.ok(!JSON.stringify(brief).includes('0000007'), 'no digits of the tenant phone');
+  assert.ok(!JSON.stringify(brief).includes('6600000007'));
 });
