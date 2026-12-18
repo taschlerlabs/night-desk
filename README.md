@@ -65,8 +65,8 @@ A Mazed agent spends about 20 seconds per tool step, so on a call it uses one to
 | `notify_neighbor` | Warns the tenant below by text |
 | `draft_owner_email` | Drafts the owner update, held for Approve |
 | `draft_insurance_report` | Drafts the damage report, held for Approve |
-| `check_case_status` | Tells the agent the arrival time once the plumber has confirmed it |
-| `end_call` | Ends the call after the goodbye and runs any step still open. A call with no tool use for 3 minutes ends the same way, but never before its case is open and never while its plumber call is open |
+| `check_case_status` | Tells the agent the arrival time once the plumber has confirmed it. Every tool result can also carry `news_for_caller`, such as the confirmed arrival time, which the agent says right away |
+| `end_call` | Ends the call after the goodbye and runs any step still open. A call with an open case ends the same way after 3 minutes without a tool call, a call without a case after 10 minutes, and never while its plumber call is still running |
 
 If the agent skips a planned step, the autopilot runs it 30 seconds after the case opened or when the call ends. Every step is logged with its time and reason.
 
@@ -74,10 +74,10 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 
 - **Safety steps come only from the building file.** Safety codes come from a fixed list, and the backend turns them into text with the valve location from `demo-data.json`. The agent never reads out a location, a price or an arrival time that is not in a tool result.
 - **Nothing reaches the owner or the insurer without one click.** Both drafts stay in "waiting for approval" until the manager clicks Approve on the dashboard.
-- **The company rules win.** Where a rule matches what the caller said, its classification stands. If the agent said something else, the case gets a "Manager review" badge and the timeline says "Rules overruled the agent". Where no rule matches, the agent decides within the fixed lists: only five categories can be emergencies, gas always is, and a fraud attempt never gets a contractor.
-- **Danger to people reaches the manager at once.** Gas or a break-in alerts the manager right away, not only in the morning summary.
+- **The company rules win.** Where a rule matches what the caller said, its classification stands. If the agent said something else, the case gets a "Manager review" badge and the timeline says "Rules overruled the agent". Where no rule matches, the agent decides within the fixed lists: only seven categories can be emergencies, gas and fire always are, and a fraud attempt never gets a contractor.
+- **Danger to people reaches the manager at once.** Gas, fire, a person stuck in the elevator or a break-in alerts the manager right away, not only in the morning summary.
 - **Owner limits are respected.** Costs above the owner's limit in the building file go to the owner as a draft, never as a decision.
-- **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
+- **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water damage, gas, fire, a person stuck in the elevator, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
 - **The board is public, changes are not.** Anyone with the link can watch the dashboard, with phone numbers masked. Every call, approval and reset needs the access key, except on the presenting laptop itself, and a page from another site can't use that exemption. The live board takes at most 200 viewers at once.
 - **Real calls are rationed.** Only the team's own plumber phone is ever dialed, at most once every 3 minutes and 6 times per server run.
@@ -110,7 +110,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
  Dashboard (public/index.html): timeline, transcript, case card, actions, Approve
 ```
 
-With `NIGHTDESK_PLUMBER=mazed` and a Mazed key, `call_contractor` places the plumber call through Mazed's REST API (`POST /v1/calls`), and the plumber agent reports back over `/mcp/plumber`. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
+With `NIGHTDESK_PLUMBER=mazed` and a Mazed key, `call_contractor` places the plumber call through Mazed's REST API (`POST /v1/calls`), and the plumber agent reports back over `/mcp/plumber`. If the plumber agent never calls `confirm_arrival`, the backend reads the arrival time from the plumber call's transcript. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
 
 ## Run it locally
 
@@ -133,7 +133,7 @@ For the live setup, copy `.env.example` to `.env`, set `NIGHTDESK_KEY` and expos
 
 ## Tests
 
-`npm test` runs 91 tests in under 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
+`npm test` runs 97 tests in about 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
 
 ## What we built today
 
