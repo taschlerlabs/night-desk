@@ -639,7 +639,7 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
 /* Calls out of focus shrink to their header and last line. */
@@ -913,27 +913,44 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .intro-root { font-size: clamp(13px, min(1.2vw, 2.05vh), 26px); }
 body.intro { margin: 0; height: 100vh; overflow: hidden; }
 .slide { position: relative; height: 100vh; overflow: hidden; cursor: pointer; padding: 0 7.5vw; display: flex; flex-direction: column; justify-content: center; }
-.slide-moon {
-  position: absolute; right: 9vw; bottom: calc(15vh - 3.8rem); width: 20rem; height: 20rem; background: var(--brand-soft);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M19.6 8.2a8.6 8.6 0 1 0 4.2 12.6 7 7 0 0 1-4.2-12.6z'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M19.6 8.2a8.6 8.6 0 1 0 4.2 12.6 7 7 0 0 1-4.2-12.6z'/%3E%3C/svg%3E") center / contain no-repeat;
-  animation: slide-moon 1.2s var(--ease) 0.1s both, drift 10s ease-in-out 1.4s infinite alternate;
-}
-.slide-ground { position: absolute; left: 0; right: 0; bottom: 0; height: 15vh; background: var(--bg); }
 .slide-horizon { position: absolute; left: 0; right: 0; bottom: 15vh; height: 2px; background: var(--line-strong); transform-origin: left; animation: fill-x 1s var(--ease) both; }
 .slide-brand { position: relative; display: flex; align-items: center; gap: 0.9rem; margin-top: -12vh; font-family: var(--serif); font-size: 1.6rem; font-weight: 650; animation: rise 0.6s var(--ease) 0.2s both; }
 .slide-brand .brand-mark { width: 2.6rem; height: 2.6rem; color: var(--brand); }
 .slide-title { position: relative; margin: 2.2rem 0 0; max-width: none; font-family: var(--serif); font-size: 4.6rem; font-weight: 650; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance; animation: rise 0.7s var(--ease) 0.35s both; }
-.slide-sub { position: relative; margin: 1.6rem 0 0; max-width: 34ch; font-size: 1.55rem; line-height: 1.35; color: var(--muted); font-weight: 500; text-wrap: pretty; animation: rise 0.7s var(--ease) 0.55s both; }
+.slide-sub { position: relative; margin: 1.6rem 0 0; max-width: 36ch; font-size: 1.55rem; line-height: 1.35; color: var(--muted); font-weight: 500; text-wrap: pretty; animation: rise 0.7s var(--ease) 0.55s both; }
 .slide-fact { position: relative; display: flex; align-items: baseline; gap: 1.2rem; margin-top: 2.6rem; padding-top: 1.4rem; border-top: 1px solid var(--line); max-width: 44rem; animation: rise 0.7s var(--ease) 0.8s both; }
 .slide-number { font-family: var(--serif); font-size: 3.2rem; font-weight: 650; letter-spacing: -0.02em; color: var(--signal); font-variant-numeric: tabular-nums; }
-.slide-number-label { font-size: 1.25rem; font-weight: 550; color: var(--text); }
-.slide-source { margin-left: 0.4rem; font-size: 0.95rem; color: var(--muted); }
+.slide-number-label { max-width: 24rem; font-size: 1.2rem; line-height: 1.35; font-weight: 550; color: var(--text); text-wrap: pretty; }
+.slide-source { display: block; margin-top: 0.3rem; font-size: 0.95rem; color: var(--muted); }
 .slide-foot { position: absolute; left: 7.5vw; right: 7.5vw; bottom: calc(7.5vh - 0.75rem); display: flex; justify-content: space-between; align-items: baseline; font-size: 1.05rem; font-weight: 550; color: var(--muted); animation: fade 0.6s var(--ease) 1.1s both; }
 .slide-next { font-size: 0.95rem; }
 .presenting .slide-next { display: none; }
-@keyframes slide-moon { from { opacity: 0; transform: translateY(5rem); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+/* The drawing: an apartment building at night in ink lines, standing on the horizon. Apt 7 lit warm, water running
+   down to the window below. It arrives slowly: building, moon, then the lit window, then the water. */
+.slide-title, .slide-sub, .slide-fact, .slide-brand { z-index: 1; }
+.slide > .slide-title, .slide > .slide-sub { max-width: 52vw; }
+.slide-building { position: absolute; right: 8vw; bottom: 15vh; height: 68vh; width: auto; overflow: visible; color: var(--brand); --lit: #f0ae3c; --lit-glow: #f6c56e; }
+:root[data-theme="dark"] .slide-building { --lit: #ffc75e; --lit-glow: #ffcf73; }
+.slide-building g { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.slide-building .bd-faint { stroke-width: 1; stroke-opacity: 0.38; }
+.slide-building .bd-wash { fill: color-mix(in srgb, var(--brand) 5%, var(--bg)); stroke: none; }
+.slide-building .bd-wins { fill: color-mix(in srgb, var(--brand) 24%, var(--bg)); stroke: none; }
+.slide-building .bd-nb { stroke-width: 1.2; stroke-opacity: 0.4; fill: color-mix(in srgb, var(--brand) 9%, var(--bg)); }
+.slide-building .bd-stars { fill: currentColor; fill-opacity: 0.5; stroke: none; }
+.slide-building .bd-glow { fill: var(--lit-glow); stroke: none; filter: url(#bd-blur); opacity: 0.55; }
+.slide-building .bd-lit { fill: var(--lit); stroke: none; }
+.slide-building .bd-moon { fill: var(--brand-soft); stroke-width: 1.4; }
+.slide-building .bd-water { stroke: var(--signal); stroke-width: 2.2; }
+.slide-building .bd-water .drop { fill: var(--signal); stroke: none; }
+.slide-building .bd-body, .slide-building .bd-faint, .slide-building .bd-wins, .slide-building .bd-wash { animation: rise 1.1s var(--ease) 0.3s both; }
+.slide-building .bd-nb { animation: fade 1.2s var(--ease) 0.6s both; }
+.slide-building .bd-moon, .slide-building .bd-stars { animation: rise 1.2s var(--ease) 0.9s both; }
+.slide-building .bd-lit { animation: fade 1.4s var(--ease) 1.7s both; }
+.slide-building .bd-glow { animation: glow 1.8s var(--ease) 1.9s both; }
+@keyframes glow { from { opacity: 0; } to { opacity: 0.55; } }
+.slide-building .bd-water { transform-box: fill-box; transform-origin: top; animation: pour 0.9s var(--ease) 2.8s both; }
+@keyframes pour { from { opacity: 0; transform: scaleY(0); } to { opacity: 1; transform: none; } }
 
 /* ---------- Critic round 5 ---------- */
 
