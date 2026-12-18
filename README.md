@@ -50,7 +50,7 @@ The dashboard shows all of it live, with the time and the reason for every step.
 
 ![Both drafts approved with one click, case closed](docs/img/dashboard-closed.png)
 
-The screenshots come from the scripted run, whose clock is set to Friday 18:40. The case card says "Classified by the company rules", as it does on a live Mazed call without an xAI key.
+The screenshots show the board as the manager sees it. The case card says "Classified by the company rules", as it does on a live Mazed call without an xAI key.
 
 ## Who does what on the call
 
