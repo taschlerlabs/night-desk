@@ -32,7 +32,7 @@ export function createApp(config) {
   const orchestrator = createOrchestrator({ config, store, directory });
   const calls = createCallManager({ config, store, directory, orchestrator, dialer: createMazedDialer({ config, store }) });
   orchestrator.attachCalls(calls);
-  const events = createEventStream(store);
+  const events = createEventStream(store, { maxClients: config.maxStreamClients });
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
   const plumberMcp = createMcpServer({ config, store, orchestrator, calls, directory, role: 'contractor' });
   const mazedWebhook = createMazedWebhook({ config, store, calls, mcp, plumberMcp });
@@ -100,7 +100,16 @@ export function createApp(config) {
   // The board is public and read-only: judges can watch it from the submission link. Everything that changes
   // state needs the key, except on the presenting laptop itself (a loopback request with no proxy in front).
   const READ_ONLY = new Set(['/api/state', '/api/events', '/api/health', '/api/clock', '/api/scenarios']);
-  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'];
+  // A browser page from another site can reach localhost too, so its Origin has to be this machine as well.
+  const localOrigin = (origin) => {
+    if (origin === undefined) return true;
+    try {
+      return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(new URL(origin).hostname);
+    } catch {
+      return false;
+    }
+  };
+  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'] && localOrigin(req.headers.origin);
   const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
   // Phone numbers in full only for the presenting laptop and readers with the key. Without a key set, the public gets the masked copy.
   const fullReader = (url, req) => local(req) || (Boolean(config.accessKey) && authorized(url, req));
@@ -136,7 +145,8 @@ export function createApp(config) {
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/mock-realtime' && fake) return fake.handleUpgrade(req, socket, head);
+    // The local voice stand-in is for our own server's sessions: the laptop itself, or a client with the key.
+    if (url.pathname === '/mock-realtime' && fake && mayChange(url, req)) return fake.handleUpgrade(req, socket, head);
     const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
     if (match && mayChange(url, req)) {
       return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0 }));

@@ -9,6 +9,11 @@ const dialNum = (value, fallback) => {
   const n = num(value, fallback);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
+// A blank, zero or unreadable viewer cap keeps the default. It must not turn the live board off.
+const streamCap = (value, fallback) => {
+  const n = Math.floor(num(value, fallback));
+  return Number.isFinite(n) && n >= 1 ? n : fallback;
+};
 
 // Every setting in one place. Tests pass overrides and an empty env instead of touching process.env.
 export function loadConfig(overrides = {}, env = process.env) {
@@ -74,6 +79,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
     mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
     mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),
+    // Live board viewers at once (server-sent event streams). More get 503.
+    maxStreamClients: streamCap(env.NIGHTDESK_MAX_STREAMS, 200),
     // One console line per MCP request: time, path, method or tool, status and server time. 0 turns it off.
     mcpLog: env.NIGHTDESK_MCP_LOG !== '0',
     ...overrides,

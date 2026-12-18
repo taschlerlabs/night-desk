@@ -77,7 +77,7 @@ export function createStore({ snapshotPath }) {
 
 // Server-sent events: the full state on connect and after every change, at most one frame per 40 ms.
 // Each client is full or masked from the moment it connects: public readers never get a phone number.
-export function createEventStream(store) {
+export function createEventStream(store, { maxClients = 200 } = {}) {
   const clients = new Map();
   let pending = null;
 
@@ -92,11 +92,24 @@ export function createEventStream(store) {
       pending = null;
       if (!clients.size) return;
       const frame = frames();
-      for (const [res, masked] of clients) res.write(masked ? frame.masked : frame.full);
+      for (const [res, masked] of clients) {
+        try {
+          res.write(masked ? frame.masked : frame.full);
+        } catch {
+          clients.delete(res);
+        }
+      }
     }, 40);
   });
 
   return function handle(req, res, { masked = true } = {}) {
+    // Every viewer holds a connection and gets every frame: past the cap, new viewers are turned away.
+    // A zero, negative or unreadable cap would turn the live board off, so it stays at the default.
+    const cap = Number.isFinite(maxClients) && maxClients >= 1 ? maxClients : 200;
+    if (clients.size >= cap) {
+      res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '10' });
+      return res.end(JSON.stringify({ error: 'Too many viewers' }));
+    }
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -107,10 +120,19 @@ export function createEventStream(store) {
     res.write(`retry: 1500\n${masked ? frame.masked : frame.full}`);
     clients.set(res, masked);
     // A named event every 2 s lets the page notice a proxy that holds the stream back, and switch to polling.
-    const heartbeat = setInterval(() => res.write('event: ping\ndata: {}\n\n'), 2000);
-    req.on('close', () => {
+    let heartbeat;
+    const drop = () => {
       clearInterval(heartbeat);
       clients.delete(res);
-    });
+    };
+    heartbeat = setInterval(() => {
+      try {
+        res.write('event: ping\ndata: {}\n\n');
+      } catch {
+        drop();
+      }
+    }, 2000);
+    req.on('close', drop);
+    res.on('error', drop);
   };
 }
