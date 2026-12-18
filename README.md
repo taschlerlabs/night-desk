@@ -8,12 +8,12 @@ Demo video (2 minutes): [VIDEO LINK]
 
 ## The 90-second story
 
-Friday, 18:40. The office of Danube View Property Management is closed. Anna Huber in Apt 7, Margaretenstrasse 42, calls because water is coming out of the wall under her sink and dripping into the apartment below.
+Friday, 18:40. The office of Danube View Property Management is closed. Nikolas Taschler in Apt 7, Margaretenstrasse 42, calls because water is coming out of the wall under his sink and dripping into the apartment below.
 
-1. Night Desk answers in a Mazed video room, recognizes Anna and opens a case: water damage, emergency, policy WH-2291-0042, deductible EUR 300.
-2. It talks her to the main water valve, "basement, door B, red wheel left of the meters", read from the building file.
-3. It phones Wagner Plumbing, briefs the plumber and writes his arrival time back into the case.
-4. Anna gets the arrival time by text, and the neighbor below gets a warning.
+1. Night Desk answers in a Mazed video room, recognizes Nikolas and opens a case: water damage, emergency, policy WH-2291-0042, deductible EUR 300.
+2. It talks him to the main water valve, "basement, door B, red wheel left of the meters", read from the building file.
+3. It phones Matthias Stadlinger of Wagner Plumbing, briefs him and writes his arrival time back into the case.
+4. Nikolas gets the arrival time by text, and the neighbor below gets a warning.
 5. The owner email and the insurance report are drafted with policy, deductible and arrival time filled in. They wait for the manager.
 6. In the morning the manager clicks Approve twice, and the case closes.
 
@@ -43,12 +43,13 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 - **Owner limits are respected.** Costs above the owner's limit in the building file go to the owner as a draft, never as a decision.
 - **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
+- **The board is public, changes are not.** Anyone with the link can watch the dashboard. Every call, approval and reset needs the access key, except on the presenting laptop itself.
 - **The demo sends nothing real.** Texts and emails appear on the dashboard instead of going out, and approved drafts are marked as simulated.
 
 ## Architecture
 
 ```
- Tenant (phone A)                          Plumber (phone B)
+ Tenant                                    Plumber
  Mazed video room "night-desk"             real phone call from a Mazed number
         |                                            |
  Mazed agent                               second Mazed agent
@@ -72,7 +73,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
  Dashboard (public/index.html): timeline, transcript, case card, actions, Approve
 ```
 
-The plumber leg runs through Mazed with `NIGHTDESK_PLUMBER=mazed`. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
+With `NIGHTDESK_PLUMBER=mazed` and a Mazed key, `call_contractor` places the plumber call through Mazed's own MCP server, and the plumber agent reports back over `/mcp/plumber`. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
 
 ## How Grok and Mazed are used
 
