@@ -38,6 +38,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     // Mazed's own MCP server, used to place the plumber call when plumberLeg is mazed and a key is set.
     // The live model that takes the tenant's video call in Mazed, as the board names it.
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
+    // The reasoning model behind the Mazed agent, which classifies the case on the call.
+    reasoningModel: env.NIGHTDESK_REASONING_MODEL || 'Grok 4.5',
     // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up.
     mazedIdleEndMs: num(env.NIGHTDESK_MAZED_IDLE_END_MS, 60000),
     mazedMcpUrl: env.MAZED_MCP_URL || 'https://mcp.mazed.ai/mcp',

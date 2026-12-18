@@ -22,7 +22,7 @@ Tools (`tools/list` returns them in this order. A Mazed call that has no tool ca
 | Tool | Arguments | What it does |
 |---|---|---|
 | `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Nikolas Taschler) |
-| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
+| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`), optional the agent's own classification: `category`, `emergency`, `urgency`, `safety_actions`, `contractor_trade`, `affects_other_unit` (the company rules check it, a disagreement flags the case for review) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
 | `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Calls the plumber, through Mazed or on our plumber page (section 5). The arrival time comes later |
 | `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
 | `notify_neighbor` | none | Warns the tenant below by text |
@@ -62,7 +62,7 @@ Keep the caller safe, open a case and get help on the way, so the property manag
 - Confirm name, address and unit in one short sentence. If no tenant is found, ask for name and address and call lookup_tenant again with them.
 ### 2) Open the case
 - Let the caller describe the problem. Ask at most one short follow-up question.
-- Say "One moment, I'm opening your case." Then call create_case with a one-sentence description of what the caller said.
+- Say "One moment, I'm opening your case." Then call create_case with a one-sentence description of what the caller said, and with your own judgment of the case: category, emergency, urgency, safety_actions, contractor_trade and affects_other_unit. The company rules check it.
 - Read the safety_steps from the result, one or two at a time, and check they are done.
 ### 3) Get help
 - If next_actions lists call_contractor, call call_contractor and say who you are calling.

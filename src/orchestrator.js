@@ -1,5 +1,5 @@
 import { classifyCase } from './classify.js';
-import { buildPlan, categoryLabel, classifyByRules, clockTime, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
+import { buildPlan, categoryLabel, classifyByRules, clockTime, normalizeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
 import * as text from './messages.js';
 import { etaSystemMessage } from './prompts.js';
 
@@ -54,7 +54,21 @@ export function createOrchestrator({ config, store, directory }) {
     return { found: true, tenant_id: tenant.id, name: tenant.name, unit: tenant.unit, address: building.address, language: tenant.language };
   }
 
-  async function createCase({ description, caller_language: language }, ctx) {
+  // The agent's own classification from the call, clamped by the company rules. Disagreement goes to the manager.
+  const AGENT_FIELDS = ['category', 'emergency', 'urgency', 'safety_actions', 'contractor_trade', 'affects_other_unit'];
+  function classifyByAgent(args, rules) {
+    const raw = Object.fromEntries(AGENT_FIELDS.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+    const result = normalizeClassification(raw, rules);
+    if (result.affects_other_unit && result.category === 'water_damage' && !result.notify.includes('neighbor_below')) result.notify = [...result.notify, 'neighbor_below'];
+    if (result.category !== rules.category) {
+      result.summary_en = String(args.description || '').trim().replace(/\.$/, '') || categoryLabel(result.category);
+      result.reasoning = 'The agent judged it from the call';
+    }
+    return { result, rules, source: 'agent', ms: 0, note: null, disagrees: result.category !== rules.category || result.emergency !== rules.emergency };
+  }
+
+  async function createCase(args, ctx) {
+    const { description, caller_language: language } = args;
     const call = store.getCall(ctx.callId);
     const existing = caseOf(ctx);
     if (existing) return agentView(existing);
@@ -65,7 +79,10 @@ export function createOrchestrator({ config, store, directory }) {
     const officeOpen = isOfficeOpen(now);
     const fullText = [description, ...(call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text)].join(' ');
     const background = config.classifyMode === 'background' && !config.mock && Boolean(config.apiKey);
-    const classified = background
+    const byAgent = typeof args.category === 'string' && args.category !== '';
+    const classified = byAgent
+      ? classifyByAgent(args, classifyByRules(fullText, { language: tenant?.language }))
+      : background
       ? { result: classifyByRules(fullText, { language: tenant?.language }), source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
       : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
     const c = classified.result;
@@ -103,7 +120,13 @@ export function createOrchestrator({ config, store, directory }) {
       language: c.caller_language,
       summaryEn: c.summary_en,
       reasoning: c.reasoning,
-      classifiedBy: { source: classified.source, ms: classified.ms, note: classified.note || null, model: classified.source === 'grok' ? config.textModel : null },
+      classifiedBy: {
+        source: classified.source,
+        ms: classified.ms,
+        note: classified.note || null,
+        model: classified.source === 'grok' ? config.textModel : classified.source === 'agent' ? config.reasoningModel : null,
+        platform: classified.source === 'agent' && call?.channel === 'mazed' ? 'mazed' : null,
+      },
       officeOpen,
       safety: safetySteps(c.safety_actions, building),
       safetyCodes: c.safety_actions,
@@ -124,8 +147,18 @@ export function createOrchestrator({ config, store, directory }) {
     if (call) call.caseId = caseRecord.id;
     store.changed();
 
-    const how = classified.source === 'grok' ? `Grok (${config.textModel}) classified it in ${(classified.ms / 1000).toFixed(1)} s` : classified.note || 'Company rules';
+    const how =
+      classified.source === 'grok'
+        ? `Grok (${config.textModel}) classified it in ${(classified.ms / 1000).toFixed(1)} s`
+        : classified.source === 'agent'
+          ? `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
+          : classified.note || 'Company rules';
     log(caseRecord, { kind: 'case', title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason: `${how}. ${c.reasoning}`, callId: ctx.callId });
+    if (classified.disagrees) {
+      const { rules } = classified;
+      caseRecord.flags.push('review');
+      log(caseRecord, { kind: 'warn', title: `Rules disagree: ${categoryLabel(rules.category)}, emergency ${rules.emergency ? 'yes' : 'no'}`, reason: 'The manager should review the plan', callId: ctx.callId });
+    }
     for (const action of caseRecord.actions) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
 
     runImmediate(caseRecord, ctx);

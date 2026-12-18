@@ -66,7 +66,7 @@ function renderCase(c, state) {
     c.classifiedBy?.source === 'grok'
       ? `Classified by Grok (${esc(c.classifiedBy.model)}) in ${(c.classifiedBy.ms / 1000).toFixed(1)} s`
       : c.classifiedBy?.source === 'agent'
-        ? `Classified by the voice agent on the call (${esc(c.classifiedBy.note || 'Grok')}), checked against the company rules`
+        ? `Classified on the call by the agent (${esc(c.classifiedBy.model || 'Grok')} reasoning${c.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
         : `Classified by the company rules${c.classifiedBy?.note ? `, ${esc(c.classifiedBy.note)}` : ''}`;
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
   let eta = '';
@@ -95,6 +95,7 @@ function renderCase(c, state) {
     <div class="case-head">
       <h1 class="case-title">${esc(c.categoryLabel)}</h1>
       ${c.emergency ? '<span class="badge">Emergency</span>' : fraud || '<span class="badge outline">Not urgent</span>'}
+      ${c.flags.includes('review') ? '<span class="badge outline">Manager review</span>' : ''}
     </div>
     <p class="case-summary">${esc(c.summaryEn)}</p>
     <dl class="facts">${facts.map(([k, v, wide]) => `<div class="${wide || ''}"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>

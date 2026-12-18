@@ -1,3 +1,5 @@
+import { CATEGORIES, SAFETY_CODES, TRADES, URGENCIES } from './rules.js';
+
 // Function tools in the flat format of xAI's speech-to-speech guide: { type: "function", name, description, parameters }.
 // The same list is served to Mazed over MCP (src/mcp.js).
 
@@ -21,10 +23,16 @@ export const TENANT_TOOLS = [
   ),
   fn(
     'create_case',
-    'Open a case for what the caller reported. Returns category, emergency, safety_steps to read out and next_actions.',
+    'Open a case for what the caller reported. Classify it yourself with the optional fields, the company rules check your choice. Returns category, emergency, safety_steps to read out and next_actions.',
     {
       description: { type: 'string', description: 'One sentence: what the caller reported' },
       caller_language: { type: 'string', enum: ['en', 'de', 'other'] },
+      category: { type: 'string', enum: CATEGORIES, description: 'Your classification of the case' },
+      emergency: { type: 'boolean', description: 'True if it must be handled tonight' },
+      urgency: { type: 'string', enum: URGENCIES },
+      safety_actions: { type: 'array', items: { type: 'string', enum: SAFETY_CODES }, description: 'Safety steps for the caller, codes only' },
+      contractor_trade: { type: 'string', enum: TRADES },
+      affects_other_unit: { type: 'boolean', description: 'True if the damage may reach another apartment' },
     },
     ['description'],
   ),

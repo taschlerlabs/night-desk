@@ -362,3 +362,57 @@ test('a silent Mazed call ends after the idle time, but not while its plumber ca
     ctx.app.config.plumberLeg = 'script';
   }
 });
+
+test('the agent classifies on the call: its choice drives the plan, the company rules check it', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', {
+    description: PIPE,
+    category: 'water_damage',
+    emergency: true,
+    urgency: 'immediate',
+    safety_actions: ['close_local_valve', 'close_main_valve'],
+    contractor_trade: 'plumber',
+    affects_other_unit: true,
+  });
+  assert.equal(opened.category, 'water_damage');
+  assert.equal(opened.emergency, true);
+  assert.ok(opened.next_actions.includes('call_contractor'));
+  assert.ok(opened.next_actions.includes('notify_neighbor'));
+  assert.equal(opened.safety_steps.length, 2, 'only the safety steps the agent chose');
+  const s = await state();
+  const c = s.cases[0];
+  assert.deepEqual([c.classifiedBy.source, c.classifiedBy.model, c.classifiedBy.platform], ['agent', 'Grok 4.5', 'mazed']);
+  assert.deepEqual(c.flags, [], 'rules agree, no review');
+  const entry = s.timeline.find((e) => e.title.startsWith(`Case ${c.id}`));
+  assert.match(entry.reason, /^Classified on the call by the agent \(Grok 4\.5 reasoning on Mazed\), checked against company rules\./);
+});
+
+test('agent classification: the rules clamp a fraud emergency, and a disagreement flags the case for review', async () => {
+  const a = await connect();
+  const fraud = await tool(a.session, 'create_case', { description: 'Caller wants the bank details changed to a new IBAN.', category: 'fraud_attempt', emergency: true, contractor_trade: 'plumber' });
+  assert.equal(fraud.category, 'fraud_attempt');
+  assert.equal(fraud.emergency, false, 'fraud is never an emergency');
+  assert.equal(fraud.contractor, null);
+
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const b = await connect();
+  await tool(b.session, 'lookup_tenant', {});
+  const opened = await tool(b.session, 'create_case', { description: 'The tap in the bathroom drips a little.', category: 'water_damage', emergency: true, contractor_trade: 'plumber' });
+  assert.equal(opened.emergency, true, 'the agent decides, within the company rules');
+  const s = await state();
+  assert.ok(s.cases[0].flags.includes('review'));
+  const warn = s.timeline.find((e) => e.kind === 'warn' && e.title.startsWith('Rules disagree'));
+  assert.equal(warn.title, 'Rules disagree: Repair, emergency no');
+  assert.equal(warn.reason, 'The manager should review the plan');
+});
+
+test('create_case offers the classification fields with the company enums', async () => {
+  const { session } = await connect();
+  const { body } = await rpc('tools/list', {}, { session });
+  const props = body.result.tools.find((t) => t.name === 'create_case').inputSchema;
+  assert.deepEqual(props.required, ['description']);
+  for (const key of ['category', 'emergency', 'urgency', 'safety_actions', 'contractor_trade', 'affects_other_unit']) assert.ok(props.properties[key], key);
+  assert.ok(props.properties.category.enum.includes('fraud_attempt'));
+  assert.ok(props.properties.safety_actions.items.enum.includes('close_main_valve'));
+});
