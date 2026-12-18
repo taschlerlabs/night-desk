@@ -12,7 +12,7 @@ const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // A platform call cannot get the plumber's arrival time pushed into it, so the agent asks for it.
 const STATUS_TOOL = {
   name: 'check_case_status',
-  description: 'Get what to tell the caller about help: the arrival time once the contractor confirmed. Check when the caller asks when help arrives, or once after the plumber confirms. Read say_to_caller to the caller, never answer from memory.',
+  description: 'Get what to tell the caller about help: the arrival time once the contractor confirmed. Check when the caller asks when help arrives, or once after the plumber confirms. Read say_to_caller to the caller, never answer from memory. Results of every tool may carry news_for_caller: say it to the caller right away.',
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
@@ -50,7 +50,7 @@ export function mcpTools() {
   ];
 }
 
-const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call create_case once you know what happened: it identifies the caller and starts every step. Read say_to_caller, then only the steps still in next_actions. Use check_case_status when the caller asks when help arrives, end_call after the goodbye. Read safety steps, prices and arrival times only from tool results.';
+const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call create_case once you know what happened: it identifies the caller and starts every step. Read say_to_caller, then only the steps still in next_actions. Use check_case_status when the caller asks when help arrives, end_call after the goodbye. Read safety steps, prices and arrival times only from tool results. If a tool result includes news_for_caller, say that to the caller right away.';
 
 // The plumber's side, for a Mazed agent that phones the contractor: read the brief, write back the arrival time.
 const BRIEF_TOOL = {
@@ -212,6 +212,28 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     };
   }
 
+  // News the caller has not heard yet: the arrival time, or that the contractor cannot come. Each is said once.
+  // The flags are set only when the line is actually put on a result, so a failed tool does not swallow it.
+  function newsFor(call) {
+    const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
+    if (!caseRecord) return null;
+    const told = caseRecord.newsTold || {};
+    const company = caseRecord.contractor?.company;
+    const action = caseRecord.actions?.find((a) => a.kind === 'call_contractor');
+    const parts = [];
+    if (caseRecord.eta && !told.eta) parts.push(['eta', `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes. You'll get a text with the time.`]);
+    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '') && !told.unavailable) parts.push(['unavailable', `${company} can't come tonight. The property manager is alerted and will organize another firm.`]);
+    if (!parts.length) return null;
+    return {
+      text: parts.map(([, line]) => line).join(' '),
+      commit() {
+        const flags = (caseRecord.newsTold ||= {});
+        for (const [key] of parts) flags[key] = true;
+        store.changed();
+      },
+    };
+  }
+
   function hangUp(call) {
     calls.endCall(call.id, 'The agent said goodbye and hung up');
     return { ok: true, ended: true };
@@ -241,11 +263,31 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
+    const result = await tenantTool(call, name, args);
+    // A Mazed call gets no message pushed into it, so news rides on the next tool result, whatever the tool.
+    const news = newsFor(call);
+    // Errors and already_done answers carry the news too, the agent reads them all. Only a missing result keeps it.
+    if (!news || !result || typeof result !== 'object' || Array.isArray(result)) return result;
+    news.commit();
+    return { news_for_caller: news.text, ...result };
+  }
+
+  async function tenantTool(call, name, args) {
     if (name === END_TOOL.name) return hangUp(call);
     if (name === SEEN_TOOL.name) return observe(call, args.observation);
     if (name === STATUS_TOOL.name) {
       // An agent that polls in a loop is told to wait, instead of getting the same answer forty times.
       const status = caseStatus(call);
+      // The arrival in say_to_caller counts as told, so it is not repeated as news.
+      // A reset can drop the case while this call still names it. That must not crash the tool.
+      const record = call.caseId ? store.getCase(call.caseId) : null;
+      const etaTold = Boolean(status.eta_minutes);
+      const unavailableTold = /can't come tonight/.test(status.say_to_caller || '');
+      if (record && (etaTold || unavailableTold)) {
+        const told = (record.newsTold ||= {});
+        if (etaTold) told.eta = true;
+        if (unavailableTold) told.unavailable = true;
+      }
       const same = JSON.stringify(status) === call.lastStatus && Date.now() - (call.lastStatusAt || 0) < 20000;
       call.lastStatus = JSON.stringify(status);
       if (!same) call.lastStatusAt = Date.now();

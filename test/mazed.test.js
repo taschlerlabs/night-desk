@@ -684,3 +684,56 @@ test('a new caller in the same Mazed room: create_case after an abandoned call e
   assert.equal(s.cases.length, 2);
   assert.equal(byKind(s.cases[0], 'manager_summary').state, 'done', 'the old call ended like a hang-up');
 });
+
+test('news for the caller: the arrival rides once on the next tool result, whatever the tool', async () => {
+  const { session } = await connect();
+  await tool(session, 'create_case', { description: PIPE });
+  await waitUntil(async () => (await state()).cases[0]?.eta, 30000, 'the scripted plumber to confirm');
+  const first = await tool(session, 'log_observation', { observation: 'The floor is wet.' });
+  assert.equal(Object.keys(first)[0], 'news_for_caller');
+  assert.match(first.news_for_caller, /^Wagner Plumbing confirmed: they arrive at about \d\d:\d\d, in about 40 minutes\. You'll get a text with the time\.$/);
+  const second = await tool(session, 'log_observation', { observation: 'The water stopped.' });
+  assert.equal(second.news_for_caller, undefined, 'said exactly once');
+  const done = await tool(session, 'call_contractor', {});
+  assert.equal(done.status, 'already_done');
+  assert.equal(done.news_for_caller, undefined);
+});
+
+test('check_case_status always starts with what to say: waiting, then the confirmed arrival', async () => {
+  ctx.app.config.plumberLeg = 'mazed'; // nobody answers until the plumber agent confirms
+  try {
+    const before = await connect();
+    assert.match((await tool(before.session, 'check_case_status')).say_to_caller, /not open yet/);
+    await tool(before.session, 'create_case', { description: PIPE });
+    const waiting = await tool(before.session, 'check_case_status');
+    assert.deepEqual(Object.keys(waiting).slice(0, 2), ['ok', 'say_to_caller']);
+    assert.equal(waiting.say_to_caller, "I'm still waiting for Wagner Plumbing to confirm. You'll get a text with the time.");
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    await tool(plumber.session, 'confirm_arrival', { eta_minutes: 35 }, '', '/mcp/plumber');
+    const confirmed = await tool(before.session, 'check_case_status');
+    assert.match(confirmed.say_to_caller, /^Wagner Plumbing confirmed: they arrive at about \d\d:\d\d, in about 35 minutes\.$/);
+    assert.equal(confirmed.news_for_caller, undefined, 'the status already said it');
+    assert.equal((await tool(before.session, 'log_observation', { observation: 'Still wet.' })).news_for_caller, undefined);
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});
+
+test('news for the caller: a contractor who cannot come is said once', async () => {
+  ctx.app.config.plumberLeg = 'mazed';
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    await tool(plumber.session, 'report_unavailable', { reason: 'Stuck at another job' }, '', '/mcp/plumber');
+    // A tool answer that is no success carries the news as well.
+    const next = await tool(session, 'call_contractor', {});
+    assert.equal(next.status, 'failed');
+    assert.equal(next.news_for_caller, "Wagner Plumbing can't come tonight. The property manager is alerted and will organize another firm.");
+    assert.equal((await tool(session, 'log_observation', { observation: 'Still water.' })).news_for_caller, undefined);
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});
