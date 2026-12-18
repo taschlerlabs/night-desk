@@ -64,7 +64,7 @@ The voice agent decides which tool to call. Our backend runs the tool and enforc
 | `draft_owner_email` | Drafts the owner update, held for Approve |
 | `draft_insurance_report` | Drafts the damage report, held for Approve |
 | `check_case_status` | Tells the agent the arrival time once the plumber has confirmed it |
-| `end_call` | Ends the call after the goodbye and runs any step still open |
+| `end_call` | Ends the call after the goodbye and runs any step still open. A call with no tool use for 60 seconds ends the same way, unless its plumber call is still open |
 
 If the agent skips a planned step, the autopilot runs it 30 seconds after the case opened or when the call ends. Every step is logged with its time and reason.
 
@@ -92,7 +92,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
  | Night Desk backend (Node 22, plain http + ws)                    |
  |   /mcp            tenant tools          src/mcp.js               |
  |   /mcp/plumber    get_case_brief, confirm_arrival,               |
- |                   report_unavailable                             |
+ |                   report_unavailable, end_call                   |
  |   /api/mazed/webhook   call finished    src/mazed-webhook.js     |
  |   orchestrator.js  cases, plan, tools, approvals, autopilot      |
  |   rules.js         office hours, emergencies, safety steps, plan |
