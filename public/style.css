@@ -165,7 +165,7 @@ select {
 }
 .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .col > .section-title { position: sticky; top: -0.6rem; z-index: 3; background: var(--bg); padding: 0.85rem 0 0.35rem; margin-top: -0.6rem; }
-.col > .section-title:first-child { margin-top: -0.6rem; }
+.col > .section-title:first-child { margin-top: -0.6rem; box-shadow: 0 -1.2rem 0 var(--bg); }
 .col-transcript:has(.callbox.live) .section-title::before {
   content: "";
   width: 0.5rem;
@@ -654,3 +654,49 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .action.done .label { font-weight: 600; color: var(--muted); }
 .action.waiting_approval .detail { display: none; }
 .action.waiting_approval details { margin-top: 0.1rem; }
+
+/* The morning briefing: the calm end of the story, green only for what is done. */
+.briefing {
+  position: relative;
+  margin-bottom: 1.1rem;
+  padding: 1.3rem 1.5rem 1.35rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.briefing::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background: var(--ok); }
+.briefing-kicker { color: var(--muted); font-size: 0.76rem; font-weight: 600; }
+.briefing-title { margin: 0.2rem 0 0; font-family: var(--serif); font-size: 2.4rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.05; }
+.briefing-lede { margin: 0.45rem 0 0.9rem; font-size: 1.12rem; font-weight: 600; color: var(--ok); }
+.briefing-list { list-style: none; margin: 0; padding: 0.85rem 0 0; border-top: 1px solid var(--line); display: grid; gap: 0.5rem; }
+.briefing-list li { position: relative; padding-left: 1.75rem; font-size: 0.98rem; line-height: 1.35; }
+.briefing-list li::before {
+  content: "";
+  position: absolute;
+  left: 0.1rem;
+  top: 0.12rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 50%;
+  background: var(--ok-soft);
+}
+.briefing-list li::after {
+  content: "";
+  position: absolute;
+  left: 0.48rem;
+  top: 0.3rem;
+  width: 0.26rem;
+  height: 0.5rem;
+  border: solid var(--ok);
+  border-width: 0 0.13rem 0.13rem 0;
+  transform: rotate(45deg);
+}
+.briefing.fresh { animation: rise 0.45s var(--ease) both; }
+.briefing.fresh::before { transform-origin: top; animation: grow-y 0.45s var(--ease) 0.1s both; }
+.briefing.fresh .briefing-title { animation: rise 0.42s var(--ease) 0.1s both; }
+.briefing.fresh .briefing-lede { animation: rise 0.4s var(--ease) 0.18s both; }
+.briefing.fresh .briefing-list li { animation: rise 0.38s var(--ease) both; animation-delay: calc(0.26s + var(--i, 0) * 70ms); }
+.briefing-list li:nth-child(2) { --i: 1; } .briefing-list li:nth-child(3) { --i: 2; } .briefing-list li:nth-child(4) { --i: 3; }
+.briefing-list li:nth-child(5) { --i: 4; } .briefing-list li:nth-child(n + 6) { --i: 5; }

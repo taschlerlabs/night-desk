@@ -73,7 +73,8 @@ function renderCase(c, state) {
   const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
   lastEta = etaKind;
   let news = '';
-  if (closedNow) {
+  if (closedNow && c.actions.some((a) => a.approvedAt)) news = '';
+  else if (closedNow) {
     const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
     news = `<div class="resolved ${etaFresh}"><span class="resolved-mark" aria-hidden="true"></span><div><strong>Case closed</strong><small>${
       approvals.length ? `${esc(manager)} approved ${approvals.length === 1 ? 'the draft' : 'both drafts'} with one click.${c.eta ? ` ${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}.` : ''}` : 'Every step is done.'
@@ -91,7 +92,7 @@ function renderCase(c, state) {
   lastCaseId = c.id;
   // Once help is booked, the card keeps what the rest of the story needs: who, the owner and the estimate.
   const settled = c.eta || closedNow ? 'settled' : '';
-  return `<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${closedNow ? 'closed' : ''} ${settled} ${caseFresh}">
+  return `${closedNow ? briefing(c, etaFresh) : ''}<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${closedNow ? 'closed' : ''} ${settled} ${caseFresh}">
     <div class="case-id">Case ${esc(c.id)} · opened ${time(c.createdAt, false)}</div>
     <div class="case-head">
       <h1 class="case-title">${esc(c.categoryLabel)}</h1>
@@ -103,6 +104,30 @@ function renderCase(c, state) {
     <p class="case-summary">${esc(c.summaryEn)}</p>
     <dl class="facts">${facts.map(([k, v, wide]) => `<div class="${wide || ''}"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
   </article>`;
+}
+
+// The morning briefing: the manager's view of the night once the drafts are approved, built from the case itself.
+function briefing(c, fresh) {
+  const approved = c.actions.filter((a) => a.approvedAt);
+  if (!approved.length) return '';
+  const first = manager.split(' ')[0];
+  const done = (kind) => c.actions.find((a) => a.kind === kind && a.state === 'done');
+  const where = [c.building?.address?.split(',')[0], c.tenant?.unit?.split(',')[0]].filter(Boolean).join(', ');
+  const items = [
+    `${esc(c.categoryLabel)}${where ? ` at ${esc(where)}` : ''}${c.tenant ? `, reported by ${esc(c.tenant.name)}` : ''}`,
+    done('safety_steps') && 'Safety steps read to the caller on the phone',
+    c.eta && `${esc(c.contractor.company)} confirmed for ${esc(c.eta.arrival)}`,
+    done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
+    done('notify_neighbor') && esc(done('notify_neighbor').label.replace(/^Warn the neighbor below: (.*)$/, 'Neighbor below warned, $1')),
+    approved.length > 1 ? 'Owner email and insurance report approved and sent' : `${esc(approved[0].label)} approved and sent`,
+  ].filter(Boolean);
+  const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
+  return `<section class="briefing ${fresh}" aria-label="Morning briefing">
+    <div class="briefing-kicker">Morning briefing for ${esc(manager)}</div>
+    <h2 class="briefing-title">Good morning, ${esc(first)}.</h2>
+    <p class="briefing-lede">${lede}</p>
+    <ul class="briefing-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>
+  </section>`;
 }
 
 const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
