@@ -7,6 +7,12 @@ import { buildPlan, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpeni
 const config = loadConfig({}, {});
 const directory = loadDemoData(config);
 
+test('a Mazed call waits 3 minutes of silence, and a blank setting keeps that default', () => {
+  assert.equal(config.mazedIdleEndMs, 180000);
+  assert.equal(loadConfig({}, { NIGHTDESK_MAZED_IDLE_END_MS: '' }).mazedIdleEndMs, 180000);
+  assert.equal(loadConfig({}, { NIGHTDESK_MAZED_IDLE_END_MS: '90000' }).mazedIdleEndMs, 90000);
+});
+
 test('phone numbers match across formats', () => {
   assert.equal(normalizePhone('+43 660 0000004'), normalizePhone('0660 0000004'));
   assert.equal(normalizePhone('0043 660 0000004'), '436600000004');

@@ -416,3 +416,18 @@ test('create_case offers the classification fields with the company enums', asyn
   assert.ok(props.properties.category.enum.includes('fraud_attempt'));
   assert.ok(props.properties.safety_actions.items.enum.includes('close_main_valve'));
 });
+
+test('a Mazed call without a case never ends for silence: the caller may still be explaining', async () => {
+  const idle = ctx.app.config.mazedIdleEndMs;
+  ctx.app.config.mazedIdleEndMs = 300;
+  try {
+    const { session } = await connect();
+    await tool(session, 'lookup_tenant', {});
+    await new Promise((r) => setTimeout(r, 900));
+    const call = (await state()).calls.find((c) => c.role === 'tenant');
+    assert.equal(call.status, 'live');
+    assert.equal(call.caseId ?? null, null);
+  } finally {
+    ctx.app.config.mazedIdleEndMs = idle;
+  }
+});

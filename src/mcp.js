@@ -65,11 +65,12 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   const toolNames = new Set(tools.map((t) => t.name));
   const liveMazedCalls = () => store.state.calls.filter((c) => c.channel === 'mazed' && c.role === role && !['ended', 'missed'].includes(c.status));
 
-  // Fallback for calls that end without end_call or a webhook: after a quiet minute the call counts as over.
-  // A tenant call never ends this way while its plumber call is still open, the agent is waiting then.
+  // Fallback for calls that end without end_call or a webhook: after three quiet minutes the call counts as over.
+  // A tenant call never ends this way before its case is open, nor while its plumber call is still open.
   const idleTimer = setInterval(() => {
     for (const call of liveMazedCalls()) {
       if (Date.now() - (call.lastToolAt || 0) < config.mazedIdleEndMs) continue;
+      if (role === 'tenant' && !call.caseId) continue;
       if (role === 'tenant' && store.state.calls.some((c) => c.role === 'contractor' && c.caseId && c.caseId === call.caseId && !['ended', 'missed'].includes(c.status))) continue;
       call.idleEnded = true;
       calls.endCall(call.id, `No activity for ${Math.round(config.mazedIdleEndMs / 1000)} s, treated as hung up`);

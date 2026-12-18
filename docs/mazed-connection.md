@@ -17,7 +17,7 @@ Mazed › Integrations › Add custom MCP:
 
 Protocol versions accepted: `2025-06-18` (default), `2025-03-26`, `2024-11-05`. Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. `GET /mcp` answers 405 (no server stream), `DELETE /mcp` ends the MCP session.
 
-Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 60 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, except while its plumber call is still open, and it resumes with its case if the agent uses a tool again):
+Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 180 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, never before a case is open and never while its plumber call is still open, and it resumes with its case if the agent uses a tool again):
 
 | Tool | Arguments | What it does |
 |---|---|---|
