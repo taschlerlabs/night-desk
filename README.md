@@ -32,10 +32,10 @@ The screenshots come from the scripted run. The case card says "Classified by th
 | Model | Role |
 |---|---|
 | **Percept 1**, Mazed's own model | Carries the tenant's video call. It sees the caller's camera and talks with him |
-| **Grok 4.5** | The reasoning model of both Mazed agents. It does the thinking behind the call. Our server classifies the case under the company rules and runs the plan |
+| **Grok 4.5** | The reasoning model of both Mazed agents. It runs the conversation. Our server opens the case from the call itself, classifies it under the company rules and runs the plan |
 | **Grok Voice 3.0** | Carries the plumber call, a real phone call placed through Mazed |
 
-Mazed runs both conversations: the video room, the phone call, turn-taking and interruptions. Its agents reach our backend as a custom MCP server and choose the tools themselves. Agent instructions and the exact Mazed setup are in [docs/mazed-connection.md](docs/mazed-connection.md).
+Mazed runs both conversations: the video room, the phone call, turn-taking and interruptions. Its agents reach our backend as a custom MCP server, and our server also watches the live Mazed session and reads its transcript. Agent instructions and the exact Mazed setup are in [docs/mazed-connection.md](docs/mazed-connection.md).
 
 A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `classify.js` triages each case with a Grok text model and a strict JSON schema, and `src/realtime/session.js` relays our own browser phone pages to the Grok Voice realtime API.
 
@@ -45,7 +45,7 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 |---|---|
 | Tenant call | Live. Mazed video room, Percept 1 sees and talks |
 | Tool calls | Live. The Mazed agent calls our MCP tools over HTTPS |
-| Case and plan | Live. The company rules classify the case from what the caller said and the building file, and the plan follows. An agent classification, if one comes, is checked against them |
+| Case and plan | Live. The server opens the case from the live call transcript, the company rules classify it from what the caller said and the building file, and the plan follows. An agent classification, if one comes, is checked against them |
 | Case state and dashboard | Live. In-memory store, pushed to the board by server-sent events |
 | Plumber call | A real phone call through Mazed when the Mazed key is set. Without it, the board asks for the Mazed console button, and offline our `/plumber` page with a scripted plumber stands in |
 | Texts and emails | Simulated. They appear on the board, nothing is sent |
@@ -53,11 +53,12 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 
 ## What the agent does on its own
 
-A Mazed agent spends about 20 seconds per tool step, so on a call it uses one tool for the work: `create_case`, once it knows what happened. Our backend then identifies the caller, checks the classification against the company rules and starts the whole plan at once. The other tools are for the steps still listed in `next_actions` and for questions during the call.
+A Mazed agent spends about 20 seconds per tool step, so the agent never has to wait for one. Night Desk opens the case from the call itself: the server reads the live Mazed transcript, and as soon as the caller has said what happened, it opens the case and starts the whole plan at once. The agent can also open it with `open_case_now` or `create_case`. The other tools are for the steps still listed in `next_actions` and for questions during the call.
 
 | Tool | What happens |
 |---|---|
 | `lookup_tenant` | Finds the caller by name and address, only if `create_case` can't identify him |
+| `open_case_now` | Opens the case from what the caller has said so far, with no arguments, if the server has not opened it already |
 | `create_case` | Identifies the caller, classifies the case under the company rules (an optional classification from the agent is checked against them), opens the case and starts the plumber call, the neighbor warning and the drafts. Returns what to say to the caller, the safety steps and the steps still open |
 | `log_observation` | Writes what the agent sees on the caller's camera to the board as "Seen on camera" |
 | `call_contractor` | Phones the right trade (plumber, electrician, locksmith), only if the plan still lists it |
@@ -72,7 +73,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 
 ## Guardrails
 
-- **Safety steps come only from the building file.** Safety codes come from a fixed list, and the backend turns them into text with the valve location from `demo-data.json`. The agent never reads out a location, a price or an arrival time that is not in a tool result.
+- **Safety steps come only from the building file.** Safety codes come from a fixed list, and the backend turns them into text with the valve location from `demo-data.json`. The agent never reads out a location, a price or an arrival time that is not in the building file or a tool result.
 - **Nothing reaches the owner or the insurer without one click.** Both drafts stay in "waiting for approval" until the manager clicks Approve on the dashboard.
 - **The company rules win.** Where a rule matches what the caller said, its classification stands. If the agent said something else, the case gets a "Manager review" badge and the timeline says "Rules overruled the agent". Where no rule matches, the agent decides within the fixed lists: only seven categories can be emergencies, gas and fire always are, and a fraud attempt never gets a contractor.
 - **Danger to people reaches the manager at once.** Gas, fire, a person stuck in the elevator or a break-in alerts the manager right away, not only in the morning summary.
