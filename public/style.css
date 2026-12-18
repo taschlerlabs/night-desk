@@ -962,3 +962,16 @@ body.intro { margin: 0; height: 100vh; overflow: hidden; }
 /* The plan reads in ink like every other step. */
 .entry.kind-plan .title { color: var(--text); }
 .case.calm .badge.outline { color: var(--brand); border-color: var(--brand); }
+
+/* ---------- Critic round 6 ---------- */
+
+/* What the room agent saw on the caller's camera, only when the server reports it. */
+.seen-line { margin: 0.55rem 0 0; font-size: 0.98rem; line-height: 1.4; color: var(--text); text-wrap: pretty; }
+.seen-line span { display: inline-block; margin-right: 0.55rem; padding: 0.08rem 0.55rem; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 0.74rem; font-weight: 650; letter-spacing: 0.02em; vertical-align: 0.08rem; }
+.case.brief .seen-line { display: none; }
+/* One font for every name on a call card. */
+.callbox.lead h3 .who { font-family: var(--sans); font-size: 1.3rem; font-weight: 650; letter-spacing: -0.005em; }
+/* The briefing update in the morning reads as done, like the approvals. */
+.entry.kind-briefing::before { border-color: var(--ok); background: var(--ok); }
+/* While the plumber call leads, the tenant's side card keeps its newest line to two lines of text. */
+#transcript .callbox.side .line .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

@@ -14,6 +14,8 @@ let room = 'night-desk-vision';
 let morning = false;
 // The plumber call is under way (ringing or talking): it leads the board until the arrival is confirmed.
 let plumberLive = false;
+// Any call still open: drafts that already wait stay one row each until the calls end.
+let callsLive = false;
 let plumberChannel = '';
 let onCall = [];
 let directory = null;
@@ -64,7 +66,6 @@ function renderCase(c, state) {
     ...(b && c.category === 'water_damage' ? [['Main water valve', b.mainValve, 'wide early']] : []),
     ...(c.estimate ? [['Estimate', `About EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide early']] : []),
     ...(c.ticketDue ? [['Next step', `Office, ${c.ticketDue.en}`, 'wide']] : []),
-    ...(c.observations?.length ? [['Seen on camera', c.observations.slice(-2).map((o) => cut(o.text, 120)).join(' '), 'wide seen']] : []),
   ];
   const by = c.classifiedBy || {};
   const how =
@@ -113,6 +114,9 @@ function renderCase(c, state) {
   lastCaseId = c.id;
   // Once help is booked, the card keeps what the rest of the story needs: who, the owner and the estimate.
   const settled = c.eta || closedNow || ['running', 'done', 'failed'].includes(contractorCall?.state) ? 'settled' : '';
+  // What the room agent reported seeing on the caller's camera. Only the server's observations, never filled in here.
+  const seenText = (c.observations || []).slice(-2).map((o) => cut(o.text, 140)).join('. ');
+  const seen = seenText ? `<p class="seen-line"><span>Seen on camera</span>${esc(seenText)}</p>` : '';
   // Under the morning briefing the case shrinks to its headline.
   const brief = closedNow && c.actions.some((a) => a.approvedAt) ? 'brief' : '';
   return `${closedNow ? briefing(c, etaFresh) : ''}<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${calm} ${closedNow ? 'closed' : ''} ${settled} ${brief} ${caseFresh}">
@@ -123,6 +127,7 @@ function renderCase(c, state) {
       ${c.flags.includes('review') ? '<span class="badge outline review">Manager review</span>' : ''}
     </div>
     <div class="classified">${how}</div>
+    ${seen}
     ${arrivalLine}
     ${news}
     <p class="case-summary">${esc(c.summaryEn)}</p>
@@ -147,7 +152,7 @@ function briefing(c, fresh) {
   ].filter(Boolean);
   const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
   return `<section class="briefing ${fresh}" aria-label="Morning briefing">
-    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · 07:25</div>
+    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · 07:${String(26 + approved.length).padStart(2, '0')}</div>
     <h2 class="briefing-title">Good morning, ${esc(first)}.</h2>
     <p class="briefing-lede">${lede}</p>
     <ul class="briefing-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>
@@ -170,7 +175,7 @@ const cardWhy = (c, a) => {
   return a.reason;
 };
 // "Estimate EUR 690 is above the owner's limit of EUR 500" in fewer words.
-const estimateWords = (text) => String(text || '').replace(/Estimate EUR (\d+) is above the owner's limit of EUR (\d+)\.?/, "Estimate EUR $1, above the owner's EUR $2 limit");
+const estimateWords = (text) => String(text || '').replace(/Estimate EUR (\d+) is above the owner's limit of EUR (\d+)\.?/, "EUR $1 is above the owner's EUR $2 limit");
 
 const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
 
@@ -191,7 +196,7 @@ function renderAction(c, a) {
   const before = lastActionState.get(a.id);
   lastActionState.set(a.id, a.state);
   const changed = !firstRender && before !== undefined && before !== a.state ? 'changed' : '';
-  const held = waiting && plumberLive && !c.eta ? 'held' : '';
+  const held = waiting && ((plumberLive && !c.eta) || callsLive) ? 'held' : '';
   return `<li class="action ${esc(a.state)} ${changed} ${held}">
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
     <span class="label">${esc(cardLabel(a))}</span>
@@ -220,6 +225,7 @@ function shortTitle(title, { reason, actor, policy } = {}) {
     [/ picked up$/, () => 'Plumber picked up', () => title.replace(/ picked up$/, '').replace(/ of /, ', ')],
     [/^Mazed is dialing the plumber/, () => 'Night Desk phones the plumber', () => models.plumber],
     [/^Calling /, () => 'Night Desk phones the plumber', () => title.replace(/^Calling /, '')],
+    [/^Seen on camera: /, () => 'Seen on camera', () => [title.replace(/^Seen on camera: /, ''), clean(reason)].filter(Boolean).join(' · ')],
     [/^Neighbor below warned: /, () => 'Neighbor warned', () => title.replace(/^Neighbor below warned: /, '')],
     [/^Case ND-\d+: /, () => `Case opened: ${title.replace(/^Case ND-\d+: /, '').toLowerCase()}`],
     [/^Draft ready: Email to owner/, () => 'Draft ready: owner email', () => estimateWords(clean(reason))],
@@ -274,6 +280,13 @@ const since = (at, start) => {
 function renderTimeline(entries, c) {
   const caseId = c?.id;
   const scoped = entries.filter((e) => !caseId || !e.caseId || e.caseId === caseId).slice(-80);
+  // The story's morning (display only): after the approvals the briefing is updated, then the case closes.
+  const closedAt = morning ? scoped.findIndex((e) => e.kind === 'closed') : -1;
+  const approvals = scoped.filter((e) => e.kind === 'approval').length;
+  if (closedAt >= 0 && approvals) {
+    const first = manager.split(' ')[0];
+    scoped.splice(closedAt, 0, { id: 'briefing-updated', at: scoped[closedAt].at, kind: 'briefing', title: 'Briefing updated', reason: approvals > 1 ? `Both approvals added for ${first}` : `The approval added for ${first}` });
+  }
   const relevant = groupPlans(scoped).reverse();
   if (!relevant.length) {
     const d = directory ? `<span class="hint">Company rules and building files loaded: ${directory.buildings} buildings, ${directory.tenants} tenants, ${directory.contractors} contractors.</span>` : '';
@@ -283,8 +296,8 @@ function renderTimeline(entries, c) {
   const start = new Date(scoped[0].at);
   // The story's morning: the briefing at 07:25, then the approvals, then the case closes (display only).
   // The briefing is drafted in the evening and read at 07:25; the approvals follow (display only).
-  const morningEvents = scoped.filter((e) => ['approval', 'closed'].includes(e.kind));
-  const morningTimes = new Map(morningEvents.map((e, i) => [e.id, `07:${String(26 + i).padStart(2, '0')}`]));
+  const morningEvents = scoped.filter((e) => ['approval', 'briefing', 'closed'].includes(e.kind));
+  const morningTimes = new Map(morningEvents.map((e, i) => [e.id, `07:${String(25 + i).padStart(2, '0')}`]));
   const shown = relevant.slice(0, 5);
   const folded = relevant.length - shown.length;
   const rows = shown
@@ -344,11 +357,13 @@ function renderCallsAndMessages(calls, c) {
   const settled = c && !open.length;
   const needsYou = settled && waiting.length ? `<h3 class="group-title attention">Waiting for you</h3><ol class="actions in-calls">${waiting.map((a) => renderAction(c, a)).join('')}</ol>` : '';
   // Messages sent show once nothing waits any more: first what needs a click, then what went out.
-  const sent = c && !waiting.length
+  const sent = c && !(settled && waiting.length)
     ? c.actions
         // While calls are live, only the tenant's arrival text shows, cut to three lines; the rest once the calls end.
         .filter((a) => (open.length ? ['notify_tenant'] : ['notify_tenant', 'notify_neighbor']).includes(a.kind) && a.state === 'done' && a.message?.body)
-        .map((a) => `<div class="sent ${open.length ? 'brief' : ''}"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : 'Text'}</span></div><p class="message sms ${open.length ? 'preview' : ''}">${esc(a.message.body)}</p></div>`)
+        // The newest text shows in full (the valve location is the point of it); older ones are cut to three lines.
+        .map((a, i, list) => ({ a, cutShort: open.length && i !== list.length - 1 }))
+        .map(({ a, cutShort }) => `<div class="sent ${cutShort ? 'brief' : ''}"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : 'Text'}</span></div><p class="message sms ${cutShort ? 'preview' : ''}">${esc(a.message.body)}</p></div>`)
         .join('')
     : '';
   const callsHtml = renderCalls(calls, c);
@@ -373,10 +388,13 @@ function renderCalls(calls, c) {
       const scripted = call.channel === 'scripted';
       const contractor = c?.contractor;
       const name = call.role === 'tenant' ? tenantName || call.from || 'Unknown caller' : contractor?.contact || contractor?.company || call.to || 'Contractor';
-      const voice = call.channel === 'mazed' ? (call.role === 'tenant' ? models.tenant : models.plumber).replace(/ on Mazed$/, '') : '';
+      // The AI is named only on the call it carries: Percept 1 with Grok reasoning in the room, Grok Voice on the phone.
+      const mazed = call.channel === 'mazed';
+      const plain = (m) => String(m || '').replace(/ on Mazed$/, '');
+      const voice = mazed ? (call.role === 'tenant' ? `${plain(models.tenant)} + ${plain(models.reasoning)}` : plain(models.plumber)) : '';
       const dir = call.role === 'tenant'
-        ? `Tenant · incoming call${voice ? ` · ${voice}` : ''}`
-        : `Plumber${contractor?.contact ? `, ${contractor.company}` : ''} · Night Desk calling${voice ? ` on ${voice}` : ''}`;
+        ? `Tenant · incoming call${voice ? `, ${voice}` : ''}`
+        : `Plumber${contractor?.contact ? `, ${contractor.company}` : ''} · outgoing call${voice ? `, ${voice}` : ''}`;
       const isOpen = open.includes(call);
       const ended = ['ended', 'missed'].includes(call.status);
       // A scripted plumber stays "answered" for the whole replay. It is the same replay as a live scripted call.
@@ -411,7 +429,7 @@ function renderCalls(calls, c) {
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
           const speaker = l.role === 'contractor' ? contractor?.contact || contractor?.company || 'Contractor' : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
-          return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
+          return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span><span class="said">${esc(l.text)}</span></p>`;
         })
         .join('');
       return `<div class="callbox focus live ${side ? 'side' : ''} ${call === plumberOpen ? 'outbound' : ''}">${head}${lines ? `<div class="lines">${offset ? `<p class="earlier">${offset} earlier ${offset === 1 ? 'line' : 'lines'}</p>` : ''}${lines}</div>` : ''}</div>`;
@@ -448,6 +466,7 @@ function render(state) {
   $('sim').textContent = scriptedRun ? 'Scripted replay · texts simulated' : 'Texts simulated';
   $('sim').classList.toggle('hidden', !state.calls.length);
   plumberChannel = calls.find((call) => call.role === 'contractor')?.channel || '';
+  callsLive = calls.some((call) => ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   plumberLive = calls.some((call) => call.role === 'contractor' && ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   document.body.classList.toggle('morning', morning);
   $('office').textContent = morning ? 'Next morning · Office open' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;
