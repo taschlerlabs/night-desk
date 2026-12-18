@@ -115,15 +115,16 @@ select {
   align-items: center;
   gap: 0.4rem;
   border-radius: 999px;
-  padding: 0.2rem 0.75rem;
-  font-size: 0.72rem;
+  padding: 0.28rem 0.85rem;
+  font-size: 0.8rem;
   font-weight: 650;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   background: var(--brand-soft);
   color: var(--brand);
   white-space: nowrap;
 }
 .pill.muted { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+#mode { background: var(--brand); color: var(--on-fill); }
 .clock { font-family: var(--serif); font-variant-numeric: tabular-nums; font-size: 1.45rem; font-weight: 600; min-width: 3.6rem; text-align: right; }
 
 .grid {
@@ -408,8 +409,46 @@ select {
 .line.caller, .line.contractor { align-self: flex-end; border-radius: 16px 16px 5px 16px; background: var(--brand-soft); border-color: transparent; }
 .line .speaker { display: block; font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 0.1rem; }
 .line.agent .speaker { color: var(--brand); }
+.line.tool {
+  align-self: stretch;
+  max-width: none;
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  padding: 0.35rem 0.2rem 0.35rem 0.1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 1rem;
+  font-weight: 650;
+}
+.line.tool + .line.tool { border-top: 1px solid var(--line); }
+.line.tool + .line.tool .speaker { display: none; }
+.line.tool .speaker { flex: none; order: 2; margin: 0 0 0 auto; font-size: 0.58rem; color: var(--muted); }
+.line.tool::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--brand);
+}
 .line.fresh { animation: enter 0.38s cubic-bezier(0.2, 0.7, 0.3, 1); }
-.ringing { color: var(--brand); font-weight: 700; animation: pulse 1s ease-in-out infinite; }
+.ringing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.ringing::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; animation: pulse 1s ease-in-out infinite; }
 
 @keyframes enter {
   from { opacity: 0; transform: translateY(-6px); }
