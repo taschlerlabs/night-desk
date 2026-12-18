@@ -7,7 +7,7 @@ The shared board for both laptops and every agent on them. Rules in `AGENTS.md`,
 | Step | From | What | Owner | Status | Commit |
 |---|---|---|---|---|---|
 | P1 | 12:00 | Skeleton and live dashboard | Nikolas | done | bccc798 |
-| P2 | 12:45 | Grok triage and drafts | Nikolas | claimed by Nikolas 12:38 | |
+| P2 | 12:45 | Grok triage and drafts | Nikolas | claimed by Nikolas 12:14 | |
 | P3 | 13:00 | Voice relay and tenant phone page | Nikolas | open | |
 | M1 | 12:00 | Plumber phone page `/plumber` (page only, from 12:00 in his own worktree) | Matthias | open | |
 | M2 | 13:30 | Dashboard styling: large type, light theme with dark on the T key, one accent color, newest step animates in (`AGENTS.md`, Stack and style) | Matthias | open | |

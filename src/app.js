@@ -3,7 +3,13 @@ import http from 'node:http';
 import path from 'node:path';
 import { ROOT } from './config.js';
 import { loadDemoData } from './data.js';
+import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
+import { createOrchestrator } from './orchestrator.js';
+import { createCallManager } from './calls.js';
+import { createFakeRealtime } from './mock/fake-realtime.js';
+import { SCRIPTS, scenarioNames } from './mock/scripts.js';
+import { runCallerScript } from './mock/driver.js';
 import { demoNow, isOfficeOpen, nowMs, startDemoClock } from './rules.js';
 
 const PUBLIC = path.join(ROOT, 'public');
@@ -19,13 +25,58 @@ export function createApp(config) {
   startDemoClock(config);
   const directory = loadDemoData(config);
   const store = createStore({ snapshotPath: config.snapshotPath });
+  const orchestrator = createOrchestrator({ config, store, directory });
+  const calls = createCallManager({ config, store, directory, orchestrator });
+  orchestrator.attachCalls(calls);
   const events = createEventStream(store);
+  const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
+  const phoneWss = new WebSocketServer({ noServer: true });
+
+  // Calls that were live when the process stopped cannot resume, so the snapshot marks them ended.
+  for (const call of store.state.calls) if (!['ended', 'missed'].includes(call.status)) call.status = 'ended';
+
+  function runScenario(name) {
+    const script = SCRIPTS[name];
+    if (!script) return null;
+    const from = script.from === 'LIVE_TENANT_PHONE' ? config.liveTenantPhone : script.from;
+    const call = calls.startTenantCall({ from, mode: 'text', scenario: name, language: script.language });
+    runCallerScript(calls, call, script.caller, { config, store }).catch((error) => {
+      if (store.getCall(call.id) === call) store.log({ kind: 'warn', title: 'Scripted call stopped', detail: error.message, callId: call.id });
+    });
+    return call;
+  }
 
   const routes = [
     ['GET', /^\/api\/health$/, () => ({ ok: true, mode: config.mock ? 'mock' : 'live', voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
+    ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
+    ['POST', /^\/api\/calls$/, (body) => ({ call: calls.startTenantCall({ from: body.from, mode: body.mode === 'text' ? 'text' : 'audio', language: 'en' }) })],
+    ['POST', /^\/api\/calls\/([\w-]+)\/say$/, (body, [id]) => ({ ok: calls.say(id, String(body.text || '')) })],
+    ['POST', /^\/api\/calls\/([\w-]+)\/answer$/, (body, [id]) => ({ call: calls.answer(id) })],
+    ['POST', /^\/api\/calls\/([\w-]+)\/hangup$/, (body, [id]) => (calls.endCall(id, 'Hung up'), { ok: true })],
+    ['POST', /^\/api\/demo\/run$/, (body) => {
+      const call = runScenario(body.scenario || 'main_demo');
+      return call ? { call } : { status: 404, error: 'Unknown scenario' };
+    }],
+    ['POST', /^\/api\/cases\/([\w-]+)\/actions\/([\w-]+)\/approve$/, (body, [caseId, actionId]) => {
+      const action = orchestrator.approve(caseId, actionId);
+      return action ? { action } : { status: 409, error: 'Nothing to approve' };
+    }],
+    ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake(body) : { status: 400, error: 'phone is required' })],
+    // One tool for any voice platform's API call action. Context: call_id, or case_id, or phone.
+    ['POST', /^\/api\/tools\/(\w+)$/, async (body, [name]) => {
+      let callId = body.call_id;
+      if (!callId) {
+        const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', from: body.phone || null, startedAt: demoNow().toISOString(), transcript: [], tools: [] };
+        store.state.calls.push(call);
+        callId = call.id;
+      }
+      return { call_id: callId, result: await orchestrator.runTool(name, body.args || {}, { callId, caseId: body.case_id, phone: body.phone }) };
+    }],
     ['POST', /^\/api\/reset$/, () => {
+      calls.closeAll();
+      orchestrator.clearTimers();
       store.reset();
       startDemoClock(config);
       return { ok: true };
@@ -56,11 +107,25 @@ export function createApp(config) {
     }
   });
 
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/mock-realtime' && fake) return fake.handleUpgrade(req, socket, head);
+    const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
+    if (match && authorized(url, req)) {
+      return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0 }));
+    }
+    socket.destroy();
+  });
+
   return {
     config,
     store,
+    calls,
+    orchestrator,
     directory,
+    fake,
     server,
+    runScenario,
     listen(port = config.port, host = config.host) {
       return new Promise((resolve) => {
         server.listen(port, host, () => {
@@ -70,6 +135,10 @@ export function createApp(config) {
       });
     },
     async close() {
+      calls.closeAll();
+      orchestrator.clearTimers();
+      fake?.close();
+      for (const client of phoneWss.clients) client.terminate();
       store.flush();
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));

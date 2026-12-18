@@ -46,3 +46,182 @@ export function isOfficeOpen(date) {
   const p = viennaParts(date);
   return !['Sat', 'Sun'].includes(p.weekday) && p.hour >= 8 && p.hour < 16;
 }
+
+// The day the office next opens at 08:00, as English text such as "Monday, December 21 at 08:00".
+export function nextOfficeOpening(date) {
+  const DAY = 24 * 60 * 60 * 1000;
+  let day = viennaParts(date).hour < 8 ? date : new Date(date.getTime() + DAY);
+  while (['Sat', 'Sun'].includes(viennaParts(day).weekday)) day = new Date(day.getTime() + DAY);
+  const label = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Vienna', weekday: 'long', day: 'numeric', month: 'long' }).format(day);
+  return { en: `${label} at 08:00` };
+}
+
+export const CATEGORIES = ['water_damage', 'gas', 'heating_failure', 'break_in', 'locked_out', 'electrical', 'fraud_attempt', 'other_repair', 'general_question'];
+export const SAFETY_CODES = ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos', 'leave_building', 'call_112', 'ventilate_no_flames', 'stay_outside'];
+export const TRADES = ['plumber', 'electrician', 'locksmith', 'none'];
+export const URGENCIES = ['immediate', 'today', 'next_working_day'];
+
+const EMERGENCY_CATEGORIES = new Set(['water_damage', 'gas', 'heating_failure', 'break_in', 'locked_out']);
+const INSURED_CATEGORIES = new Set(['water_damage', 'break_in', 'gas']);
+
+const LABELS = {
+  water_damage: 'Water damage',
+  gas: 'Gas smell',
+  heating_failure: 'Heating failure',
+  break_in: 'Break-in',
+  locked_out: 'Locked out',
+  electrical: 'Electrical fault',
+  fraud_attempt: 'Suspected fraud',
+  other_repair: 'Repair',
+  general_question: 'Question',
+};
+export const categoryLabel = (category) => LABELS[category] || 'Case';
+export const shortName = (name) => String(name || '').replace(/\s*\(invented\)/i, '');
+
+const has = (text, pattern) => pattern.test(text);
+
+// A caller who speaks German is still understood. Everything the system writes is English.
+export function detectLanguage(text, fallback = 'en') {
+  const lower = String(text).toLowerCase();
+  if ((lower.match(/\b(ich|und|nicht|bitte|wohnung|der|die|das|bei|mir|ist|habe|hier|aus)\b/g) || []).length >= 2) return 'de';
+  return (lower.match(/\b(i|the|and|my|is|it|this|from|please)\b/g) || []).length >= 2 ? 'en' : fallback;
+}
+
+// Keyword classifier: used in mock mode and whenever Grok is unavailable or too slow.
+export function classifyByRules(description, { language } = {}) {
+  const text = String(description || '').toLowerCase();
+  const affectsBelow = has(text, /(below|downstairs|flat under|apartment under|unten|darunter|unter mir|nachbar)/);
+  const base = {
+    category: 'other_repair',
+    emergency: false,
+    urgency: 'next_working_day',
+    caller_language: detectLanguage(text, language || 'en'),
+    safety_actions: [],
+    contractor_trade: 'none',
+    notify: ['tenant_text'],
+    affects_other_unit: false,
+    estimated_cost_eur: 0,
+    tenant_pays: false,
+    summary_en: 'Repair request',
+    reasoning: 'Keyword rules',
+  };
+
+  if (has(text, /(bank|iban|account details|konto|bankverbindung|ueberweis|überweis|payment details)/)) {
+    return { ...base, category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern' };
+  }
+  if (has(text, /(\bgas\b|gasgeruch|smell of gas)/)) {
+    return { ...base, category: 'gas', emergency: true, urgency: 'immediate', safety_actions: ['leave_building', 'ventilate_no_flames', 'call_112'], notify: ['tenant_text', 'manager_alert'], summary_en: 'Smell of gas in the apartment', reasoning: 'Gas is always an emergency' };
+  }
+  const tap = has(text, /(tap|faucet|wasserhahn|hahn|toilet|wc|spülung)/) && has(text, /(drip|tropf|runs|rinnt)/);
+  const spreading = has(text, /(floor|boden|wall|wand|ceiling|decke|burst|geplatzt|flood|überschwemm)/) || affectsBelow;
+  if (tap && !spreading) {
+    return { ...base, contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water is not an emergency' };
+  }
+  if (has(text, /(water|wasser|leak|pipe|rohr|flood|burst|undicht)/)) {
+    return {
+      ...base,
+      category: 'water_damage',
+      emergency: true,
+      urgency: 'immediate',
+      safety_actions: ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'],
+      contractor_trade: 'plumber',
+      notify: ['tenant_text', ...(affectsBelow ? ['neighbor_below'] : []), 'insurance_report', 'owner_email'],
+      affects_other_unit: affectsBelow,
+      summary_en: affectsBelow ? 'Water is leaking in the apartment and is probably reaching the apartment below' : 'Water is leaking in the apartment',
+      reasoning: 'Running water is an emergency outside office hours',
+    };
+  }
+  if (has(text, /(break-in|broken into|burglar|einbruch|eingebrochen)/)) {
+    return { ...base, category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: ['stay_outside', 'call_112', 'take_photos'], contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency' };
+  }
+  if (has(text, /(locked out|lock myself out|locked myself|ausgesperrt|schlüssel|schluessel|key)/)) {
+    return { ...base, category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Blocked access is an emergency, the tenant pays the locksmith' };
+  }
+  if (has(text, /(heating|heizung|radiator|heizkörper)/)) {
+    const degrees = /(\d{1,2})\s*(°|grad|degrees)/.exec(text);
+    const cold = (degrees && Number(degrees[1]) < 15) || has(text, /(freezing|eiskalt|no heat)/);
+    return { ...base, category: 'heating_failure', emergency: Boolean(cold), urgency: cold ? 'immediate' : 'next_working_day', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: cold ? 'A heating failure below 15 C is an emergency' : 'Heating issue without a cold emergency' };
+  }
+  if (has(text, /(power|strom|socket|steckdose|electric|sparks|funken|fuse|sicherung)/)) {
+    return { ...base, category: 'electrical', safety_actions: ['avoid_electrics'], contractor_trade: 'electrician', summary_en: 'Electrical fault', reasoning: 'Electrical faults without danger wait for the office' };
+  }
+  return base;
+}
+
+// Forces whatever a model returned back into the enums and the company rules.
+export function normalizeClassification(raw, fallback) {
+  const pick = (value, allowed, def) => (allowed.includes(value) ? value : def);
+  const out = { ...fallback, ...(raw || {}) };
+  out.category = pick(out.category, CATEGORIES, fallback.category);
+  out.urgency = pick(out.urgency, URGENCIES, fallback.urgency);
+  out.contractor_trade = pick(out.contractor_trade, TRADES, fallback.contractor_trade);
+  out.safety_actions = (Array.isArray(out.safety_actions) ? out.safety_actions : []).filter((c) => SAFETY_CODES.includes(c));
+  out.notify = Array.isArray(out.notify) ? out.notify : fallback.notify;
+  out.caller_language = out.caller_language === 'de' ? 'de' : out.caller_language || 'en';
+  out.estimated_cost_eur = Math.max(0, Number(out.estimated_cost_eur) || 0);
+  out.emergency = out.category === 'gas' || (Boolean(out.emergency) && EMERGENCY_CATEGORIES.has(out.category));
+  if (out.category === 'fraud_attempt') {
+    out.emergency = false;
+    out.contractor_trade = 'none';
+  }
+  return out;
+}
+
+const SAFETY_TEXT = {
+  close_local_valve: () => 'Close the shut-off valve under the sink if you can reach it safely.',
+  close_main_valve: (b) => `If the water keeps coming, close the main water valve. It is here: ${b.main_water_valve}.`,
+  avoid_electrics: () => 'Stay away from outlets and electrical devices near the water.',
+  take_photos: () => 'Take a few photos of the damage for the insurance claim.',
+  leave_building: () => 'Leave the apartment now and do not use any light switches.',
+  ventilate_no_flames: () => 'Open the windows on your way out and do not use any flame.',
+  call_112: () => 'Call the emergency number 112.',
+  stay_outside: () => 'Wait outside until help arrives and touch nothing.',
+};
+
+// Safety steps only ever come from this table and the building file, never from a model.
+export function safetySteps(codes, building) {
+  return codes.filter((code) => SAFETY_TEXT[code]).map((code) => SAFETY_TEXT[code](building || { main_water_valve: 'see the building file' }));
+}
+
+// The rough cost the owner sees, from the contractor's own rates. Shown as an estimate everywhere.
+export function estimateCost(classification, contractor) {
+  if (classification.tenant_pays) return 0;
+  if (classification.estimated_cost_eur > 0) return classification.estimated_cost_eur;
+  if (!contractor) return 0;
+  return contractor.callout_eur + 2 * contractor.hourly_eur + (classification.affects_other_unit ? 400 : 0);
+}
+
+// Turns a classification into the actions the dashboard shows as planned.
+export function buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen }) {
+  const actions = [];
+  const add = (kind, label, reason, extra = {}) => actions.push({ kind, label, reason, ...extra });
+
+  if (c.category === 'fraud_attempt') {
+    add('fraud_flag', 'Flag suspected fraud', 'Bank details are never changed by phone');
+    add('manager_alert', 'Alert the manager to call back on the known number', 'Company rule for payment changes');
+    return actions;
+  }
+  if (c.safety_actions.length) add('safety_steps', 'Safety steps on the call', 'From the building file');
+
+  const handleNow = c.emergency && (!officeOpen || c.urgency === 'immediate');
+  if (handleNow && contractor) {
+    add('call_contractor', `Call ${c.contractor_trade}: ${shortName(contractor.company)}`, 'Emergency outside office hours', { contractorId: contractor.id });
+    if (c.tenant_pays && tenant) add('cost_warning', `Tell ${tenant.name} the callout cost`, `${shortName(contractor.company)} charges EUR ${contractor.callout_eur}, paid by the tenant`);
+    if (tenant) add('notify_tenant', `Text ${tenant.name} the arrival time`, 'Tenant waits for help');
+  } else if (!c.emergency) {
+    add('ticket', 'Ticket for the next working day', officeOpen ? 'Office is open' : 'Not an emergency, office closed');
+    if (tenant) add('notify_tenant', `Text ${tenant.name} when the office handles it`, 'Tenant knows what happens next');
+  }
+  if (neighbor && c.affects_other_unit && c.notify.includes('neighbor_below')) {
+    add('notify_neighbor', `Warn the neighbor below: ${neighbor.name}, ${neighbor.unit.split(',')[0]}`, 'Water may reach the apartment below');
+  }
+  const estimate = estimateCost(c, contractor);
+  if (building && estimate > ownerLimit) {
+    add('owner_email', `Email to owner ${building.owner.name}`, `Estimate EUR ${estimate} is above the owner's limit of EUR ${ownerLimit}`, { needsApproval: true });
+  }
+  if (building && (INSURED_CATEGORIES.has(c.category) || c.notify.includes('insurance_report'))) {
+    add('insurance_report', `Damage report to ${shortName(building.insurance.insurer)}`, building.insurance.rule, { needsApproval: true });
+  }
+  if (c.emergency || c.notify.includes('manager_alert')) add('manager_summary', 'Morning summary for the manager', 'Company rule for after-hours cases');
+  return actions;
+}

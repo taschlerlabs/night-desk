@@ -1,0 +1,165 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startApp, post, get, collectEvents, waitUntil, byKind } from './helpers.js';
+
+// Mock mode end to end through the public HTTP and SSE API, against the local voice server stand-in.
+let ctx;
+before(async () => {
+  ctx = await startApp({ mock: true, mockSpeed: 0.03 });
+});
+after(async () => {
+  await ctx.app.close();
+});
+
+async function runScenario(scenario) {
+  await post(ctx.base, '/api/reset');
+  const { status, body } = await post(ctx.base, '/api/demo/run', { scenario });
+  assert.equal(status, 200);
+  const state = await waitUntil(async () => {
+    const { body: s } = await get(ctx.base, '/api/state');
+    return s.calls.length && s.calls.every((c) => ['ended', 'missed'].includes(c.status)) ? s : null;
+  }, 30000, `${scenario} to finish`);
+  return { state, caseRecord: state.cases.at(-1), tenantCall: state.calls.find((c) => c.id === body.call.id) };
+}
+
+test('main demo: the burst pipe runs end to end with live board updates', async () => {
+  const events = collectEvents(ctx.base);
+  const { state, caseRecord, tenantCall } = await runScenario('main_demo');
+  await new Promise((r) => setTimeout(r, 150));
+  await events.stop();
+
+  // Case card, all facts from the building file
+  assert.equal(caseRecord.category, 'water_damage');
+  assert.equal(caseRecord.emergency, true);
+  assert.equal(caseRecord.officeOpen, false);
+  assert.equal(caseRecord.tenant.name, 'Anna Huber');
+  assert.equal(caseRecord.tenant.unit, 'Apt 7, 2nd floor');
+  assert.equal(caseRecord.building.address, 'Margaretenstrasse 42, 1050 Vienna');
+  assert.equal(caseRecord.building.policy, 'WH-2291-0042');
+  assert.equal(caseRecord.building.deductible, 300);
+  assert.equal(caseRecord.building.mainValve, 'Basement, door B, red wheel left of the meters');
+  assert.ok(caseRecord.safety.some((s) => s.includes('Basement, door B, red wheel')));
+
+  // The outbound plumber call wrote the arrival time back
+  assert.equal(caseRecord.eta.minutes, 40);
+  const plumberCall = state.calls.find((c) => c.role === 'contractor');
+  assert.equal(plumberCall.contractorId, 'plumber-1');
+  assert.ok(plumberCall.transcript.some((l) => l.role === 'contractor' && l.text.includes('40 minutes')));
+  assert.deepEqual(plumberCall.tools.map((t) => t.name), ['confirm_arrival']);
+
+  // Actions and their states
+  assert.equal(byKind(caseRecord, 'call_contractor').state, 'done');
+  assert.match(byKind(caseRecord, 'call_contractor').detail, /Arrives in 40 min/);
+  assert.equal(byKind(caseRecord, 'notify_tenant').state, 'done');
+  assert.match(byKind(caseRecord, 'notify_tenant').message.body, /40 minutes/);
+  const neighbor = byKind(caseRecord, 'notify_neighbor');
+  assert.equal(neighbor.state, 'done');
+  assert.equal(neighbor.message.to, '+43 660 0000004');
+  assert.match(neighbor.message.body, /Mr\. Yilmaz\. Water is leaking in the apartment above you, Apt 7\./);
+  assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
+  assert.match(byKind(caseRecord, 'owner_email').message.body, /^Dear Dr\. Berger,\n\nOn December 18 at \d\d:\d\d, our tenant Anna Huber called us from Apt 7\./);
+  assert.equal(byKind(caseRecord, 'insurance_report').state, 'waiting_approval');
+  assert.match(byKind(caseRecord, 'insurance_report').message.body, /Policy number: WH-2291-0042/);
+  assert.equal(byKind(caseRecord, 'manager_summary').state, 'done');
+
+  // Each tool ran once, although the stand-in sends every call in both documented event forms
+  assert.deepEqual(tenantCall.tools.map((t) => t.name), ['lookup_tenant', 'create_case', 'call_contractor', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report']);
+
+  // Transcript: tenant, agent and the arrival time pushed into the live call
+  const agentLines = tenantCall.transcript.filter((l) => l.role === 'agent').map((l) => l.text);
+  assert.ok(tenantCall.transcript.some((l) => l.role === 'caller' && l.text.includes('Water is coming out of the wall')));
+  assert.ok(agentLines.some((t) => t.includes('main valve is in the basement')));
+  assert.ok(agentLines.some((t) => t.includes('confirmed')));
+  assert.ok(tenantCall.transcript.some((l) => l.role === 'system' && l.text.includes('40 minutes')));
+
+  // The timeline logs time and reason for every step
+  const titles = state.timeline.map((e) => e.title);
+  for (const expected of ['Caller identified: Anna Huber', 'Case ND-1001: Water damage, emergency', 'Calling Wagner Plumbing', 'Wagner Plumbing confirmed: 40 min', 'Arrival time texted to Anna Huber', 'Neighbor below warned: Mehmet Yilmaz, Apt 4']) {
+    assert.ok(titles.some((t) => t.startsWith(expected)), `timeline has "${expected}"`);
+  }
+  assert.ok(state.timeline.every((e) => e.at && e.title));
+  assert.ok(state.timeline.filter((e) => e.kind !== 'call').every((e) => e.reason || e.kind === 'case'), 'steps carry a reason');
+
+  // The event stream showed the plumber call planned or running before it was done
+  assert.ok(events.frames.length >= 5, `frames: ${events.frames.length}`);
+  const states = events.frames.map((f) => f.cases.at(-1)).filter(Boolean).map((c) => byKind(c, 'call_contractor')?.state);
+  assert.ok(states.includes('planned') || states.includes('running'));
+  assert.equal(states.at(-1), 'done');
+
+  // One click each approves the drafts, a second click is refused, and the case closes
+  for (const kind of ['owner_email', 'insurance_report']) {
+    const { status, body } = await post(ctx.base, `/api/cases/${caseRecord.id}/actions/${byKind(caseRecord, kind).id}/approve`);
+    assert.equal(status, 200);
+    assert.equal(body.action.state, 'done');
+    assert.ok(body.action.approvedAt);
+  }
+  assert.equal((await post(ctx.base, `/api/cases/${caseRecord.id}/actions/${byKind(caseRecord, 'owner_email').id}/approve`)).status, 409);
+  const { body: closed } = await get(ctx.base, '/api/state');
+  assert.equal(closed.cases.at(-1).status, 'closed');
+  assert.equal(closed.timeline.at(-1).title, 'Case closed');
+
+  // Everything the board, the phones and the drafts show is English
+  assert.doesNotMatch(JSON.stringify(closed), /[äöüßÄÖÜ]|\bTop \d|Hausverwaltung|Installateur|Versicherung|Sehr geehrte|\bUhr\b|\bGerman\b/);
+});
+
+test('backup: locked out calls the locksmith and warns about the cost', async () => {
+  const { caseRecord, tenantCall } = await runScenario('locked_out');
+  assert.equal(caseRecord.category, 'locked_out');
+  assert.equal(caseRecord.contractorId, 'locksmith-1');
+  assert.equal(caseRecord.eta.minutes, 25);
+  assert.match(byKind(caseRecord, 'cost_warning').message.body, /We have called Mayr Locksmiths for you\..*EUR 180 callout fee/);
+  assert.match(byKind(caseRecord, 'notify_tenant').message.body, /will be with you at about \d\d:\d\d, in around 25 minutes/);
+  assert.equal(byKind(caseRecord, 'owner_email'), undefined, 'no owner email, the tenant pays');
+  assert.ok(tenantCall.transcript.some((l) => l.role === 'agent' && l.text.startsWith('Good evening')));
+});
+
+test('backup: the scam call is refused and flagged, nothing is called or sent', async () => {
+  const { state, caseRecord } = await runScenario('scam_call');
+  assert.equal(caseRecord.category, 'fraud_attempt');
+  assert.deepEqual(caseRecord.flags, ['fraud']);
+  assert.equal(caseRecord.tenant, null);
+  assert.equal(state.calls.filter((c) => c.role === 'contractor').length, 0);
+  assert.match(byKind(caseRecord, 'manager_alert').detail, /Wagner Plumbing back on the number on file, \+43 660 0000201/);
+  assert.ok(state.timeline.some((e) => e.kind === 'fraud'));
+});
+
+test('backup: a dripping tap becomes a ticket for Monday, no night call', async () => {
+  const { state, caseRecord } = await runScenario('dripping_tap');
+  assert.equal(caseRecord.emergency, false);
+  assert.equal(state.calls.filter((c) => c.role === 'contractor').length, 0);
+  assert.equal(byKind(caseRecord, 'ticket').state, 'done');
+  assert.match(byKind(caseRecord, 'notify_tenant').message.body, /on Monday, December 21 at 08:00/);
+});
+
+test('voice platform webhook: phone number plus transcript runs the whole case', async () => {
+  await post(ctx.base, '/api/reset');
+  const { status, body } = await post(ctx.base, '/api/intake', { phone: ctx.config.liveTenantPhone, transcript: 'Water is coming out of the wall under my kitchen sink and dripping into the apartment below.' });
+  assert.equal(status, 200);
+  assert.equal(body.category, 'water_damage');
+  assert.ok(body.safety_steps.length >= 3);
+  assert.equal(body.tenant.name, 'Anna Huber');
+  const state = await waitUntil(async () => {
+    const { body: s } = await get(ctx.base, '/api/state');
+    return s.cases[0]?.eta ? s : null;
+  }, 20000, 'an arrival time');
+  const caseRecord = state.cases[0];
+  assert.equal(byKind(caseRecord, 'notify_neighbor').state, 'done');
+  assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
+  assert.equal(byKind(caseRecord, 'notify_tenant').state, 'done');
+});
+
+test('the generic tool endpoint runs one tool, and tools out of order get a hint', async () => {
+  await post(ctx.base, '/api/reset');
+  const { body } = await post(ctx.base, '/api/tools/lookup_tenant', { args: { phone: '+43 660 0000012' } });
+  assert.equal(body.result.found, true);
+  assert.equal(body.result.name, 'Lena Novak');
+  const early = await post(ctx.base, '/api/tools/call_contractor', { args: {} });
+  assert.equal(early.body.result.status, 'no_case');
+});
+
+test('reset clears the board', async () => {
+  await post(ctx.base, '/api/demo/run', { scenario: 'dripping_tap' });
+  await post(ctx.base, '/api/reset');
+  const { body } = await get(ctx.base, '/api/state');
+  assert.deepEqual([body.cases.length, body.calls.length, body.timeline.length], [0, 0, 0]);
+});
