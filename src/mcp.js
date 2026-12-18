@@ -288,6 +288,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
+    // Before a case opens, the caller's own words from Mazed join the agent's description.
+    if (!call.caseId && !['lookup_tenant', END_TOOL.name].includes(name)) await callerWords(call);
     // The case must not depend on the agent choosing create_case: the first other tool opens it the same way.
     const opened = await openForAgent(call, name, args);
     const own = await tenantTool(call, name, args);
@@ -298,6 +300,41 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     if (!news || !result || typeof result !== 'object' || Array.isArray(result)) return result;
     news.commit();
     return { news_for_caller: news.text, ...result };
+  }
+
+  // The caller's lines of the live Mazed session: call.mazedSessionId, else the tenant agent's newest active session.
+  // Read-only GETs, 3 s timeout each, never logs the key. Any failure leaves the call as it was.
+  async function callerWords(call) {
+    if (!config.mazedAuthKey || call.role !== 'tenant' || call.channel !== 'mazed') return;
+    const api = String(config.mazedApiUrl || '').replace(/\/+$/, '');
+    const get = async (pathname) => {
+      const res = await fetch(`${api}${pathname}`, { headers: { Authorization: `Bearer ${config.mazedAuthKey}` }, redirect: 'error', signal: AbortSignal.timeout(3000) });
+      return res.ok ? res.json().catch(() => null) : null;
+    };
+    try {
+      let id = call.mazedSessionId;
+      if (!id && config.mazedTenantAgent) {
+        const list = await get(`/sessions?agent_id=${encodeURIComponent(config.mazedTenantAgent)}&status=active`);
+        const newest = (Array.isArray(list?.data) ? list.data : []).find((s) => typeof s?.id === 'string' && /^[\w-]{1,64}$/.test(s.id));
+        // Newest first. A session another call already has is not this call's.
+        if (newest && !store.state.calls.some((c) => c !== call && c.mazedSessionId === newest.id)) {
+          id = newest.id;
+          call.mazedSessionId = id;
+        }
+      }
+      if (!id) return;
+      const session = await get(`/sessions/${encodeURIComponent(id)}`);
+      let added = false;
+      for (const turn of Array.isArray(session?.transcript) ? session.transcript : []) {
+        const text = turn?.role === 'end_user' && typeof turn.text === 'string' ? turn.text.trim() : '';
+        if (!text || call.transcript.some((l) => l.role === 'caller' && l.text === text)) continue;
+        call.transcript.push({ role: 'caller', text, at: demoNow().toISOString(), source: 'mazed' });
+        added = true;
+      }
+      if (added) store.changed();
+    } catch {
+      // No words from Mazed: the case opens from what the agent gave.
+    }
   }
 
   // Tools that never open a case: create_case does it itself, end_call ends the call, and lookup_tenant comes before

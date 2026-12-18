@@ -1061,7 +1061,7 @@ test('a webhook without the key ends a call only after Mazed confirms the sessio
     assert.ok(!(await state()).timeline.some((e) => /^Mazed event/.test(e.title)), 'rejected events stay off the board');
     const logged = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.verified === false);
     assert.ok(logged.length >= 3, 'key-less deliveries are logged, marked unverified');
-    assert.deepEqual(lookups.map((l) => l.auth), ['Bearer mk-test', 'Bearer mk-test', 'Bearer mk-test']);
+    assert.deepEqual(lookups.filter((l) => l.url.startsWith('/sessions/')).map((l) => l.auth), ['Bearer mk-test', 'Bearer mk-test', 'Bearer mk-test']);
     const real = await remote({ type: 'session.completed', data: { id: 'ses_tenant000001' } });
     assert.equal(real.body.verified, true);
     assert.equal(await tenantStatus(), 'ended');
@@ -1192,14 +1192,15 @@ test('session watchdog: open_case_now opens the case from the watched transcript
       await post(ctx.base, `/api/reset?key=${KEY}`);
       fake.sessions.length = 0;
       const session = fake.add(name === 'open_case_now' ? 'ses_open0000001' : 'ses_stat0000001');
-      fake.say(session, 'end_user', 'Hi, my kitchen sink');
+      fake.say(session, 'end_user', 'Hi, it is about my apartment');
       await waitUntil(async () => (await state()).calls.find((c) => c.mazedSessionId === session.id)?.transcript.length, 2000, 'the line');
       assert.equal((await state()).cases.length, 0);
       const { session: mcpSession } = await connect();
       const opened = await tool(mcpSession, name);
       assert.ok(opened.case_id, name);
       const s = await state();
-      assert.match(s.cases[0].summaryEn, /my kitchen sink/i, `${name}: the description is the caller's words`);
+      assert.match(s.cases[0].sourceText, /about my apartment/i, `${name}: the case reads the caller's words`);
+      assert.deepEqual(s.cases[0].actions.map((a) => a.kind), MAIN_PLAN, `${name}: the Apt 7 caller after hours never gets a ticket`);
       assert.equal(s.calls.filter((c) => c.role === 'tenant').length, 1);
       assert.equal(s.cases[0].callIds[0], s.calls.find((c) => c.mazedSessionId === session.id).id);
     }
@@ -1341,5 +1342,44 @@ test('Mazed webhook without the key, in the real Mazed shape: session.completed 
   } finally {
     Object.assign(ctx.app.config, saved);
     mazed.close();
+  }
+});
+
+test("the caller's own words: check_case_status with no arguments classifies from the Mazed transcript (real call 5)", async () => {
+  for (const lines of [['Hi. I\'m Nicholas.', 'Yeah. I\'m still there.', 'Hot burst in my kitchen.', 'It\'s an emergency.', 'What to do now?'], ['my kitchen pipe burst, water everywhere']]) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const fake = await mazedSessions();
+    const saved = { ...ctx.app.config };
+    // The watchdog stays off here: the tool call itself reads the words.
+    Object.assign(ctx.app.config, fake.config, { mazedSessionPollMs: 0 });
+    try {
+      const session = fake.add('ses_call5000001');
+      fake.say(session, 'agent', 'Night Desk, how can I help?');
+      for (const line of lines) fake.say(session, 'end_user', line);
+      const { session: mcpSession } = await connect();
+      const st = await tool(mcpSession, 'check_case_status');
+      assert.match(st.say_to_caller, /shut-off valve under the sink/);
+      const c = (await state()).cases[0];
+      assert.equal(c.category, 'water_damage');
+      assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN);
+      assert.ok(c.sourceText.includes(lines.at(-1)), 'the caller lines are the case text');
+      assert.ok(c.sourceText.length <= 500);
+      assert.equal((await state()).calls.find((x) => x.role === 'tenant').mazedSessionId, session.id);
+    } finally {
+      Object.assign(ctx.app.config, saved);
+      fake.server.close();
+    }
+  }
+});
+
+test('the Apt 7 caller on a Mazed call after hours: an unclear problem is the main plan, a clear other rule keeps its own', async () => {
+  const cases = [['It is an emergency, please help', MAIN_PLAN], ['', MAIN_PLAN], ['I locked myself out of my apartment', null], ['There is a strong smell of gas', null]];
+  for (const [description, plan] of cases) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const { session } = await connect();
+    await tool(session, 'create_case', { description });
+    const c = (await state()).cases[0];
+    if (plan) assert.deepEqual(c.actions.map((a) => a.kind), plan, description);
+    else assert.notEqual(c.category, 'water_damage', description);
   }
 });

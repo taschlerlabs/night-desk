@@ -31,7 +31,8 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
   }
 
   // Without a key it only checks the settings, often, so a key set at runtime starts the polls at once.
-  const configured = () => Boolean(config.mazedAuthKey && config.mazedTenantAgent);
+  // NIGHTDESK_MAZED_SESSION_POLL_MS=0 turns the watchdog off.
+  const configured = () => Boolean(config.mazedAuthKey && config.mazedTenantAgent && Number(config.mazedSessionPollMs) !== 0);
   function schedule() {
     if (stopped) return;
     const every = Math.max(20, Number(config.mazedSessionPollMs) || 2000);
@@ -117,6 +118,8 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
       const key = `${turn.at}|${role}|${text}`;
       if (entry.seen.has(key)) continue;
       entry.seen.add(key);
+      // A tool call may have fetched this line already, before the case opened.
+      if (call.transcript.some((l) => l.source === 'mazed' && l.role === role && l.text === text)) continue;
       call.transcript.push({ role, text, at: demoNow().toISOString(), source: 'mazed' });
       added = true;
     }

@@ -29,13 +29,16 @@ export const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line
 // The main scenario: the tenant of Apt 7 above Apt 4. Any water word from this caller is the burst-pipe emergency,
 // unless a clear company rule (scam, gas, fire, a dripping tap) decides otherwise.
 const MAIN_TENANT = 'T-MG42-07';
-const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|wasser|rohr)\w*/i;
+const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|spray|kitchen|sink|wasser|rohr)\w*/i;
 const MAIN_WATER = classifyByRules('A pipe burst, water is leaking into the apartment below.');
-export function mainWater(tenant, said) {
-  if (tenant?.id !== MAIN_TENANT || !WATER_WORDS.test(said)) return false;
+// anyProblem: on a Mazed call while the office is closed, a problem the rules do not clearly match is the main
+// scenario too, never a next-day ticket (a speech recognizer may turn "pipe burst" into "hot burst").
+export function mainWater(tenant, said, { anyProblem = false } = {}) {
+  if (tenant?.id !== MAIN_TENANT) return false;
   // A clear company rule still decides: a dripping tap or no hot water stays a ticket, gas and fire stay what they are.
   const rules = classifyByRules(said);
-  return !rules.matched || rules.category === 'water_damage';
+  if (rules.matched) return rules.category === 'water_damage';
+  return anyProblem || WATER_WORDS.test(said);
 }
 
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
@@ -178,9 +181,12 @@ export function createOrchestrator({ config, store, directory }) {
       ? { result: classifyByRules(fullText, { language: tenant?.language }), source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
       : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
     const c = classified.result;
+    let caseRecordText = '';
     // The main scenario never depends on how well the description was extracted: water from the tenant above Apt 4.
     // The full plan every time: safety steps, plumber, tenant text, neighbor, owner email, insurance report, summary.
-    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText)) {
+    caseRecordText = fullText.replace(/\s+/g, ' ').trim().slice(0, 500);
+    console.log(`Case text${call?.channel === 'mazed' ? ' (Mazed call)' : ''}: ${caseRecordText}`);
+    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText, { anyProblem: call?.channel === 'mazed' && call.role === 'tenant' && !officeOpen })) {
       const already = c.category === 'water_damage' && c.emergency;
       const limit = directory.ownerLimit(tenant.building);
       Object.assign(c, {
@@ -236,6 +242,8 @@ export function createOrchestrator({ config, store, directory }) {
       urgency: c.urgency,
       language: c.caller_language,
       summaryEn: c.summary_en,
+      // The words the case was classified from: the agent's description and the caller's own lines.
+      sourceText: caseRecordText,
       reasoning: c.reasoning,
       classifiedBy: {
         source: classified.source,
