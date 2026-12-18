@@ -186,6 +186,27 @@ function renderAction(c, a) {
 // The plan arrives as one "Planned: ..." entry per step within a second. The timeline shows it as one line, since the
 // action list on the left already shows every step with its state.
 // The plan in words a judge understands: "call plumber, warn neighbor, text tenant, 2 drafts, briefing".
+// Short timeline titles; the long version moves to the subline.
+function shortTitle(title) {
+  title = String(title || '');
+  const time = title.match(/\b(\d{1,2}:\d{2})\b/)?.[1];
+  const rules = [
+    // Only the contractor's arrival line. "Grok confirmed: …" is the triage check and must stay as written.
+    [/ of .+ confirmed: /, () => `Plumber confirmed${time ? `: about ${time}` : ''}`],
+    [/ picked up$/, () => 'Plumber picked up'],
+    [/^Neighbor below warned: /, () => 'Neighbor warned'],
+    [/^Case ND-\d+: /, () => `Case opened: ${title.replace(/^Case ND-\d+: /, '').toLowerCase()}`],
+    [/^Draft ready: Email to owner/, () => 'Draft ready: owner email'],
+    [/^Draft ready: Damage report/, () => 'Draft ready: insurance report'],
+    [/^Approved: Email to owner/, () => 'Approved: owner email'],
+    [/^Approved: Damage report/, () => 'Approved: insurance report'],
+    [/^Arrival time texted to /, () => 'Arrival time texted'],
+    [/^Morning summary written/, () => 'Morning briefing ready'],
+  ];
+  for (const [re, make] of rules) if (re.test(title)) return { title: make(), detail: title };
+  return { title, detail: null };
+}
+
 function planWords(steps) {
   const words = [];
   let drafts = 0;
@@ -231,7 +252,10 @@ function renderTimeline(entries, caseId) {
     return `${ghosts}<li class="timeline-empty">Every step Night Desk takes appears here, with its time and the reason.${d}</li>`;
   }
   const start = new Date(scoped[0].at);
-  const morningTimes = new Map(scoped.filter((e) => ['approval', 'closed'].includes(e.kind)).map((e, i, all) => [e.id, `07:${String(30 - all.length + i).padStart(2, '0')}`]));
+  // The story's morning: the briefing at 07:25, then the approvals, then the case closes (display only).
+  const morningEvents = scoped.filter((e) => ['approval', 'closed'].includes(e.kind) || /^Morning summary written/.test(e.title));
+  const ordered = [...morningEvents.filter((e) => /^Morning summary/.test(e.title)), ...morningEvents.filter((e) => !/^Morning summary/.test(e.title))];
+  const morningTimes = new Map(ordered.map((e, i) => [e.id, `07:${String(25 + i).padStart(2, '0')}`]));
   const shown = relevant.slice(0, 5);
   const folded = relevant.length - shown.length;
   const rows = shown
@@ -239,15 +263,17 @@ function renderTimeline(entries, caseId) {
       const fresh = !firstRender && !seenEntries.has(e.id);
       seenEntries.add(e.id);
       // The story's morning: the approvals read as minutes before the 07:30 briefing (display only).
-      const morningAt = morning && ['approval', 'closed'].includes(e.kind) ? morningTimes.get(e.id) : null;
+      const morningAt = morning ? morningTimes.get(e.id) : null;
       const when = morningAt
         ? `<div class="time">${morningAt}<span class="since">next morning</span></div>`
         : `<div class="time">${time(e.at)}<span class="since">${since(e.at, start)}</span></div>`;
       const plan = e.steps?.length > 1;
-      const title = plan ? `Plan: ${planWords(e.steps)}` : e.steps ? `Planned: ${e.steps[0]}` : e.title;
-      const reason = plan ? 'From the company rules and the building file' : e.reason;
+      const short = plan ? null : shortTitle(e.steps ? `Planned: ${e.steps[0]}` : e.title);
+      const title = plan ? `Plan ready: ${e.steps.length} steps` : short.title;
+      const reason = plan ? planWords(e.steps) : short.detail || e.reason;
       const isPlan = plan ? 'plan' : '';
-      const quiet = !plan && HOUSEKEEPING.test(title);
+      // A shortened title keeps its long form on the subline, including housekeeping such as "picked up".
+      const quiet = !plan && !short?.detail && HOUSEKEEPING.test(title);
       return `<li class="entry kind-${esc(e.kind)} ${quiet ? 'quiet' : ''} ${isPlan} ${index === 0 ? 'newest' : ''} ${fresh ? 'fresh' : ''}">${when}
         <div class="body"><div class="title">${esc(title)}</div>${reason && !quiet ? `<div class="reason">${esc(reason)}</div>` : ''}</div>
       </li>`;
@@ -264,62 +290,120 @@ const duration = (call) => {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 };
 
-function renderCalls(calls, names, c) {
+// A phone number as the public board shows it. Same rule as src/privacy.js: prefix and the last two digits.
+// A number that is already masked, or not a phone number, is left unchanged.
+function maskPhone(n) {
+  const value = String(n || '');
+  if (!value || value.includes('•')) return value;
+  return value.replace(/(?<![\w.:/+-])(?:\+\d|0\d)(?:[ /-]?\d){6,14}(?!\d)/g, (match) => {
+    const digits = match.replace(/\D/g, '');
+    const head = match.startsWith('+') ? `+${digits.slice(0, 2)} ${digits.slice(2, 5)}` : digits.slice(0, 4);
+    return `${head} ••• •• ${digits.slice(-2)}`;
+  });
+}
+
+function renderCallsAndMessages(calls, c) {
+  const open = calls.filter((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
+  const waiting = c ? c.actions.filter((a) => a.state === 'waiting_approval') : [];
+  // Once the calls have ended, the column becomes "what needs you and what was sent".
+  const settled = c && !open.length;
+  const needsYou = settled && waiting.length ? `<h3 class="group-title attention">Waiting for you</h3><ol class="actions in-calls">${waiting.map((a) => renderAction(c, a)).join('')}</ol>` : '';
+  // Messages sent show once nothing waits any more: first what needs a click, then what went out.
+  const sent = settled && !waiting.length
+    ? c.actions
+        .filter((a) => ['notify_tenant', 'notify_neighbor'].includes(a.kind) && a.state === 'done' && a.message?.body)
+        .map((a) => `<div class="sent"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : ''} · simulated</span></div><p class="message sms">${esc(a.message.body)}</p></div>`)
+        .join('')
+    : '';
+  const callsHtml = renderCalls(calls, c);
+  return needsYou + (sent || settled ? `${needsYou ? '<h3 class="group-title">Calls</h3>' : ''}${callsHtml}${sent ? `<h3 class="group-title">Messages sent</h3>${sent}` : ''}` : callsHtml);
+}
+
+function renderCalls(calls, c) {
   if (!calls.length) {
     const list = onCall.length
-      ? `<span class="hint">On call tonight</span><ul class="oncall">${onCall.map((o) => `<li><b>${esc(o.company)}</b>${o.contact ? `, ${esc(o.contact)}` : ''}<span>${esc(o.trade)}</span></li>`).join('')}</ul>`
+      ? `<span class="hint">On call tonight</span><ul class="oncall">${onCall.map((o) => `<li><b>${esc(o.contact || o.company)}</b>${o.contact ? `, ${esc(o.company)}` : ''}<span>${esc(o.trade ? o.trade[0].toUpperCase() + o.trade.slice(1) : '')}</span></li>`).join('')}</ul>`
       : '';
     const link = `meet.mazed.ai/${room}`;
     return `<div class="empty call-in"><span class="hint">No calls yet</span><strong>Call the after-hours line</strong><a class="room-link" href="https://${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a><p>A video call with the Night Desk agent, any time the office is closed.</p>${list}</div>`;
   }
-  // One call in focus: the newest live one (else the newest that is ringing or connecting). It scrolls inside its card
-  // under a pinned header. Every other call is a one-line summary.
   const open = calls.filter((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
-  const latest = (list) => list.reduce((a, b) => (new Date(b.startedAt || 0) > new Date(a.startedAt || 0) ? b : a));
-  const liveOnes = open.filter((call) => call.status === 'live');
-  const focus = liveOnes.length ? latest(liveOnes) : open.length ? latest(open) : null;
-  return calls
+  const plumberOpen = open.find((call) => call.role === 'contractor');
+  // While the plumber is being called, that call leads at the top and the tenant's call keeps its last two lines.
+  const ordered = plumberOpen ? [plumberOpen, ...calls.filter((call) => call !== plumberOpen)] : calls;
+  return ordered
     .map((call) => {
       const tenantName = c?.tenant && call.caseId === c.id ? c.tenant.name : null;
       const scripted = call.channel === 'scripted';
       const via = scripted ? CHANNEL.scripted : call.channel === 'mazed' ? (call.role === 'tenant' ? models.tenant : models.plumber) : '';
-      const who =
-        call.role === 'tenant'
-          ? `<span class="who">${esc(tenantName || call.from || 'Unknown caller')}</span><span class="dir">calls Night Desk${via ? ` · ${esc(via)}` : ''}</span>`
-          : `<span class="who">${esc(names[call.contractorId] || call.to || 'Contractor')}</span><span class="dir">Night Desk calls${via ? ` · ${esc(via)}` : ''}</span>`;
-      const label = call.status === 'live' && scripted ? 'Replay' : CALL_STATUS[call.status] || call.status;
+      const contractor = c?.contractor;
+      const name = call.role === 'tenant' ? tenantName || call.from || 'Unknown caller' : contractor?.contact || contractor?.company || call.to || 'Contractor';
+      const dir = call.role === 'tenant' ? 'calls Night Desk' : `${contractor?.contact ? `${contractor.company} · ` : ''}Night Desk calls`;
+      const isOpen = open.includes(call);
       const ended = ['ended', 'missed'].includes(call.status);
+      // A scripted plumber stays "answered" for the whole replay. It is the same replay as a live scripted call.
+      const talking = call.status === 'live' || call.status === 'answered';
+      const label = scripted && talking ? 'Replay' : CALL_STATUS[call.status] || call.status;
       const status =
         call.status === 'ringing'
           ? '<span class="ringing">Ringing</span>'
-          : `<span class="badge outline">${esc(label)}${call.status === 'live' && call === focus ? ` · ${duration(call)}` : ''}</span>`;
-      const whoTimed = ended || call.status === 'live' ? who.replace(/<\/span>$/, ` · ${duration(call)}</span>`) : who;
-      if (call !== focus) return `<div class="callbox summary ${ended ? 'ended' : ''} ${call.status === 'live' ? 'live' : ''}"><h3>${whoTimed}${status}</h3></div>`;
+          : `<span class="badge outline">${esc(label)}${talking || ended ? ` · ${duration(call)}` : ''}</span>`;
+      const head = `<h3><span class="who">${esc(name)}</span><span class="dir">${esc(dir)}${via ? ` · ${esc(via)}` : ''}</span>${status}</h3>`;
+      if (!isOpen) return `<div class="callbox summary ended">${head}</div>`;
+      // Ringing and connecting have no conversation yet. A scripted or phone-page plumber stays "answered"
+      // for the whole call, and that call still has lines to show.
+      if (call.status !== 'live' && call.status !== 'answered') {
+        const number = call.role === 'contractor' && call.to ? `<div class="dialing">${esc(maskPhone(call.to))}</div>` : '';
+        return `<div class="callbox lead ${call.role === 'contractor' ? 'outbound' : ''}">${head}${number}</div>`;
+      }
       const spoken = call.transcript.filter((l) => l.role !== 'system');
       const roomNote = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length
         ? [{ role: 'system-note', text: `Video call in the Mazed room ${room}, ${models.tenant.replace(/ on Mazed$/, '')} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }]
         : [];
       // Repeats in a row (an agent polling for the arrival time) show once.
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
-      const lines = [...spoken, ...roomNote, ...steps]
+      const all = [...spoken, ...roomNote, ...steps];
+      const side = plumberOpen && call !== plumberOpen;
+      const shown = side ? all.slice(-2) : all;
+      const offset = all.length - shown.length;
+      const lines = shown
         .map((l, j) => {
-          const id = `${call.id}-${j}`;
+          const id = `${call.id}-${offset + j}`;
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
-          const speaker =
-            l.role === 'contractor' && names[call.contractorId] ? names[call.contractorId] : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
+          const speaker = l.role === 'contractor' ? contractor?.contact || contractor?.company || 'Contractor' : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
           return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
         })
         .join('');
-      return `<div class="callbox focus ${call.status === 'live' ? 'live' : ''}"><h3>${who}${status}</h3>${lines ? `<div class="lines">${lines}</div>` : ''}</div>`;
+      return `<div class="callbox focus live ${side ? 'side' : ''} ${call === plumberOpen ? 'outbound' : ''}">${head}${lines ? `<div class="lines">${offset ? `<p class="earlier">${offset} earlier ${offset === 1 ? 'line' : 'lines'}</p>` : ''}${lines}</div>` : ''}</div>`;
     })
     .join('');
+}
+
+// Whole bubbles only: when a call's lines do not fit, the oldest ones give way to an "N earlier lines" note.
+function fitLines(box) {
+  if (!box.clientHeight) return;
+  const lines = [...box.querySelectorAll(':scope > .line')];
+  if (lines.length < 2 || box.scrollHeight <= box.clientHeight + 1) return;
+  let note = box.querySelector(':scope > .earlier');
+  const before = note ? Number((note.textContent.match(/\d+/) || [0])[0]) : 0;
+  let hidden = 0;
+  for (const line of lines.slice(0, -1)) {
+    if (box.scrollHeight <= box.clientHeight + 1) break;
+    if (!note) {
+      note = document.createElement('p');
+      note.className = 'earlier';
+      box.prepend(note);
+    }
+    line.remove();
+    hidden += 1;
+    note.textContent = `${before + hidden} earlier ${before + hidden === 1 ? 'line' : 'lines'}`;
+  }
 }
 
 function render(state) {
   const c = state.cases.at(-1) || null;
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
-  const names = Object.fromEntries(state.cases.filter((x) => x.contractor).map((x) => [x.contractorId, x.contractor.contact ? `${x.contractor.contact}, ${x.contractor.company}` : x.contractor.company]));
   morning = Boolean(c && c.status === 'closed' && c.actions.some((a) => a.approvedAt));
   document.body.classList.toggle('morning', morning);
   $('office').textContent = morning ? 'Next morning · Office open' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;
@@ -337,8 +421,14 @@ function render(state) {
   const plannedRow = laterPlanned.length
     ? `<li class="action planned planned-group"><span class="state">Planned</span><span class="label">+${laterPlanned.length} more</span><span class="why">${laterPlanned.map((a) => esc(SHORT[a.kind] || a.label)).join(' · ')}</span></li>`
     : '';
+  const callsOpen = calls.some((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
+  const moved = (a) => a.state === 'waiting_approval' && !callsOpen;
+  const waitingHere = ordered.filter(moved);
+  const pointer = waitingHere.length
+    ? `<li class="action pointer"><span class="label">${waitingHere.length === 1 ? '1 draft waits for you in the right column' : `${waitingHere.length} drafts wait for you in the right column`}</span></li>`
+    : '';
   $('actions').innerHTML = c
-    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a)).map((a) => renderAction(c, a)).join('') + plannedRow
+    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a) && !moved(a)).map((a) => renderAction(c, a)).join('') + pointer + plannedRow
     : '';
   $('actions-title').classList.toggle('hidden', !c);
   // The plan's progress at a glance: one segment per step.
@@ -352,9 +442,8 @@ function render(state) {
   if (closed && !wasClosed && !firstRender) $('case').parentElement.scrollTo({ top: 0, behavior: 'smooth' });
   wasClosed = closed;
   $('timeline').innerHTML = renderTimeline(state.timeline, c?.id);
-  $('transcript').innerHTML = renderCalls(calls, names, c);
-  const lines = document.querySelector('#transcript .callbox.focus .lines');
-  if (lines) lines.scrollTo({ top: lines.scrollHeight, behavior: firstRender ? 'instant' : 'smooth' });
+  $('transcript').innerHTML = renderCallsAndMessages(calls, c);
+  document.querySelectorAll('#transcript .lines').forEach(fitLines);
   firstRender = false;
 }
 

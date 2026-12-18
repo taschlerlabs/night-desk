@@ -859,3 +859,43 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .action.planned-group { grid-template-columns: 6.3rem auto minmax(0, 1fr); }
 .action.planned-group .label { grid-column: 2; color: var(--muted); }
 .action.planned-group .why { display: block; grid-column: 3; grid-row: 1; align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; }
+
+/* ---------- Critic round 4 ---------- */
+
+/* Call headers are opaque and the lines below always start on a whole bubble (fitLines). */
+.callbox h3 { position: relative; z-index: 1; background: var(--panel); }
+.callbox.summary h3 { background: transparent; }
+.callbox .lines { -webkit-mask-image: none; mask-image: none; padding-top: 0.2rem; margin-top: 0; overflow: hidden; }
+.callbox .earlier { margin: 0 0 0.1rem; font-size: 0.78rem; color: var(--muted); }
+/* Beats #transcript .callbox.focus, so the tenant's last lines are not crushed while the plumber leads. */
+#transcript .callbox.side { flex: none; }
+/* Once nothing is in focus, the column scrolls. Drafts and texts stay reachable. */
+.col-transcript:not(:has(.callbox.focus)) { overflow: auto; }
+.col-transcript:not(:has(.callbox.focus)) #transcript { flex: none; min-height: auto; }
+/* The outbound plumber call leads while it runs. */
+.callbox.outbound { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow); }
+.callbox.lead { padding: 1.1rem 1.2rem 1.2rem; }
+.callbox.lead h3 .who { font-family: var(--serif); font-size: 1.5rem; font-weight: 650; letter-spacing: -0.01em; }
+.callbox.lead .ringing { font-size: 0.95rem; padding: 0.4rem 1rem; }
+.callbox .dialing { font-size: 1.05rem; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+/* What needs you and what was sent, once the calls have ended. */
+.group-title { margin: 0.4rem 0 -0.2rem; font-size: 0.82rem; font-weight: 650; color: var(--muted); }
+.group-title.attention { color: var(--signal); }
+.group-title:first-child { margin-top: 0; }
+#transcript .actions.in-calls { flex: none; }
+.sent { flex: none; padding: 0.8rem 1rem 0.9rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.sent-head { display: flex; justify-content: space-between; gap: 0.8rem; align-items: baseline; }
+.sent-head b { font-size: 0.95rem; font-weight: 600; }
+.sent-head span { flex: none; font-size: 0.76rem; color: var(--muted); }
+.sent .message.sms { margin: 0.45rem 0 0; font-size: 0.9rem; max-width: none; }
+.action.pointer { border-style: dashed; border-color: var(--signal); background: transparent; padding: 0.55rem 1rem; }
+.action.pointer .label { grid-column: 1 / -1; font-size: 0.95rem; font-weight: 600; color: var(--signal); }
+/* Under the morning briefing the case is one row. */
+.case.brief { padding: 0.8rem 1.3rem 0.85rem; }
+.case.brief .case-id { display: none; }
+.case.brief .case-title { font-size: 1.6rem; }
+.action.done-group .why { white-space: normal; }
+.action.done-group { align-items: start; }
+.action.done-group .label { margin-top: 0.05rem; }
+/* Call events in ink. */
+.entry.quiet .title { color: var(--text); }
