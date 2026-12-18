@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+secrets/
+records/private/
+.hub-brain-noted
+node_modules/

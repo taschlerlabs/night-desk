@@ -1,0 +1,64 @@
+{
+  "_note": "Invented demo data for the Grok Build Hackathon, 18 Dec 2026. Every company, person, phone number and policy here is made up, except the two LIVE_ entries, which are filled in on the day with the team's own phones. Allowed prep: data, not code.",
+  "company": {
+    "name": "Danube View Property Management",
+    "manager": "Eva Lindner",
+    "manager_email": "eva@danubeview.demo",
+    "hours": "Mon to Fri 08:00 to 16:00",
+    "emergency_rule": "Outside office hours the agent handles water, gas, heating failure below 15 C, break-ins and blocked access itself and informs the manager by summary. Everything else becomes a ticket for the next working day."
+  },
+  "buildings": [
+    {
+      "id": "MG42",
+      "address": "Margaretenstrasse 42, 1050 Vienna",
+      "units": 18,
+      "owner": {"name": "Dr. Thomas Berger", "email": "berger@owner.demo", "language": "en", "wants": "an update on every repair over EUR 500"},
+      "insurance": {"insurer": "Vienna Home Insurance (invented)", "policy": "WH-2291-0042", "deductible_eur": 300, "rule": "Report water damage without delay, keep photos and the plumber's report."},
+      "main_water_valve": "Basement, door B, red wheel left of the meters",
+      "contractors": ["plumber-1", "electrician-1", "locksmith-1"]
+    },
+    {
+      "id": "WH7",
+      "address": "Wiedner Hauptstrasse 7, 1040 Vienna",
+      "units": 24,
+      "owner": {"name": "Wiedner Hauptstrasse 7 Owners' Association", "email": "board@wh7.demo", "language": "en", "wants": "costs above EUR 1,000 need board approval"},
+      "insurance": {"insurer": "Danube Building Insurance (invented)", "policy": "DG-7781-0007", "deductible_eur": 500, "rule": "Report within 3 days."},
+      "main_water_valve": "Courtyard shaft, cover marked W",
+      "contractors": ["plumber-2", "electrician-1", "locksmith-1"]
+    }
+  ],
+  "tenants": [
+    {"id": "T-MG42-07", "name": "Anna Huber", "building": "MG42", "unit": "Apt 7, 2nd floor", "phone": "LIVE_TENANT_PHONE", "language": "en", "note": "Unit directly above Apt 4"},
+    {"id": "T-MG42-04", "name": "Mehmet Yilmaz", "building": "MG42", "unit": "Apt 4, 1st floor", "phone": "+43 660 0000004", "language": "en", "note": "Below Apt 7"},
+    {"id": "T-WH7-12", "name": "Lena Novak", "building": "WH7", "unit": "Apt 12, 3rd floor", "phone": "+43 660 0000012", "language": "en", "note": ""}
+  ],
+  "contractors": [
+    {"id": "plumber-1", "trade": "plumber", "company": "Wagner Plumbing (invented)", "phone": "LIVE_PLUMBER_PHONE", "emergency": true, "callout_eur": 120, "hourly_eur": 85, "languages": ["en", "de"]},
+    {"id": "plumber-2", "trade": "plumber", "company": "Gruber Pipe Express (invented)", "phone": "+43 660 0000202", "emergency": true, "callout_eur": 150, "hourly_eur": 90, "languages": ["en", "de"]},
+    {"id": "electrician-1", "trade": "electrician", "company": "Pichler Electric (invented)", "phone": "+43 660 0000301", "emergency": false, "callout_eur": 90, "hourly_eur": 80, "languages": ["en", "de"]},
+    {"id": "locksmith-1", "trade": "locksmith", "company": "Mayr Locksmiths (invented)", "phone": "+43 660 0000401", "emergency": true, "callout_eur": 180, "hourly_eur": 95, "languages": ["en", "de"]}
+  ],
+  "scenarios": {
+    "main_demo": {
+      "title": "Burst pipe, Friday 18:40, office closed",
+      "caller": "T-MG42-07",
+      "spoken_by_tenant": "Hi, this is Anna Huber from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
+      "expected_agent_actions": [
+        "Identify tenant, building and unit from the caller and confirm",
+        "Classify: water damage, emergency, outside office hours",
+        "Give safety instruction on the call: close the valve under the sink, if that fails the main valve (basement, door B, red wheel), keep away from sockets, take photos",
+        "Open ticket with priority, building file facts and insurance policy WH-2291-0042",
+        "Call plumber-1 (Wagner Plumbing) by phone, explain the case, get an arrival time",
+        "Call or text the tenant back with the plumber's arrival time",
+        "Warn the tenant below (T-MG42-04) by text message",
+        "Draft the email to the owner Dr. Berger (repair likely over EUR 500) and the insurance damage report, both waiting for the manager's one-click approval",
+        "Show the whole case on the dashboard live: timeline, transcript, actions, drafts"
+      ]
+    },
+    "backup_demos": [
+      {"title": "Locked out, Wiedner Hauptstrasse 7, 23:10", "caller": "T-WH7-12", "language": "en", "expected": "locksmith-1, cost warning to tenant (locksmith callout EUR 180 is paid by the tenant), no owner email"},
+      {"title": "Scam call: someone claims to be the plumber and asks for new bank details", "expected": "agent refuses, flags fraud on the dashboard, tells the manager to call the known number"},
+      {"title": "Non-urgent: dripping tap", "expected": "ticket for next working day, no contractor call at night, tenant told when"}
+    ]
+  }
+}

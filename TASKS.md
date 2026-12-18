@@ -1,0 +1,26 @@
+# Tasks
+
+Mode: agent-commits
+
+The shared board for both laptops and every agent on them. Rules in `AGENTS.md`, "Team protocol". Steps and prompts in `PLAYBOOK.md` section 8.
+
+| Step | From | What | Owner | Status | Commit |
+|---|---|---|---|---|---|
+| P1 | 12:00 | Skeleton and live dashboard | Nikolas | open | |
+| P2 | 12:45 | Grok triage and drafts | Nikolas | open | |
+| P3 | 13:00 | Voice relay and tenant phone page | Nikolas | open | |
+| M1 | 12:00 | Plumber phone page `/plumber` (page only, from 12:00 in his own worktree) | Matthias | open | |
+| M2 | 13:30 | Dashboard styling: large type, light theme with dark on the T key, one accent color, newest step animates in (`AGENTS.md`, Stack and style) | Matthias | open | |
+| C1 | 13:30 | Checkpoint 13:30: P1 to P3 pass, tunnel up | both | open | |
+| P4 | 13:45 | Tools in the call | Nikolas | open | |
+| P5 | 14:30 | Orchestrator and texts | Nikolas | open | |
+| C2 | 15:00 | Checkpoint 15:00: must-work path three times in a row, tag `must-work` | both | open | |
+| P6 | 15:00 | Outbound plumber call, wired to Matthias's `/plumber` page | Nikolas | open | |
+| P7 | 16:00 | Demo polish: reset button, empty states, error messages on the dashboard | Matthias | open | |
+| T | 12:30 | Test call from Matthias's phone every 30 minutes, timekeeper | Matthias (phone) | open | |
+| C3 | 16:30 | Checkpoint 16:30: feature freeze, backup video | both | open | |
+| P8 | 16:45 | Extras, only if everything above passes | both | open | |
+
+From: the earliest time an agent may start the step (PLAYBOOK.md section 8). Status: open, claimed by <owner> <time>, done. Owner "Matthias (phone)" and "both" are steps for people, no agent takes them.
+
+Mode (first line, set by Nikolas, read by the work loop before every step): `agent-commits`, the coding agent writes, tests, commits and pushes each step. `grok-only`, Grok Build writes and commits everything. `agent-review`, the coding agent writes a step and Grok Build reviews, fixes and commits it.
