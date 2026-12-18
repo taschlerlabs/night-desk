@@ -1,6 +1,6 @@
 # Night Desk state
 
-Last updated: 2026-12-18 by Grok (team plumber phone and dial limit)
+Last updated: 2026-12-18 by Grok (masked phone numbers for public readers)
 
 ## Now
 - Built today from 12:04 at the Grok Build Hackathon Vienna.
@@ -8,7 +8,7 @@ Last updated: 2026-12-18 by Grok (team plumber phone and dial limit)
 - Voice and reasoning: Percept 1 on Mazed takes the tenant call and can see the caller's camera, Grok 4.5 is the reasoning model on Mazed, Grok Voice 3.0 on Mazed places the call to the plumber.
 - `call_contractor` places that plumber call with one `POST /v1/calls` (`agent_id` and `to` in E.164). A failure shows "Start the plumber call in Mazed" and does not dial again.
 - A real dial goes only to `LIVE_PLUMBER_PHONE`. Other contractors are refused. At most one dial every 3 minutes, and 6 per server start (`NIGHTDESK_DIAL_MIN_GAP_MS`, `NIGHTDESK_DIAL_MAX`). A bad value keeps those defaults. The plumber brief names the tenant and leaves out the phone number.
-- Public board at https://nightdesk.taschler.net, read-only without the access key.
+- Public board at https://nightdesk.taschler.net, read-only without the access key. Public readers see each phone number as its first part and the last two digits. The presenting laptop and a reader with the key see the full number.
 
 ## Open
 - Agent classification on the call, checked against the company rules.
@@ -23,6 +23,7 @@ Last updated: 2026-12-18 by Grok (team plumber phone and dial limit)
 - 13:00 Percept 1 takes the tenant call because it sees the camera and chains the tools reliably. Grok Voice 3.0 keeps the plumber call.
 - 13:40 The plumber call is one POST to Mazed's REST API, not a second POST and not a call with an empty agent id. The auth key is stripped from any error Mazed sends back, because the board is public. A redirect is refused so a 307 cannot place a second call.
 - 14:05 Real calls dial only the team's plumber phone, because the other numbers in the demo data are invented. The cap is per server start so Reset cannot be used to place more calls. An unreadable limit keeps the default instead of removing the cap.
+- 14:32 Phone numbers on the public board are masked to the prefix and the last two digits, because the board is on the open internet. The presenting laptop and the access key still see the full number. Timeline titles do not contain a phone number.
 
 ## Done
 - 12:14 Server, live event stream and dashboard.
@@ -32,3 +33,4 @@ Last updated: 2026-12-18 by Grok (team plumber phone and dial limit)
 - 12:43 Main tenant renamed to Nikolas Taschler, plumber contact Matthias Stadlinger.
 - 13:40 Plumber dial over Mazed's REST API, commit 7802c33. Checked with `npm test` (49 passed after the rebase onto the 3-minute idle end), including one POST per case, a 422, a missing agent, a key echoed in an error, and an unreachable Mazed. No real Mazed call was placed.
 - 14:11 Dial only the team plumber phone, with a dial limit, commit c4831e2. Checked with `npm test` (62 passed). A locksmith number is not dialed, a second plumber case inside 3 minutes is refused, a failed attempt counts, and a bad limit keeps the default of 6 calls and 3 minutes. No real Mazed call was placed.
+- 14:32 Masked phone numbers for public readers, commit 1d29bf6. Checked with `npm test` (77 passed after the rebase onto the edge-case commits). A remote reader without the key gets the masked state and event stream. Localhost and the key get the full number. Timestamps, policy WH-2291-0042 and amounts stay as they are. No code change was needed after review.

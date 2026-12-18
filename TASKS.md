@@ -19,7 +19,7 @@ The shared board for both laptops and every agent on them. Rules in `AGENTS.md`,
 | N2 | 12:30 | Mazed plumber leg: `/mcp/plumber`, dialing through Mazed's MCP server, tool steps on the board | Nikolas | done | d73619c |
 | N3 | 13:30 | Plumber dial over the Mazed REST API | Nikolas | done | 7802c33 |
 | N4 | 14:00 | Dial only the team plumber phone, with a dial limit | Nikolas | done | c4831e2 |
-| N5 | 14:20 | Masked phone numbers for public readers | Nikolas | done | |
+| N5 | 14:20 | Masked phone numbers for public readers | Nikolas | done | 1d29bf6 |
 | P6 | 15:00 | Outbound plumber call, wired to Matthias's `/plumber` page | Nikolas | done (scripted plumber without an xAI key) | 96ce40f |
 | P7 | 16:00 | Demo polish: reset button, empty states, error messages on the dashboard | Matthias | open | |
 | T | 12:30 | Test call from Matthias's phone every 30 minutes, timekeeper | Matthias (phone) | open | |
