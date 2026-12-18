@@ -104,18 +104,22 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
 
   const again = await tool(session, 'create_case', { description: 'Still water everywhere.' });
   assert.equal(again.case_id, opened.case_id, 'the same session keeps the same case');
-  assert.equal((await tool(session, 'check_case_status')).arrival, null);
+  assert.equal((await tool(session, 'check_case_status')).eta_minutes, undefined);
 
   await tool(session, 'call_contractor', { trade: 'plumber' });
   await tool(session, 'notify_neighbor');
   const status = await waitUntil(async () => {
     const s = await tool(session, 'check_case_status');
-    return s.arrival ? s : null;
+    return s.eta_minutes ? s : null;
   }, 30000, 'arrival time');
   assert.equal(status.case_id, opened.case_id);
-  assert.equal(status.arrival.eta_minutes, 40);
-  assert.equal(status.steps.call_contractor, 'done');
-  assert.equal(status.steps.notify_neighbor, 'done');
+  assert.equal(status.eta_minutes, 40);
+  assert.match(status.arrival_time, /^\d\d:\d\d$/);
+  assert.equal(status.ok, true);
+  assert.ok(Object.values(status).every((v) => v !== null && typeof v !== 'object'), 'flat, no nulls');
+  const steps = (await state()).cases[0].actions;
+  assert.equal(steps.find((a) => a.kind === 'call_contractor').state, 'done');
+  assert.equal(steps.find((a) => a.kind === 'notify_neighbor').state, 'done');
 
   const s = await state();
   const mazedCall = s.calls.find((c) => c.channel === 'mazed');
@@ -223,8 +227,8 @@ test('Mazed plumber leg: our backend dials through Mazed, the plumber agent read
     const confirmed = await tool(plumber.session, 'confirm_arrival', { eta_minutes: 35 }, '', '/mcp/plumber');
     assert.equal(confirmed.eta_minutes, 35);
     const status = await tool(tenant.session, 'check_case_status');
-    assert.equal(status.arrival.eta_minutes, 35);
-    assert.equal(status.steps.notify_tenant, 'done');
+    assert.equal(status.eta_minutes, 35);
+    assert.equal(byKind((await state()).cases[0], 'notify_tenant').state, 'done');
 
     // The plumber hangs up first: that webhook ends the plumber call, the next one the tenant's.
     await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { type: 'session.completed' });
@@ -266,7 +270,7 @@ test('the case closes in any order: drafts approved before the call ends, summar
   await tool(session, 'notify_neighbor');
   await tool(session, 'draft_owner_email');
   await tool(session, 'draft_insurance_report');
-  await waitUntil(async () => (await tool(session, 'check_case_status')).arrival, 30000, 'arrival');
+  await waitUntil(async () => (await tool(session, 'check_case_status')).eta_minutes, 30000, 'arrival');
   let c = (await state()).cases[0];
   for (const kind of ['owner_email', 'insurance_report']) await post(ctx.base, `/api/cases/${opened.case_id}/actions/${byKind(c, kind).id}/approve?key=${KEY}`);
   c = (await state()).cases[0];
@@ -302,11 +306,11 @@ test('the agent logs what it sees, and end_call hangs up and runs the open steps
   const { session } = await connect();
   await tool(session, 'lookup_tenant', {});
   const opened = await tool(session, 'create_case', { description: PIPE });
-  assert.deepEqual(await tool(session, 'log_observation', { observation: 'Water at the pipe under the sink, the valve wheel is red.' }), { logged: true });
+  assert.deepEqual(await tool(session, 'log_observation', { observation: 'Water at the pipe under the sink, the valve wheel is red.' }), { ok: true, logged: true });
   let s = await state();
   assert.ok(s.timeline.some((e) => e.title === 'Seen on camera: Water at the pipe under the sink, the valve wheel is red' && e.caseId === opened.case_id));
   assert.equal(s.cases[0].observations.length, 1);
-  assert.deepEqual(await tool(session, 'end_call'), { ended: true });
+  assert.deepEqual(await tool(session, 'end_call'), { ok: true, ended: true });
   s = await state();
   assert.equal(s.calls.find((c) => c.channel === 'mazed').status, 'ended');
   assert.notEqual(byKind(s.cases[0], 'call_contractor').state, 'planned', 'the open steps ran as on a hang-up');
@@ -455,18 +459,20 @@ test('create_case offers the classification fields with the company enums', asyn
   assert.ok(props.properties.safety_actions.items.enum.includes('close_main_valve'));
 });
 
-test('a Mazed call without a case never ends for silence: the caller may still be explaining', async () => {
-  const idle = ctx.app.config.mazedIdleEndMs;
-  ctx.app.config.mazedIdleEndMs = 300;
+test('a Mazed call without a case waits longer for silence, but a stray empty call still ends', async () => {
+  const { mazedIdleEndMs: idle, mazedEmptyIdleEndMs: empty } = ctx.app.config;
+  Object.assign(ctx.app.config, { mazedIdleEndMs: 300, mazedEmptyIdleEndMs: 1500 });
   try {
     const { session } = await connect();
     await tool(session, 'lookup_tenant', {});
     await new Promise((r) => setTimeout(r, 900));
-    const call = (await state()).calls.find((c) => c.role === 'tenant');
-    assert.equal(call.status, 'live');
+    let call = (await state()).calls.find((c) => c.role === 'tenant');
+    assert.equal(call.status, 'live', 'the caller may still be explaining');
     assert.equal(call.caseId ?? null, null);
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant').status === 'ended', 3000, 'the empty call to end');
+    assert.ok((await state()).timeline.some((e) => e.reason === 'No activity for 2 s, treated as hung up'));
   } finally {
-    ctx.app.config.mazedIdleEndMs = idle;
+    Object.assign(ctx.app.config, { mazedIdleEndMs: idle, mazedEmptyIdleEndMs: empty });
   }
 });
 
@@ -493,9 +499,9 @@ test('one tool call: create_case alone identifies the caller and runs the whole 
   // The scripted plumber answers in mock mode, the arrival time comes back through check_case_status.
   const status = await waitUntil(async () => {
     const st = await tool(session, 'check_case_status');
-    return st.arrival ? st : null;
+    return st.eta_minutes ? st : null;
   }, 30000, 'arrival time');
-  assert.equal(status.arrival.eta_minutes, 40);
+  assert.equal(status.eta_minutes, 40);
   s = await state();
   assert.equal(s.calls.filter((x) => x.role === 'contractor').length, 1, 'rang once');
   assert.equal(s.calls.find((x) => x.role === 'tenant').tools.map((t) => t.name).filter((n) => n === 'lookup_tenant').length, 0);
@@ -614,4 +620,67 @@ test('edge cases: an invented agent category reads as unknown in the overrule wa
   await tool(session, 'create_case', { description: 'There is a smell of gas in the stairwell.', category: 'alien_invasion', emergency: false });
   const warn = (await state()).timeline.find((e) => e.title.startsWith('Rules overruled the agent'));
   assert.equal(warn.reason, 'The agent said an unknown category, emergency no. The manager should review the plan');
+});
+
+test('a new Mazed session minutes later finds the live call of its caller ID and its case', async () => {
+  const a = await connect();
+  const opened = await tool(a.session, 'create_case', { description: PIPE });
+  const adopt = ctx.app.config.mcpAdoptMs;
+  ctx.app.config.mcpAdoptMs = 0; // long past the reconnect window
+  ctx.app.store.state.calls.find((c) => c.role === 'tenant').lastToolAt -= 120000; // the same caller asks 2 minutes later
+  try {
+    const b = await connect();
+    const status = await tool(b.session, 'check_case_status');
+    assert.equal(status.case_id, opened.case_id);
+    assert.equal(status.ok, true);
+    assert.equal((await state()).calls.filter((c) => c.role === 'tenant').length, 1, 'no new call');
+    // Another caller ID is another call.
+    const other = await connect('?phone=%2B43%20660%200000012');
+    const fresh = await tool(other.session, 'check_case_status', {}, '?phone=%2B43%20660%200000012');
+    assert.equal(fresh.ok, false);
+    assert.equal(fresh.case_id, undefined);
+    assert.equal((await state()).calls.filter((c) => c.role === 'tenant').length, 2);
+  } finally {
+    ctx.app.config.mcpAdoptMs = adopt;
+  }
+});
+
+test('a call ended for silence comes back for a new session with the same caller ID', async () => {
+  const idle = ctx.app.config.mazedIdleEndMs;
+  ctx.app.config.mazedIdleEndMs = 200;
+  try {
+    const a = await connect();
+    const opened = await tool(a.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant').status === 'ended', 3000, 'idle end');
+    ctx.app.config.mazedIdleEndMs = idle;
+    const b = await connect();
+    const status = await tool(b.session, 'check_case_status');
+    assert.equal(status.case_id, opened.case_id);
+    const s = await state();
+    assert.equal(s.calls.filter((c) => c.role === 'tenant').length, 1);
+    assert.equal(s.calls[0].status, 'live');
+    assert.ok(s.timeline.some((e) => e.title === 'Mazed call resumed' && e.reason === 'A new session with the same caller ID'));
+  } finally {
+    ctx.app.config.mazedIdleEndMs = idle;
+  }
+});
+
+test('a new caller in the same Mazed room: create_case after an abandoned call ends it and opens a new case', async () => {
+  const a = await connect();
+  const first = await tool(a.session, 'create_case', { description: PIPE });
+  const old = ctx.app.store.state.calls.find((c) => c.role === 'tenant');
+  // Within the threshold a second session's create_case is the same caller: the same case.
+  const quick = await connect();
+  assert.equal((await tool(quick.session, 'create_case', { description: PIPE })).case_id, first.case_id);
+  old.lastToolAt -= ctx.app.config.mazedNewCallerAfterMs + 1000; // the first caller left without hanging up
+  const b = await connect();
+  const second = await tool(b.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
+  assert.notEqual(second.case_id, first.case_id);
+  const s = await state();
+  const tenants = s.calls.filter((c) => c.role === 'tenant');
+  assert.equal(tenants.length, 2);
+  assert.equal(tenants[0].status, 'ended');
+  assert.ok(s.timeline.some((e) => e.reason === 'A new caller in the Mazed room, the earlier caller left without hanging up'));
+  assert.equal(s.cases.length, 2);
+  assert.equal(byKind(s.cases[0], 'manager_summary').state, 'done', 'the old call ended like a hang-up');
 });

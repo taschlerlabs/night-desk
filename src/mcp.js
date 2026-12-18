@@ -12,7 +12,7 @@ const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // A platform call cannot get the plumber's arrival time pushed into it, so the agent asks for it.
 const STATUS_TOOL = {
   name: 'check_case_status',
-  description: 'Get the arrival time of the contractor and the state of each step. Check only when the caller asks when help arrives, or once after the plumber confirms.',
+  description: 'Get what to tell the caller about help: the arrival time once the contractor confirmed. Check when the caller asks when help arrives, or once after the plumber confirms. Read say_to_caller to the caller, never answer from memory.',
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
@@ -73,14 +73,16 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   const liveMazedCalls = () => store.state.calls.filter((c) => c.channel === 'mazed' && c.role === role && !['ended', 'missed'].includes(c.status));
 
   // Fallback for calls that end without end_call or a webhook: after three quiet minutes the call counts as over.
-  // A tenant call never ends this way before its case is open, nor while its plumber call is still open.
+  // A tenant call without a case waits 10 minutes, the caller may still be explaining. No call ends this way while
+  // its plumber call is still open.
   const idleTimer = setInterval(() => {
     for (const call of liveMazedCalls()) {
-      if (Date.now() - (call.lastToolAt || 0) < config.mazedIdleEndMs) continue;
-      if (role === 'tenant' && !call.caseId) continue;
-      if (role === 'tenant' && store.state.calls.some((c) => c.role === 'contractor' && c.caseId && c.caseId === call.caseId && !['ended', 'missed'].includes(c.status))) continue;
+      const limit = role === 'tenant' && !call.caseId ? config.mazedEmptyIdleEndMs : config.mazedIdleEndMs;
+      if (Date.now() - (call.lastToolAt || 0) < limit) continue;
+      if (role === 'tenant' && call.caseId && store.state.calls.some((c) => c.role === 'contractor' && c.caseId === call.caseId && !['ended', 'missed'].includes(c.status))) continue;
       call.idleEnded = true;
-      calls.endCall(call.id, `No activity for ${Math.round(config.mazedIdleEndMs / 1000)} s, treated as hung up`);
+      call.idleEndedAt = Date.now();
+      calls.endCall(call.id, `No activity for ${Math.round(limit / 1000)} s, treated as hung up`);
     }
   }, 250);
   idleTimer.unref?.();
@@ -138,7 +140,32 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     };
   }
 
-  function callFor(sessionId, phone) {
+  // Mazed may open a new MCP session for a later tool call of the same call, minutes after create_case. A new session
+  // with the caller ID of a live Mazed call takes that call over, however long ago its last tool use was: the idle
+  // end already ends stale calls. A call ended only for silence comes back within 10 minutes for the same caller ID.
+  // Without a caller ID, only a call busy within the last mcpAdoptMs is taken over.
+  // In a Mazed video room every caller has the same caller ID. So a new session whose first tool is create_case, while
+  // that caller ID's call already has a case and was quiet for over mazedNewCallerAfterMs, is a new caller: the old
+  // call ends like a hang-up (its open steps and the summary run) and a new call starts.
+  function adoptableCall(phone, firstTool) {
+    if (!phone) return liveMazedCalls().find((c) => Date.now() - c.lastToolAt < config.mcpAdoptMs) || null;
+    const newCaller = (c) => firstTool === 'create_case' && c.caseId && Date.now() - (c.lastToolAt || 0) > config.mazedNewCallerAfterMs;
+    const live = liveMazedCalls().filter((c) => c.from === phone).at(-1);
+    if (live && newCaller(live)) {
+      calls.endCall(live.id, 'A new caller in the Mazed room, the earlier caller left without hanging up');
+      return null;
+    }
+    if (live) return live;
+    const idle = [...store.state.calls].reverse().find((c) => c.channel === 'mazed' && c.role === 'tenant' && c.status === 'ended' && c.idleEnded && c.from === phone && Date.now() - (c.idleEndedAt || 0) < 10 * 60000);
+    if (!idle || newCaller(idle)) return null;
+    idle.status = 'live';
+    idle.endedAt = null;
+    idle.idleEnded = false;
+    store.log({ kind: 'call', title: 'Mazed call resumed', reason: 'A new session with the same caller ID', callId: idle.id, caseId: idle.caseId });
+    return idle;
+  }
+
+  function callFor(sessionId, phone, firstTool) {
     const entry = sessions.get(sessionId) || { callId: null };
     sessions.set(sessionId, entry);
     let call = entry.callId ? store.getCall(entry.callId) : null;
@@ -154,37 +181,49 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       store.log({ kind: 'call', title: 'Mazed call resumed', reason: 'The agent used a tool again', callId: call.id, caseId: call.caseId });
     }
     if (!call || call.status === 'ended') {
-      const recent = entry.callId ? null : liveMazedCalls().find((c) => Date.now() - c.lastToolAt < config.mcpAdoptMs);
-      call = recent || newCall(sessionId, phone);
+      call = (entry.callId ? null : adoptableCall(phone, firstTool)) || newCall(sessionId, phone);
       entry.callId = call.id;
     }
     entry.lastAt = Date.now();
     return call;
   }
 
+  // What the caller hears about the contractor right now, always from the case, never from the agent's memory.
+  function arrivalLine(caseRecord) {
+    const company = caseRecord.contractor?.company;
+    const action = caseRecord.actions.find((a) => a.kind === 'call_contractor');
+    if (caseRecord.eta) return `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes.`;
+    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '')) return `${company} can't come tonight. The property manager is alerted and will organize another firm.`;
+    if (action?.state === 'failed') return `${company} did not confirm. The property manager is alerted and will follow up.`;
+    if (action && ['planned', 'running'].includes(action.state)) return `I'm still waiting for ${company} to confirm. You'll get a text with the time.`;
+    if (caseRecord.ticketDue) return `No one needs to come tonight. Our office takes care of it on ${caseRecord.ticketDue.en}.`;
+    return 'Everything for your case is under way, and the property manager has the details.';
+  }
+
+  // Short and flat for the voice agent: no nested objects, no arrays, no nulls.
   function caseStatus(call) {
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
-    if (!caseRecord) return { case_id: null, message: 'No case yet. Call create_case first.' };
+    if (!caseRecord) return { ok: false, say_to_caller: 'Your case is not open yet. Tell me what happened, then I open it.', message: 'No case yet. Call create_case first.' };
     return {
+      ok: true,
+      say_to_caller: arrivalLine(caseRecord),
       case_id: caseRecord.id,
-      contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
-      arrival: caseRecord.eta ? { eta_minutes: caseRecord.eta.minutes, arrival_time: caseRecord.eta.arrival } : null,
-      steps: Object.fromEntries(caseRecord.actions.map((a) => [a.kind, a.state])),
+      ...(caseRecord.eta ? { arrival_time: caseRecord.eta.arrival, eta_minutes: caseRecord.eta.minutes } : {}),
     };
   }
 
   function hangUp(call) {
     calls.endCall(call.id, 'The agent said goodbye and hung up');
-    return { ended: true };
+    return { ok: true, ended: true };
   }
 
   function observe(call, observation) {
     const text = String(observation || '').trim().replace(/\.$/, '');
-    if (!text) return { logged: false, message: 'Say in one sentence what you see.' };
+    if (!text) return { ok: false, logged: false, message: 'Say in one sentence what you see.' };
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
     if (caseRecord) (caseRecord.observations ||= []).push({ text, at: demoNow().toISOString() });
     store.log({ kind: 'seen', title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
-    return { logged: true };
+    return { ok: true, logged: true };
   }
 
   async function callTool(name, args, sessionId, phone) {
@@ -198,7 +237,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       if (name === BRIEF_TOOL.name) return caseBrief(call);
       return orchestrator.runTool(name, args, { callId: call.id });
     }
-    const call = callFor(sessionId, phone);
+    const call = callFor(sessionId, phone, name);
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();

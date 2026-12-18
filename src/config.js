@@ -48,6 +48,10 @@ export function loadConfig(overrides = {}, env = process.env) {
     reasoningModel: env.NIGHTDESK_REASONING_MODEL || 'Grok 4.5',
     // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up. Never before a case is open.
     mazedIdleEndMs: num(env.NIGHTDESK_MAZED_IDLE_END_MS, 180000),
+    // A Mazed tenant call that never got a case ends after this long without tools, so no stray call stays live.
+    mazedEmptyIdleEndMs: num(env.NIGHTDESK_MAZED_EMPTY_IDLE_END_MS, 600000),
+    // A new MCP session that starts with create_case after this long of quiet on the caller ID's call is a new caller.
+    mazedNewCallerAfterMs: num(env.NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS, 60000),
     // Mazed's REST API, used to place the plumber call when plumberLeg is mazed and a key is set.
     mazedApiUrl: (env.MAZED_API_URL || 'https://api.mazed.ai/v1').replace(/\/$/, ''),
     mazedAuthKey: env.MAZED_AUTH_KEY || '',

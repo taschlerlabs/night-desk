@@ -17,7 +17,7 @@ Mazed › Integrations › Add custom MCP:
 
 Protocol versions accepted: `2025-06-18` (default), `2025-03-26`, `2024-11-05`. Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. `GET /mcp` answers 405 (no server stream), `DELETE /mcp` ends the MCP session.
 
-Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 180 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, never before a case is open and never while its plumber call is still open, and it resumes with its case if the agent uses a tool again):
+Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 180 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, a call without a case only after 10 minutes (`NIGHTDESK_MAZED_EMPTY_IDLE_END_MS`), and never while its plumber call is still open. It resumes with its case if the agent uses a tool again. Mazed may open a new MCP session for a later tool call: a new session with the caller ID of a live call takes that call over, however long ago its last tool use was, and resumes a call ended for silence within 10 minutes. Without a caller ID only a call busy in the last 90 s is taken over. A video room gives every caller the same caller ID, so a new session that starts with `create_case` while that call already has a case and was quiet for over 60 s (`NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS`) is a new caller: the old call ends like a hang-up and a new call opens its own case):
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -28,7 +28,7 @@ Tools (`tools/list` returns them in this order. A Mazed call that has no tool ca
 | `notify_neighbor` | none | Warns the tenant below by text |
 | `draft_owner_email` | none | Drafts the owner email, waits for the manager's Approve |
 | `draft_insurance_report` | none | Drafts the damage report, waits for the manager's Approve |
-| `check_case_status` | none | Returns the arrival time once the plumber confirmed it, and the state of every step. A repeat within 20 s adds `advice` to wait |
+| `check_case_status` | none | Returns a short flat answer: `ok`, `say_to_caller` (what to tell the caller about help right now), `case_id`, and `arrival_time` plus `eta_minutes` once the plumber confirmed. A repeat within 20 s adds `advice` to wait |
 | `log_observation` | `observation` (one sentence) | Puts what the agent sees on the caller's camera on the board as "Seen on camera: …" |
 | `end_call` | none | Hangs up on the board after the goodbye and runs the steps that are still open |
 
