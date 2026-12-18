@@ -130,6 +130,9 @@ function briefing(c, fresh) {
   </section>`;
 }
 
+// A waiting draft's preview starts with what it says, not with its greeting.
+const lead = (body) => String(body).replace(/^(Dear|Hello|Hi|Good (morning|evening))[^\n]*\n+/i, '').trim();
+
 const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
 
 function renderAction(c, a) {
@@ -139,7 +142,7 @@ function renderAction(c, a) {
   const preview = waiting && !fullMessages.has(a.id) ? 'preview' : '';
   const message = a.message
     ? `<details data-key="${esc(key)}" ${open ? 'open' : ''}><summary>${a.message.subject ? esc(a.message.subject) : 'Text message'}</summary>
-        <div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" ${preview ? 'title="Click to read all"' : ''}>${esc(a.message.body)}</div></details>`
+        <div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" data-full="${esc(a.message.body)}" ${preview ? 'title="Click to read all"' : ''}>${esc(preview ? lead(a.message.body) : a.message.body)}</div></details>`
     : '';
   const approve = waiting && canControl ? `<button data-approve="${esc(c.id)}/${esc(a.id)}">Approve</button>` : '';
   const steps = `<details data-key="${esc(key)}" ${detailsOpen.get(key) ? 'open' : ''}><summary>Steps read to the caller</summary><div class="message">${esc(a.detail)}</div></details>`;
@@ -275,6 +278,7 @@ document.addEventListener('click', (event) => {
   if (preview) {
     fullMessages.add(preview.dataset.message);
     preview.classList.remove('preview');
+    preview.textContent = preview.dataset.full;
   }
 });
 

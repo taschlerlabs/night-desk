@@ -146,9 +146,9 @@ select {
   scrollbar-width: none;
   scroll-behavior: smooth;
   margin: 0 -0.6rem;
-  padding: 0.6rem 0.6rem 3.6rem;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3.6rem), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3.6rem), transparent);
+  padding: 0.6rem 0.6rem 3rem;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 0.6rem, #000 calc(100% - 3rem), transparent);
 }
 .col::-webkit-scrollbar { display: none; }
 
@@ -164,7 +164,8 @@ select {
   gap: 0.7rem;
 }
 .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.col > .section-title { position: sticky; top: -0.6rem; z-index: 3; background: var(--bg); padding: 0.85rem 0 0.35rem; margin-top: -0.6rem; }
+.col > .section-title { position: sticky; top: -0.6rem; z-index: 3; background: var(--bg); padding: 0.85rem 0 0.35rem; }
+.col > .section-title:not(:first-child) { margin-top: 0.4rem; }
 .col > .section-title:first-child { margin-top: -0.6rem; box-shadow: 0 -1.2rem 0 var(--bg); }
 .col-transcript:has(.callbox.live) .section-title::before {
   content: "";
@@ -215,7 +216,7 @@ select {
 .transcript .empty { font-size: 0.9rem; padding: 1.1rem 1.2rem; box-shadow: none; background: transparent; border: 1px dashed var(--line-strong); }
 /* The waiting board, the first frame of the demo: three columns of equal height, a large moon resting
    in the case card. Before a case the card fills its column; before the first step so do the placeholders. */
-#case > .empty { min-height: calc(100vh - 11.6rem); display: flex; flex-direction: column; padding: 3rem 2.6rem; }
+#case > .empty { min-height: calc(100vh - 11rem); display: flex; flex-direction: column; padding: 3rem 2.6rem; }
 #case > .empty strong { font-size: 3.1rem; letter-spacing: -0.02em; margin-bottom: 0.9rem; max-width: 12ch; text-wrap: balance; }
 #case > .empty strong::before { display: block; width: 0.7rem; height: 0.7rem; margin: 0 0 1.6rem; }
 #case > .empty::after { width: 19rem; height: 19rem; right: 1.2rem; bottom: -3.6rem; animation-duration: 14s; }
@@ -231,7 +232,7 @@ select {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
-#timeline .timeline-empty, #transcript .empty { min-height: calc(100vh - 11.6rem); border: 1px solid var(--line); background: var(--panel-2); }
+#timeline .timeline-empty, #transcript .empty { min-height: calc(100vh - 11rem); border: 1px solid var(--line); background: var(--panel-2); }
 
 
 .case {
