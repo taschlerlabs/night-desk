@@ -416,3 +416,6 @@ body.phone { min-height: 100vh; display: flex; justify-content: center; font-siz
 .row input { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 999px; padding: 0.65rem 1rem; }
 .hidden { display: none !important; }
 label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5rem; align-items: center; }
+/* A text message the system sent to this phone. */
+.handset .line.sms { background: var(--panel); border: 1px dashed var(--line-strong); }
+.handset .line.sms .speaker { color: var(--muted); }

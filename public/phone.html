@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f3ee" />
+    <title>Night Desk phone</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="phone">
+    <main class="handset">
+      <div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="currentColor"/><path d="M19.6 8.2a8.6 8.6 0 1 0 4.2 12.6 7 7 0 0 1-4.2-12.6z" fill="var(--panel)"/><circle cx="21.5" cy="10.5" r="1.1" fill="var(--panel)"/></svg><span class="brand-name">Night Desk</span></div>
+      <h1 id="title">Phone</h1>
+      <p class="sub" id="sub"></p>
+      <div class="state-line" id="state"></div>
+
+      <!-- Tenant -->
+      <section id="tenant" class="hidden">
+        <div class="row" id="scenario-row"><select id="scenario" aria-label="Scenario"></select></div>
+        <button id="call" class="big">Call Night Desk</button>
+      </section>
+
+      <!-- Contractor -->
+      <section id="contractor" class="hidden">
+        <button id="arm" class="big">Ready for calls</button>
+        <button id="answer" class="big hidden">Answer</button>
+      </section>
+
+      <section id="incall" class="hidden">
+        <div class="level"><span id="level"></span></div>
+        <div class="row">
+          <button id="mute" class="big hangup">Mute</button>
+          <button id="hangup" class="big hangup">Hang up</button>
+        </div>
+        <div class="row" id="say-row">
+          <input id="say" placeholder="Type instead of speaking" />
+          <button id="send" class="ghost">Send</button>
+        </div>
+      </section>
+
+      <label class="toggle hidden" id="tts-row"><input type="checkbox" id="tts" checked /> Read the agent aloud</label>
+      <div class="transcript" id="lines"></div>
+    </main>
+    <script type="module" src="/phone.js"></script>
+  </body>
+</html>

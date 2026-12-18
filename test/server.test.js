@@ -34,7 +34,7 @@ test('the event stream pushes every change, reset clears the board', async () =>
 });
 
 test('pages are served, under their short paths too', async () => {
-  for (const path of ['/', '/dashboard', '/style.css', '/dashboard.js']) {
+  for (const path of ['/', '/dashboard', '/phone', '/call', '/plumber', '/style.css', '/dashboard.js', '/phone.js', '/audio.js']) {
     assert.equal((await fetch(`${ctx.base}${path}`)).status, 200, path);
   }
   assert.equal((await fetch(`${ctx.base}/../package.json`)).status, 404);
