@@ -25,14 +25,14 @@ The dashboard shows all of it live, with the time and the reason for every step.
 
 ![Both drafts approved with one click, case closed](docs/img/dashboard-closed.png)
 
-The screenshots come from the scripted run, so the case card says "Classified by the company rules". On a live Mazed call it says "Classified on the call by the agent (Grok 4.5 reasoning on Mazed), checked against company rules".
+The screenshots come from the scripted run. The case card says "Classified by the company rules", as it does on a live Mazed call without an xAI key.
 
 ## Who does what on the call
 
 | Model | Role |
 |---|---|
 | **Percept 1**, Mazed's own model | Carries the tenant's video call. It sees the caller's camera and talks with him |
-| **Grok 4.5** | The reasoning model on Mazed. It runs the conversation and decides when to open the case and how to classify it. Our server then runs the plan under the company rules |
+| **Grok 4.5** | The reasoning model of both Mazed agents. It does the thinking behind the call. Our server classifies the case under the company rules and runs the plan |
 | **Grok Voice 3.0** | Carries the plumber call, a real phone call placed through Mazed |
 
 Mazed runs both conversations: the video room, the phone call, turn-taking and interruptions. Its agents reach our backend as a custom MCP server and choose the tools themselves. Agent instructions and the exact Mazed setup are in [docs/mazed-connection.md](docs/mazed-connection.md).
@@ -45,7 +45,7 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 |---|---|
 | Tenant call | Live. Mazed video room, Percept 1 sees and talks |
 | Tool calls | Live. The Mazed agent calls our MCP tools over HTTPS |
-| Case and plan | Live. The agent classifies the case on the call, the company rules check it and win where they match, and the plan follows from the result and the building file |
+| Case and plan | Live. The company rules classify the case from what the caller said and the building file, and the plan follows. An agent classification, if one comes, is checked against them |
 | Case state and dashboard | Live. In-memory store, pushed to the board by server-sent events |
 | Plumber call | A real phone call through Mazed when the Mazed key is set. Without it, the board asks for the Mazed console button, and offline our `/plumber` page with a scripted plumber stands in |
 | Texts and emails | Simulated. They appear on the board, nothing is sent |
@@ -58,7 +58,7 @@ A Mazed agent spends about 20 seconds per tool step, so on a call it uses one to
 | Tool | What happens |
 |---|---|
 | `lookup_tenant` | Finds the caller by name and address, only if `create_case` can't identify him |
-| `create_case` | Identifies the caller, takes the agent's own classification (category, emergency, urgency, safety codes, trade, other units affected), checks it against the company rules, opens the case and starts the plumber call, the neighbor warning and the drafts. Returns what to say to the caller, the safety steps and the steps still open |
+| `create_case` | Identifies the caller, classifies the case under the company rules (an optional classification from the agent is checked against them), opens the case and starts the plumber call, the neighbor warning and the drafts. Returns what to say to the caller, the safety steps and the steps still open |
 | `log_observation` | Writes what the agent sees on the caller's camera to the board as "Seen on camera" |
 | `call_contractor` | Phones the right trade (plumber, electrician, locksmith), only if the plan still lists it |
 | `notify_tenant` | Texts the caller the arrival time, a cost warning or the ticket date |
