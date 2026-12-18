@@ -237,7 +237,10 @@ export function createOrchestrator({ config, store, directory }) {
     const trimmedWhy = String(c.reasoning || '').trim();
     const why = !trimmedWhy ? '' : /[.!?]$/.test(trimmedWhy) ? trimmedWhy : `${trimmedWhy}.`;
     const howText = String(how || '').trim().replace(/[.]+$/, '');
-    const reason = howText && why ? `${howText}. ${why}` : howText ? `${howText}.` : why;
+    const classifiedReason = howText && why ? `${howText}. ${why}` : howText ? `${howText}.` : why;
+    // A case the server opened because the agent skipped create_case says so first.
+    const reason = ctx.openedBy ? `${ctx.openedBy}. ${classifiedReason}`.trim() : classifiedReason;
+    if (ctx.openedBy) caseRecord.openedBy = 'server';
     log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason, callId: ctx.callId });
     if (classified.overruled) {
       caseRecord.flags.push('review');

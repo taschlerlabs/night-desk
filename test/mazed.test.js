@@ -533,7 +533,7 @@ test('one tool call: two create_case requests in the same moment open one case a
   // The same race inside one tick, where the second request starts while the first still waits for its classification.
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const again = await connect();
-  await tool(again.session, 'check_case_status');
+  await tool(again.session, 'lookup_tenant', {});
   const callId = (await state()).calls.find((c) => c.channel === 'mazed').id;
   const both = await Promise.all([1, 2].map(() => ctx.app.orchestrator.runTool('create_case', { description: PIPE }, { callId })));
   assert.equal(both[0].case_id, both[1].case_id);
@@ -641,8 +641,8 @@ test('a new Mazed session minutes later finds the live call of its caller ID and
     // Another caller ID is another call.
     const other = await connect('?phone=%2B43%20660%200000012');
     const fresh = await tool(other.session, 'check_case_status', {}, '?phone=%2B43%20660%200000012');
-    assert.equal(fresh.ok, false);
-    assert.equal(fresh.case_id, undefined);
+    assert.ok(fresh.case_id, 'the other caller gets a case of its own');
+    assert.notEqual(fresh.case_id, opened.case_id);
     assert.equal((await state()).calls.filter((c) => c.role === 'tenant').length, 2);
   } finally {
     ctx.app.config.mcpAdoptMs = adopt;
@@ -707,7 +707,6 @@ test('check_case_status always starts with what to say: waiting, then the confir
   ctx.app.config.plumberLeg = 'mazed'; // nobody answers until the plumber agent confirms
   try {
     const before = await connect();
-    assert.match((await tool(before.session, 'check_case_status')).say_to_caller, /not open yet/);
     await tool(before.session, 'create_case', { description: PIPE });
     const waiting = await tool(before.session, 'check_case_status');
     assert.deepEqual(Object.keys(waiting).slice(0, 2), ['ok', 'say_to_caller']);
@@ -893,4 +892,58 @@ test('no arrival from a transcript without a clear number, and the webhook trans
   } finally {
     ctx.app.config.plumberLeg = 'script';
   }
+});
+
+test('the agent skips create_case: check_case_status opens the case with the caller\'s words, a later create_case gets the same case', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  let s = await state();
+  assert.equal(s.cases.length, 0, 'lookup_tenant alone opens no case');
+  // What the caller said so far, as the call transcript holds it.
+  ctx.app.store.getCall(s.calls.find((c) => c.role === 'tenant').id).transcript.push({ role: 'caller', text: PIPE, at: new Date().toISOString() });
+  const status = await tool(session, 'check_case_status');
+  assert.equal(Object.keys(status)[0], 'say_to_caller');
+  assert.match(status.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/);
+  assert.match(status.say_to_caller, /I'm calling Wagner Plumbing now/);
+  assert.ok(status.case_id);
+  s = await state();
+  assert.equal(s.cases.length, 1);
+  assert.equal(s.calls.filter((c) => c.role === 'contractor').length, 1, 'the plumber rings');
+  assert.ok(s.timeline.some((e) => e.caseId === status.case_id && /^Opened by the server: the agent used check_case_status before create_case\./.test(e.reason || '')));
+  assert.equal(s.cases[0].openedBy, 'server');
+  const later = await tool(session, 'create_case', { description: PIPE });
+  assert.equal(later.case_id, status.case_id);
+  assert.equal((await state()).cases.length, 1);
+});
+
+test('the agent skips create_case: log_observation opens the case with the observation as its description', async () => {
+  const { session } = await connect();
+  const seen = await tool(session, 'log_observation', { observation: 'Water is coming out of the wall under the sink' });
+  assert.equal(Object.keys(seen)[0], 'say_to_caller');
+  assert.match(seen.say_to_caller, /shut-off valve under the sink/);
+  assert.equal(seen.logged, true);
+  const s = await state();
+  assert.equal(s.cases.length, 1);
+  assert.equal(s.cases[0].summaryEn.replace(/\.$/, ''), 'Water is coming out of the wall under the sink');
+  assert.equal(s.cases[0].observations.length, 1, 'the observation is on the new case');
+  assert.ok(s.timeline.some((e) => /^Opened by the server: the agent used log_observation before create_case\./.test(e.reason || '')));
+  assert.equal((await tool(session, 'create_case', { description: PIPE })).case_id, seen.case_id);
+});
+
+test('the agent skips create_case: a tool and create_case at the same moment open one case', async () => {
+  const { session } = await connect();
+  const [a, b] = await Promise.all([tool(session, 'log_observation', { observation: 'Water under the sink, the pipe burst' }), tool(session, 'create_case', { description: PIPE })]);
+  assert.equal(a.case_id, b.case_id);
+  const s = await state();
+  assert.equal(s.cases.length, 1);
+  assert.equal(s.calls.filter((c) => c.role === 'contractor').length, 1, 'rang once');
+});
+
+test('the agent skips create_case with no words at all: the case opens for the caller-ID tenant', async () => {
+  const { session } = await connect();
+  const st = await tool(session, 'check_case_status');
+  assert.ok(st.case_id);
+  const s = await state();
+  assert.match(s.cases[0].summaryEn, /Caller reported a problem on the after-hours line/);
+  assert.equal(s.cases[0].tenant.name, 'Nikolas Taschler');
 });

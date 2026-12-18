@@ -4,7 +4,8 @@ import { createApp } from './app.js';
 const config = loadConfig();
 const app = createApp(config);
 const port = await app.listen();
-const key = config.accessKey ? `key=${config.accessKey}` : '';
+// The startup lines never show the real key: add your own NIGHTDESK_KEY in place of ***.
+const key = config.accessKey ? 'key=***' : '';
 const url = (path, query = '') => `http://localhost:${port}${path}${[query, key].filter(Boolean).length ? `?${[query, key].filter(Boolean).join('&')}` : ''}`;
 
 const MODE_LINE = {

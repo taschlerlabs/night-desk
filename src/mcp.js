@@ -275,13 +275,53 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
-    const result = await tenantTool(call, name, args);
+    // The case must not depend on the agent choosing create_case: the first other tool opens it the same way.
+    const opened = await openForAgent(call, name, args);
+    const own = await tenantTool(call, name, args);
+    const result = opened ? withOpening(opened, own, name) : own;
     // A Mazed call gets no message pushed into it, so news rides on the next tool result, whatever the tool.
     const news = newsFor(call);
     // Errors and already_done answers carry the news too, the agent reads them all. Only a missing result keeps it.
     if (!news || !result || typeof result !== 'object' || Array.isArray(result)) return result;
     news.commit();
     return { news_for_caller: news.text, ...result };
+  }
+
+  // Tools that never open a case: create_case does it itself, end_call ends the call, and lookup_tenant comes before
+  // the caller has said what happened, so a case opened then would carry no description.
+  const NO_OPENING = new Set(['create_case', 'lookup_tenant', END_TOOL.name]);
+  const NOT_TEXT = new Set(['phone', 'name', 'address', 'kind', 'trade', 'tenant_id', 'caller_language']);
+
+  // What the case is about when the agent skipped create_case: the tool's own text, the caller's words, or the caller.
+  function openingText(call, args) {
+    const own = Object.entries(args || {}).filter(([k, v]) => !NOT_TEXT.has(k) && typeof v === 'string' && v.trim()).map(([, v]) => v.trim());
+    if (own.length) return own.join('. ');
+    const said = (call.transcript || []).filter((l) => l.role === 'caller' && String(l.text || '').trim()).map((l) => l.text.trim());
+    if (said.length) return said.join(' ');
+    const tenant = directory.findTenantByPhone(call.from);
+    return `${tenant ? `${tenant.name}: ` : ''}Caller reported a problem on the after-hours line`;
+  }
+
+  // Opens the case through the same create_case path, so a parallel create_case gets the same case. Returns the
+  // create_case answer, or null when the call has a case already or the tool never opens one.
+  async function openForAgent(call, name, args) {
+    if (call.caseId || NO_OPENING.has(name)) return null;
+    return openFromServer(call, openingText(call, args), `Opened by the server: the agent used ${name} before create_case`);
+  }
+
+  async function openFromServer(call, description, reason) {
+    if (call.caseId) return null;
+    const opened = await orchestrator.runTool('create_case', { description }, { callId: call.id, phone: call.from, openedBy: reason });
+    return opened?.case_id ? opened : null;
+  }
+
+  // The create_case answer is said first, then whatever the tool itself has to say.
+  // check_case_status adds nothing then: right after the opening it could only say that the plumber is not confirmed yet.
+  function withOpening(opened, own, name) {
+    if (!own || typeof own !== 'object' || Array.isArray(own)) return opened;
+    const { say_to_caller: ownSay, ...rest } = own;
+    const say = [opened.say_to_caller, name === STATUS_TOOL.name ? null : ownSay].filter(Boolean).join(' ');
+    return { say_to_caller: say, ...rest, case_id: opened.case_id, next_step: opened.next_step };
   }
 
   async function tenantTool(call, name, args) {
