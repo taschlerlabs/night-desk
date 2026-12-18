@@ -119,7 +119,7 @@ function briefing(c, fresh) {
     c.eta && `${esc(c.contractor.company)} confirmed for ${esc(c.eta.arrival)}`,
     done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
     done('notify_neighbor') && esc(done('notify_neighbor').label.replace(/^Warn the neighbor below: (.*)$/, 'Neighbor below warned, $1')),
-    approved.length > 1 ? 'Owner email and insurance report approved and sent' : `${esc(approved[0].label)} approved and sent`,
+    approved.length > 1 ? 'Owner email and insurance report approved' : `${esc(approved[0].label)} approved`,
   ].filter(Boolean);
   const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
   return `<section class="briefing ${fresh}" aria-label="Morning briefing">

@@ -1,7 +1,13 @@
 // Shared by the dashboard and the phone pages.
 
 const params = new URLSearchParams(location.search);
-if (params.get('key')) localStorage.setItem('nightdesk-key', params.get('key'));
+// The access key goes into this device's storage and out of the address bar at once, so it never shows on the
+// projector, in a screenshot or in the browser history. Every other parameter stays.
+if (params.has('key')) {
+  if (params.get('key')) localStorage.setItem('nightdesk-key', params.get('key'));
+  params.delete('key');
+  history.replaceState(null, '', location.pathname + (params.toString() ? `?${params}` : '') + location.hash);
+}
 const key = localStorage.getItem('nightdesk-key') || '';
 
 export const query = params;
