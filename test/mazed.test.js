@@ -194,7 +194,7 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   const report = await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { event: 'report.generated', report_url: 'https://example.com/r/1' });
   assert.equal(report.status, 200);
   assert.equal(report.body.finished, false);
-  assert.ok((await state()).timeline.some((e) => e.title === 'Mazed event: report.generated'));
+  assert.ok(!(await state()).timeline.some((e) => /^Mazed event/.test(e.title)), 'internal events stay off the board');
 
   const odd = await fetch(`${ctx.base}/api/mazed/webhook?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'not json at all' });
   assert.equal(odd.status, 200);
@@ -202,7 +202,9 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   const remote = await fetch(`${ctx.base}/api/mazed/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' }, body: '{"type":"session.completed"}' });
   assert.equal(remote.status, 200, 'without the key from outside the webhook is only a hint');
   assert.equal((await remote.json()).verified, false, 'no session id, nothing ended');
-  assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
+  const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.at(-2).body, 'not json at all');
+  assert.equal(lines.at(-1).verified, false, 'the key-less delivery is logged as unverified');
 });
 
 test('Mazed plumber leg: our backend dials through Mazed, the plumber agent reads the brief and writes the arrival time back', async () => {
@@ -1056,7 +1058,9 @@ test('a webhook without the key ends a call only after Mazed confirms the sessio
       assert.equal(forged.body.verified, false, id);
       assert.equal(await tenantStatus(), 'live', `${id} ends nothing`);
     }
-    assert.ok((await state()).timeline.some((e) => e.title === 'Mazed event ignored: could not verify'));
+    assert.ok(!(await state()).timeline.some((e) => /^Mazed event/.test(e.title)), 'rejected events stay off the board');
+    const logged = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.verified === false);
+    assert.ok(logged.length >= 3, 'key-less deliveries are logged, marked unverified');
     assert.deepEqual(lookups.map((l) => l.auth), ['Bearer mk-test', 'Bearer mk-test', 'Bearer mk-test']);
     const real = await remote({ type: 'session.completed', data: { id: 'ses_tenant000001' } });
     assert.equal(real.body.verified, true);
@@ -1300,5 +1304,42 @@ test('the plumber call shows picked up as soon as Mazed reports it in progress o
       Object.assign(ctx.app.config, saved);
       mazed.close();
     }
+  }
+});
+
+test('Mazed webhook without the key, in the real Mazed shape: session.completed and session.failed by project id, no live call needed', async () => {
+  const sessions = {
+    '/sessions/ses_real00000001': { id: 'ses_real00000001', object: 'session', agent_id: null, project_id: 'prj_tenant', status: 'completed', transcript: [] },
+    '/sessions/ses_fail00000001': { id: 'ses_fail00000001', object: 'session', agent_id: 'prj_tenant', status: 'failed', transcript: [] },
+  };
+  const mazed = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    const known = sessions[req.url];
+    res.writeHead(known ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(known || {}));
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedTenantAgent: 'prj_tenant' });
+  const remote = (body) => fetch(`${ctx.base}/api/mazed/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' }, body: JSON.stringify(body) }).then((r) => r.json());
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const done = await remote({ event: 'session.completed', session_id: 'ses_real00000001', project_id: 'prj_tenant', duration_seconds: 214, outcome: 'resolved', sentiment: 'positive' });
+    assert.equal(done.verified, true);
+    assert.equal((await state()).calls.find((c) => c.role === 'tenant').status, 'ended');
+    // Ours and over, but no live call left: still verified, and the board says the call finished.
+    const failed = await remote({ event: 'session.failed', session_id: 'ses_fail00000001', project_id: 'prj_tenant' });
+    assert.equal(failed.verified, true);
+    assert.equal(failed.call_id, null);
+    assert.ok((await state()).timeline.filter((e) => e.title === 'Mazed call finished').length >= 2);
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(lines.at(-1).verified === true && JSON.parse(lines.at(-1).body).event === 'session.failed');
+    // A huge forged body is cut to 2 KB in the log.
+    await remote({ event: 'session.completed', session_id: 'ses_nope', pad: 'x'.repeat(5000) });
+    assert.ok(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1).length < 2400);
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
   }
 });

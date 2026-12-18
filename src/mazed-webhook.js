@@ -5,7 +5,9 @@ import { demoNow } from './rules.js';
 // Mazed posts JSON for session.completed, transfer.requested, report.generated and deployment.updated.
 // The payload fields are not documented yet, so every body is kept as it came and read with care.
 
-const FINISHED = /complet|finish|ended|end$|hangup|hung_up/i;
+const FINISHED = /complet|finish|ended|end$|hangup|hung_up|fail/i;
+// Session states that mean the call is over.
+const OVER = ['completed', 'abandoned', 'ended', 'failed', 'error', 'timeout'];
 
 export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
   // A finished plumber call ends before the tenant's: the demo plays it that way, so it is matched first.
@@ -14,10 +16,23 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     return live.find((c) => sessionId && c.mazedSessionId === sessionId) || plumberMcp?.liveCalls().at(-1) || mcp.liveCalls().at(-1) || null;
   }
 
-  function keepRaw(raw, headers) {
+  function keepRaw(raw, headers, extra = {}) {
     if (!config.mazedLogPath) return;
     fs.mkdirSync(path.dirname(config.mazedLogPath), { recursive: true });
-    fs.appendFileSync(config.mazedLogPath, `${JSON.stringify({ receivedAt: new Date().toISOString(), contentType: headers['content-type'] || null, body: raw })}\n`);
+    fs.appendFileSync(config.mazedLogPath, `${JSON.stringify({ receivedAt: new Date().toISOString(), contentType: headers['content-type'] || null, ...extra, body: raw })}\n`);
+  }
+
+  // Deliveries without the key are logged too, but at most 30 lines a minute and 2 KB each, so a flood cannot fill the disk.
+  const unkeyedLines = [];
+  function keepUnkeyed(raw, headers, verified) {
+    while (unkeyedLines.length && Date.now() - unkeyedLines[0] > 60000) unkeyedLines.shift();
+    if (unkeyedLines.length >= 30) return;
+    unkeyedLines.push(Date.now());
+    try {
+      keepRaw(String(raw || '').slice(0, 2048), headers, { verified });
+    } catch {
+      // The log is a record, not a step: the webhook answers anyway.
+    }
   }
 
   function parse(raw) {
@@ -41,7 +56,8 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     const finished = type ? FINISHED.test(type) : Boolean(transcript.length) || !body;
 
     if (!finished) {
-      store.log({ kind: 'call', title: `Mazed event: ${type || 'unknown'}`, reason: 'Event from Mazed' });
+      // Not an outcome: the server console only, never the board.
+      console.log(`Mazed event: ${clean(type) || 'unknown'}`);
       return { ok: true, event: type || null, finished: false };
     }
     return finish({ call: liveCall(sessionId), sessionId, transcript, data, type });
@@ -53,17 +69,28 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
   const recent = []; // times of verification requests in the last minute
   const ignoredLines = [];
   function ignored(why) {
-    // At most five lines a minute, so forged requests cannot flood the public board.
+    // The server console only, at most five lines a minute. A rejected event never reaches the board.
     while (ignoredLines.length && Date.now() - ignoredLines[0] > 60000) ignoredLines.shift();
     if (ignoredLines.length < 5) {
       ignoredLines.push(Date.now());
-      store.log({ kind: 'warn', title: 'Mazed event ignored: could not verify', reason: why });
+      console.log(`Mazed event ignored: could not verify (${why})`);
     }
     return { ok: true, verified: false };
   }
 
-  async function handleUnverified(raw) {
-    const { sessionId } = parse(raw);
+  async function handleUnverified(raw, headers = {}) {
+    let result;
+    try {
+      result = await verifyAndFinish(raw);
+    } catch {
+      result = ignored('The check failed');
+    }
+    keepUnkeyed(raw, headers, Boolean(result?.verified));
+    return result;
+  }
+
+  async function verifyAndFinish(raw) {
+    const { body, sessionId } = parse(raw);
     const id = typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId) ? sessionId : null;
     if (!id) return ignored('The event names no session');
     if (!config.mazedAuthKey) return ignored('No Mazed key is set to check the session');
@@ -86,10 +113,11 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     }
     if (!isObject(session) || session.id !== id) return ignored('Mazed does not know this session');
     const status = String(session.status || '').toLowerCase();
-    if (!['completed', 'abandoned', 'ended'].includes(status)) return ignored(`The session is ${status.replace(/[^\w-]/g, '').slice(0, 20) || 'not over'}`);
-    const agent = session.agent_id;
-    const tenantAgent = agent && agent === config.mazedTenantAgent;
-    const plumberAgent = agent && [config.mazedPlumberAgent, config.mazedPlumberProject].includes(agent);
+    if (!OVER.includes(status)) return ignored(`The session is ${clean(status) || 'not over'}`);
+    // The session is confirmed by Mazed, so its agent or project, or the event's project, names whose call it was.
+    const owners = [session.agent_id, session.project_id, isObject(body) ? body.project_id : null].filter((v) => typeof v === 'string' && v);
+    const tenantAgent = Boolean(config.mazedTenantAgent) && owners.includes(config.mazedTenantAgent);
+    const plumberAgent = !tenantAgent && [config.mazedPlumberAgent, config.mazedPlumberProject].some((id) => id && owners.includes(id));
     if (!tenantAgent && !plumberAgent) return ignored('The session belongs to another agent');
     const live = tenantAgent ? mcp.liveCalls() : plumberMcp?.liveCalls() || [];
     const call = live.find((c) => c.mazedSessionId === id) || live.filter((c) => !c.mazedSessionId).at(-1) || null;
@@ -120,6 +148,7 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
   return { handle, handleUnverified };
 }
 
+const clean = (value) => String(value ?? '').replace(/[^\w.-]/g, '').slice(0, 40);
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const first = (...values) => values.find((v) => v !== undefined && v !== null && v !== '');
 

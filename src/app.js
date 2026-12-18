@@ -170,7 +170,7 @@ export function createApp(config) {
       }
       // Without the key from outside, a Mazed webhook is only a hint that is checked with Mazed's API first.
       if (req.method === 'POST' && url.pathname === '/api/mazed/webhook' && !mayChange(url, req)) {
-        return send(res, 200, await mazedWebhook.handleUnverified(await readRaw(req)));
+        return send(res, 200, await mazedWebhook.handleUnverified(await readRaw(req), req.headers));
       }
       if (url.pathname.startsWith('/api/')) {
         const readOnly = req.method === 'GET' && READ_ONLY.has(url.pathname);
@@ -287,7 +287,7 @@ function voiceLabel(config) {
 }
 
 // Short paths for the phones: /phone is the tenant, /plumber the contractor on call.
-const ALIASES = { '/': '/index.html', '/dashboard': '/index.html', '/phone': '/phone.html', '/call': '/phone.html', '/plumber': '/phone.html' };
+const ALIASES = { '/': '/index.html', '/dashboard': '/index.html', '/phone': '/phone.html', '/call': '/phone.html', '/plumber': '/phone.html', '/intro': '/intro.html' };
 
 function serveStatic(pathname, res) {
   const file = path.resolve(PUBLIC, `.${ALIASES[pathname] || pathname}`);
