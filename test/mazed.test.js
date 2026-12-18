@@ -63,7 +63,7 @@ test('initialize answers with the protocol version, the tools and a session id',
   assert.equal(init.body.result.serverInfo.name, 'night-desk');
 
   const { body } = await rpc('tools/list', {}, { session: init.session });
-  assert.deepEqual(body.result.tools.map((t) => t.name), ['lookup_tenant', 'create_case', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report', 'check_case_status']);
+  assert.deepEqual(body.result.tools.map((t) => t.name), ['lookup_tenant', 'create_case', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report', 'check_case_status', 'log_observation', 'end_call']);
   for (const t of body.result.tools) assert.equal(t.inputSchema.type, 'object', `${t.name} has an input schema`);
 
   const older = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'old', version: '1' } });
@@ -236,7 +236,7 @@ test('Mazed plumber leg: our backend dials through Mazed, the plumber agent read
 
     const plumber = await connect('', '/mcp/plumber');
     const { body } = await rpc('tools/list', {}, { session: plumber.session, path: '/mcp/plumber' });
-    assert.deepEqual(body.result.tools.map((t) => t.name), ['get_case_brief', 'confirm_arrival', 'report_unavailable']);
+    assert.deepEqual(body.result.tools.map((t) => t.name), ['get_case_brief', 'confirm_arrival', 'report_unavailable', 'end_call']);
     const brief = await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
     assert.equal(brief.you_are_calling, 'Matthias Stadlinger of Wagner Plumbing');
     assert.equal(brief.address, 'Margaretenstrasse 42, 1050 Vienna');
@@ -317,6 +317,48 @@ test('Mazed plumber leg without a Mazed key: an orange hint asks for the console
     c = (await state()).cases[0];
     assert.equal(byKind(c, 'call_contractor').hint, undefined, 'the hint goes once the plumber agent picks up');
   } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});
+
+test('the agent logs what it sees, and end_call hangs up and runs the open steps', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', { description: PIPE });
+  assert.deepEqual(await tool(session, 'log_observation', { observation: 'Water at the pipe under the sink, the valve wheel is red.' }), { logged: true });
+  let s = await state();
+  assert.ok(s.timeline.some((e) => e.title === 'Seen on camera: Water at the pipe under the sink, the valve wheel is red' && e.caseId === opened.case_id));
+  assert.equal(s.cases[0].observations.length, 1);
+  assert.deepEqual(await tool(session, 'end_call'), { ended: true });
+  s = await state();
+  assert.equal(s.calls.find((c) => c.channel === 'mazed').status, 'ended');
+  assert.notEqual(byKind(s.cases[0], 'call_contractor').state, 'planned', 'the open steps ran as on a hang-up');
+});
+
+test('a silent Mazed call ends after the idle time, but not while its plumber call is open, and resumes if the agent comes back', async () => {
+  const idle = ctx.app.config.mazedIdleEndMs;
+  ctx.app.config.mazedIdleEndMs = 300;
+  ctx.app.config.plumberLeg = 'mazed'; // the plumber call stays open until someone picks it up
+  try {
+    const { session } = await connect();
+    await tool(session, 'lookup_tenant', {});
+    await tool(session, 'create_case', { description: PIPE });
+    await tool(session, 'call_contractor', { trade: 'plumber' });
+    await new Promise((r) => setTimeout(r, 900));
+    let tenant = (await state()).calls.find((c) => c.role === 'tenant');
+    assert.equal(tenant.status, 'live', 'waiting for the plumber is not silence');
+    // Nobody picks up the plumber call: end that leg by hand.
+    const ringing = (await state()).calls.find((c) => c.role === 'contractor');
+    ctx.app.calls.endCall(ringing.id, 'test');
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant').status === 'ended', 1500, 'idle end');
+    assert.ok((await state()).timeline.some((e) => /No activity for 0 s, treated as hung up/.test(e.reason || '')));
+    const status = await tool(session, 'check_case_status');
+    assert.match(status.case_id, /^ND-/, 'the same case comes back');
+    tenant = (await state()).calls.find((c) => c.role === 'tenant');
+    assert.equal(tenant.status, 'live');
+    assert.ok((await state()).timeline.some((e) => e.title === 'Mazed call resumed'));
+  } finally {
+    ctx.app.config.mazedIdleEndMs = idle;
     ctx.app.config.plumberLeg = 'script';
   }
 });

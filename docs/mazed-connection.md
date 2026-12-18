@@ -1,6 +1,6 @@
 # Connecting Mazed to Night Desk
 
-Mazed carries the tenant's call (Grok Voice 3.0, voice Eve, in the Mazed Video room `night-desk`). Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
+Mazed carries the tenant's call (Percept 1, which sees the caller's camera and speaks, in the Mazed Video room `night-desk`) and the plumber's call (Grok Voice 3.0). Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
 
 `<PUBLIC_URL>` is the app's public HTTPS address (tunnel or Funnel), `<KEY>` the value of `NIGHTDESK_KEY` in `.env`. Both change only when the lead says so. After every change of the address, update the two URLs in Mazed.
 
@@ -17,7 +17,7 @@ Mazed › Integrations › Add custom MCP:
 
 Protocol versions accepted: `2025-06-18` (default), `2025-03-26`, `2024-11-05`. Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. `GET /mcp` answers 405 (no server stream), `DELETE /mcp` ends the MCP session.
 
-Tools (`tools/list` returns them in this order):
+Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 60 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, except while its plumber call is still open, and it resumes with its case if the agent uses a tool again):
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -28,7 +28,9 @@ Tools (`tools/list` returns them in this order):
 | `notify_neighbor` | none | Warns the tenant below by text |
 | `draft_owner_email` | none | Drafts the owner email, waits for the manager's Approve |
 | `draft_insurance_report` | none | Drafts the damage report, waits for the manager's Approve |
-| `check_case_status` | none | Returns the arrival time once the plumber confirmed it, and the state of every step |
+| `check_case_status` | none | Returns the arrival time once the plumber confirmed it, and the state of every step. A repeat within 20 s adds `advice` to wait |
+| `log_observation` | `observation` (one sentence) | Puts what the agent sees on the caller's camera on the board as "Seen on camera: …" |
+| `end_call` | none | Hangs up on the board after the goodbye and runs the steps that are still open |
 
 Each MCP session is one tenant call on the dashboard ("Incoming Mazed call", status Live). A session that opens within 90 s of the last tool use takes over that call, so a reconnect keeps the case. After 10 minutes without a tool call the next one starts a new call. Press Reset on the dashboard between rehearsals.
 
@@ -42,7 +44,7 @@ Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed eve
 
 ## 3. Agent
 
-Canvas: start block **Video call started** → **Agent** (Live model Grok Voice 3.0, voice Eve, reasoning model None first, Grok 4.7 only if tool use is poor) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
+Canvas: start block **Video call started** → **Agent** (Live model Percept 1, decided 18 Dec; the plumber agent uses Grok Voice 3.0) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
 
 Agent instructions, paste as they are:
 
@@ -70,7 +72,10 @@ Keep the caller safe, open a case and get help on the way, so the property manag
 - About a minute after call_contractor, and whenever the caller asks when help arrives, call check_case_status. When it has an arrival time, tell the caller the time.
 ### 4) Close
 - If next_actions lists owner_email or insurance_report, call draft_owner_email and draft_insurance_report. Say the manager approves them in the morning.
-- Ask if the caller is safe now, then say goodbye.
+- Ask if the caller is safe now, then say goodbye, then call end_call.
+
+## What you see
+- Whenever the camera shows something about the problem (water, the pipe, the valve, damage), call log_observation with one short sentence, and use it to guide the caller.
 
 ## Guardrails & Escalation
 - Locations, safety steps, prices, names and arrival times come ONLY from tool results. NEVER invent a location, a price, an arrival time or a promise.
@@ -112,7 +117,7 @@ Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
 | Name | `Night Desk Plumber` |
 | URL | `<PUBLIC_URL>/mcp/plumber?key=<KEY>` |
 
-Tools: `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
+Tools: `end_call` after the goodbye, `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
 
 Who dials: our backend, through Mazed's own MCP server (`MAZED_MCP_URL`, default `https://mcp.mazed.ai/mcp`) with `MAZED_AUTH_KEY` (Developers › Agent integrations › New connection › Auth key). On `call_contractor` it calls `start_session` (`MAZED_START_TOOL`) and fills the arguments from the tool's input schema: project from `MAZED_PLUMBER_PROJECT`, agent from `MAZED_PLUMBER_AGENT`, caller number from `MAZED_FROM_NUMBER`, the plumber's number from `LIVE_PLUMBER_PHONE`, and `case_id` plus a short brief in an object field such as `variables`. Once the exact argument shape is known, set it in `MAZED_START_ARGS` (JSON, with `{to}`, `{case_id}` and `{brief}` filled in). The board shows "Mazed is dialing …", or "Mazed could not place the plumber call" with the reason, and then waits 3 minutes for a call started in the Mazed console instead.
 
@@ -133,7 +138,7 @@ Brief the plumber on an emergency and get a firm arrival time.
 - Ask if they can go there now and how many minutes they need.
 - As soon as they name a time, call confirm_arrival with eta_minutes, then repeat the time back.
 - If they cannot come, call report_unavailable with the reason.
-- Thank them and say goodbye.
+- Thank them, say goodbye, then call end_call.
 
 ## Guardrails & Escalation
 - Use only the facts from get_case_brief. NEVER promise extra money or anything else.

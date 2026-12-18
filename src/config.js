@@ -36,6 +36,10 @@ export function loadConfig(overrides = {}, env = process.env) {
     // script: our page and the scripted plumber. mazed: a Mazed agent phones the plumber and reports over /mcp/plumber.
     plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
     // Mazed's own MCP server, used to place the plumber call when plumberLeg is mazed and a key is set.
+    // The live model that takes the tenant's video call in Mazed, as the board names it.
+    tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
+    // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up.
+    mazedIdleEndMs: num(env.NIGHTDESK_MAZED_IDLE_END_MS, 60000),
     mazedMcpUrl: env.MAZED_MCP_URL || 'https://mcp.mazed.ai/mcp',
     mazedAuthKey: env.MAZED_AUTH_KEY || '',
     mazedStartTool: env.MAZED_START_TOOL || 'start_session',

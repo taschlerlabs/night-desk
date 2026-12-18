@@ -16,6 +16,20 @@ const STATUS_TOOL = {
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
+// The agent hangs up itself: a web call in the Mazed room sends no webhook when it ends.
+const END_TOOL = {
+  name: 'end_call',
+  description: 'Call this right after you said goodbye. It ends the call on the board and runs the steps that are still open.',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+};
+
+// What the agent sees on the caller's camera goes on the board: the proof that it sees and talks.
+const SEEN_TOOL = {
+  name: 'log_observation',
+  description: "Record what you see on the caller's camera in one short sentence, for example 'water at the pipe under the sink, the valve wheel is red'. Use it whenever the picture shows something about the problem.",
+  inputSchema: { type: 'object', properties: { observation: { type: 'string', description: 'One short sentence about what you see' } }, required: ['observation'] },
+};
+
 export function mcpTools() {
   return [
     ...TENANT_TOOLS.map((tool) => ({
@@ -24,6 +38,8 @@ export function mcpTools() {
       inputSchema: tool.parameters,
     })),
     STATUS_TOOL,
+    SEEN_TOOL,
+    END_TOOL,
   ];
 }
 
@@ -37,7 +53,7 @@ const BRIEF_TOOL = {
 };
 
 export function plumberMcpTools() {
-  return [BRIEF_TOOL, ...CONTRACTOR_TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters }))];
+  return [BRIEF_TOOL, ...CONTRACTOR_TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })), END_TOOL];
 }
 
 const PLUMBER_INSTRUCTIONS = 'Night Desk tools for the outbound call to the contractor. Order: get_case_brief, brief the contractor, then confirm_arrival with the minutes they name, or report_unavailable.';
@@ -49,10 +65,22 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   const toolNames = new Set(tools.map((t) => t.name));
   const liveMazedCalls = () => store.state.calls.filter((c) => c.channel === 'mazed' && c.role === role && !['ended', 'missed'].includes(c.status));
 
+  // Fallback for calls that end without end_call or a webhook: after a quiet minute the call counts as over.
+  // A tenant call never ends this way while its plumber call is still open, the agent is waiting then.
+  const idleTimer = setInterval(() => {
+    for (const call of liveMazedCalls()) {
+      if (Date.now() - (call.lastToolAt || 0) < config.mazedIdleEndMs) continue;
+      if (role === 'tenant' && store.state.calls.some((c) => c.role === 'contractor' && c.caseId && c.caseId === call.caseId && !['ended', 'missed'].includes(c.status))) continue;
+      call.idleEnded = true;
+      calls.endCall(call.id, `No activity for ${Math.round(config.mazedIdleEndMs / 1000)} s, treated as hung up`);
+    }
+  }, 250);
+  idleTimer.unref?.();
+
   function newCall(sessionId, phone) {
     const call = { id: store.nextId('C'), role: 'tenant', status: 'live', channel: 'mazed', mcpSession: sessionId, from: phone || null, startedAt: demoNow().toISOString(), endedAt: null, transcript: [], tools: [], lastToolAt: Date.now() };
     store.state.calls.push(call);
-    store.log({ kind: 'call', title: `Incoming Mazed call${call.from ? ` from ${call.from}` : ''}`, reason: 'Grok Voice on Mazed, tools over MCP', callId: call.id });
+    store.log({ kind: 'call', title: `Incoming Mazed call${call.from ? ` from ${call.from}` : ''}`, reason: `${config.tenantModel} on Mazed, tools over MCP`, callId: call.id });
     return call;
   }
 
@@ -76,6 +104,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       if (call.status === 'ringing') calls.answer(call.id, { by: 'mazed' });
       call.channel = 'mazed';
       call.mcpSession = sessionId;
+      call.lastToolAt = Date.now();
       entry.callId = call.id;
     }
     entry.lastAt = Date.now();
@@ -109,6 +138,13 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       calls.endCall(call.id, 'No tool use for a while');
       call = null;
     }
+    // A call ended only for silence comes back when its agent speaks up again, with its case.
+    if (call?.status === 'ended' && call.idleEnded) {
+      call.status = 'live';
+      call.endedAt = null;
+      call.idleEnded = false;
+      store.log({ kind: 'call', title: 'Mazed call resumed', reason: 'The agent used a tool again', callId: call.id, caseId: call.caseId });
+    }
     if (!call || call.status === 'ended') {
       const recent = entry.callId ? null : liveMazedCalls().find((c) => Date.now() - c.lastToolAt < config.mcpAdoptMs);
       call = recent || newCall(sessionId, phone);
@@ -129,12 +165,28 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     };
   }
 
+  function hangUp(call) {
+    calls.endCall(call.id, 'The agent said goodbye and hung up');
+    return { ended: true };
+  }
+
+  function observe(call, observation) {
+    const text = String(observation || '').trim().replace(/\.$/, '');
+    if (!text) return { logged: false, message: 'Say in one sentence what you see.' };
+    const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
+    if (caseRecord) (caseRecord.observations ||= []).push({ text, at: demoNow().toISOString() });
+    store.log({ kind: 'seen', title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
+    return { logged: true };
+  }
+
   async function callTool(name, args, sessionId, phone) {
     if (plumber) {
       const call = contractorCallFor(sessionId);
       if (!call) return { error: 'No emergency is waiting for a contractor right now.' };
       call.tools.push({ name, args, at: demoNow().toISOString() });
+      call.lastToolAt = Date.now();
       store.changed();
+      if (name === END_TOOL.name) return hangUp(call);
       if (name === BRIEF_TOOL.name) return caseBrief(call);
       return orchestrator.runTool(name, args, { callId: call.id });
     }
@@ -142,6 +194,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
+    if (name === END_TOOL.name) return hangUp(call);
+    if (name === SEEN_TOOL.name) return observe(call, args.observation);
     if (name === STATUS_TOOL.name) {
       // An agent that polls in a loop is told to wait, instead of getting the same answer forty times.
       const status = caseStatus(call);
@@ -237,6 +291,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     // The Mazed calls of this side that are not over, newest last, for the webhook.
     liveCalls: liveMazedCalls,
     reset: () => sessions.clear(),
+    close: () => clearInterval(idleTimer),
   };
 }
 

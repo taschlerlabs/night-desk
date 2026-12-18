@@ -53,7 +53,7 @@ export function createApp(config) {
   }
 
   const routes = [
-    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
+    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), tenantModel: config.tenantModel, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
@@ -161,6 +161,8 @@ export function createApp(config) {
       calls.closeAll();
       orchestrator.clearTimers();
       fake?.close();
+      mcp.close();
+      plumberMcp.close();
       for (const client of phoneWss.clients) client.terminate();
       store.flush();
       server.closeAllConnections?.();
@@ -201,7 +203,7 @@ export function readRaw(req) {
 // What the board says carries the voice: our own Grok session with a key, Grok Voice on Mazed without one.
 function voiceLabel(config) {
   if (!config.mock) return 'Live · Grok Voice';
-  return config.apiKey ? 'Mock mode' : 'Grok Voice on Mazed';
+  return config.apiKey ? 'Mock mode' : `${config.tenantModel} on Mazed`;
 }
 
 // Short paths for the phones: /phone is the tenant, /plumber the contractor on call.

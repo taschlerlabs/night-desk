@@ -8,6 +8,7 @@ const detailsOpen = new Map(); // what the presenter opened or closed by hand su
 const fullMessages = new Set();
 let firstRender = true;
 let manager = 'The manager';
+let tenantModel = 'Percept 1';
 let wasClosed = false;
 // Judges watch the public board read-only. Buttons show on the presenting laptop, or with the key in the URL.
 let canControl = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || hasKey;
@@ -24,6 +25,8 @@ const TOOL_LINE = {
   draft_owner_email: 'Drafted the email to the owner',
   draft_insurance_report: 'Drafted the damage report',
   check_case_status: 'Checked when help arrives',
+  log_observation: 'Described what it sees on camera',
+  end_call: 'Said goodbye and hung up',
   get_case_brief: 'Read the case brief',
   confirm_arrival: 'Wrote the arrival time to the case',
   report_unavailable: 'Recorded that the plumber cannot come',
@@ -53,6 +56,7 @@ function renderCase(c, state) {
       : []),
     ...(c.estimate ? [['Estimate', `about EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide']] : []),
     ...(c.ticketDue ? [['Next step', `Office, ${c.ticketDue.en}`, 'wide']] : []),
+    ...(c.observations?.length ? [['Seen on camera', c.observations.map((o) => o.text).join('. '), 'wide seen']] : []),
   ];
   const how =
     c.classifiedBy?.source === 'grok'
@@ -161,7 +165,7 @@ function renderCalls(calls, names, c) {
       const status = call.status === 'ringing' ? '<span class="ringing">Ringing</span>' : `<span class="badge outline">${esc(CALL_STATUS[call.status] || call.status)}</span>`;
       const spoken = call.transcript.filter((l) => l.role !== 'system');
       // Repeats in a row (an agent polling for the arrival time) show once.
-      const room = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length ? [{ role: 'system-note', text: 'Video call in the Mazed room night-desk, Grok Voice speaks with the caller', tool: true, speaker: 'Mazed' }] : [];
+      const room = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length ? [{ role: 'system-note', text: `Video call in the Mazed room night-desk, ${tenantModel} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }] : [];
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
       const lines = [...spoken, ...room, ...steps]
         .map((l, i) => {
@@ -256,6 +260,7 @@ async function init() {
   $('mode').textContent = health.voiceLabel || (health.mode === 'mock' ? 'Mock mode' : 'Live · Grok Voice');
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
+  if (health.tenantModel) tenantModel = health.tenantModel;
   if (!health.locked) canControl = true;
   for (const id of ['scenario', 'run', 'reset']) $(id).classList.toggle('hidden', !canControl);
   const scenarios = await api('/api/scenarios').catch(() => []);
