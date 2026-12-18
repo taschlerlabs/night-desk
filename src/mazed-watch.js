@@ -7,8 +7,16 @@ import { mainWater } from './orchestrator.js';
 // only with MAZED_AUTH_KEY set. The key is never logged.
 
 const OVER = new Set(['completed', 'abandoned', 'ended', 'failed']);
-// What an agent says when the picture shows the problem.
-const SEES = /\b(i can see|i see (the|some|a|water|that|it)|on (your|the) (camera|video)|in the (picture|video))\b/i;
+// What the agent says when the picture shows the problem: only a sentence that starts with "Yes, I can see",
+// "I can see" or "I see" counts, and only that sentence is shown. "Turn on your camera so I can see" never counts.
+const SEES = /^(?:yes,?\s+)?i (?:can )?see\b(?!,)/i;
+export function seenSentence(text) {
+  for (const sentence of String(text || '').split(/(?<=[.!?…])\s+/)) {
+    const clean = sentence.trim();
+    if (SEES.test(clean)) return clean;
+  }
+  return null;
+}
 // A caller sentence that names no known problem still opens the case after this long, if it has 6 words or more.
 const LOOSE_AFTER_MS = 20000;
 // The watchdog opens a case only within this long of the session start.
@@ -129,10 +137,10 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
   // One "Seen on camera" line per call from the agent's own words, unless the agent logged one itself.
   function seenOnCamera(call) {
     if (call.seenLogged || (call.tools || []).some((t) => t.name === 'log_observation')) return;
-    const line = call.transcript.find((l) => l.role === 'agent' && l.source === 'mazed' && SEES.test(l.text));
-    if (!line) return;
+    const seen = call.transcript.filter((l) => l.role === 'agent' && l.source === 'mazed').map((l) => seenSentence(l.text)).find(Boolean);
+    if (!seen) return;
     call.seenLogged = true;
-    mcp.observe(call, line.text);
+    mcp.observe(call, seen);
   }
 
   async function openFromTranscript(call, entry) {

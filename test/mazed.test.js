@@ -1158,7 +1158,8 @@ test('session watchdog: a live Mazed session is a call at once, its transcript s
     await waitUntil(async () => (await state()).calls.find((c) => c.id === card.id).transcript.length === 2, 2000, 'the transcript lines');
     assert.equal((await state()).cases.length, 0, 'no problem said yet');
     fake.say(session, 'end_user', 'Water is coming out of the wall under my sink');
-    fake.say(session, 'agent', 'I can see the water under your sink on your camera.');
+    fake.say(session, 'agent', 'Please turn on your camera so I can see the damage.');
+    fake.say(session, 'agent', 'Yes, I can see the water under your sink on your camera. I am calling our plumber now.');
     const s = await waitUntil(async () => {
       const now = await state();
       return now.cases.length ? now : null;
@@ -1167,7 +1168,7 @@ test('session watchdog: a live Mazed session is a call at once, its transcript s
     assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN);
     assert.equal(c.callIds[0], card.id);
     assert.ok(s.timeline.some((e) => e.caseId === c.id && /^Opened by the server from the call transcript\./.test(e.reason || '')));
-    await waitUntil(async () => (await state()).timeline.some((e) => e.title === 'Seen on camera: I can see the water under your sink on your camera'), 1500, 'the observation');
+    await waitUntil(async () => (await state()).timeline.some((e) => e.title === 'Seen on camera: Yes, I can see the water under your sink on your camera'), 1500, 'the observation');
     // The agent's later tools land on the same call and the same case.
     const { session: mcpSession } = await connect();
     const later = await tool(mcpSession, 'create_case', { description: PIPE });
@@ -1425,4 +1426,14 @@ test('the plumber minutes in the Mazed session count mid-call, spelled out, with
     Object.assign(ctx.app.config, saved);
     mazed.close();
   }
+});
+
+test('Seen on camera takes only a sentence that starts with I can see, never the request to turn on the camera', async () => {
+  const { seenSentence } = await import('../src/mazed-watch.js');
+  assert.equal(seenSentence("I'm calling Wagner Plumbing now and I've warned your neighbor below, you'll get a text with the arrival time. If you can, turn on your camera and show me where the water comes from."), null);
+  assert.equal(seenSentence('Please turn on your camera so I can see the damage.'), null);
+  assert.equal(seenSentence("Yes, I can see water spraying from the pipe. I'm calling our plumber now…"), 'Yes, I can see water spraying from the pipe.');
+  assert.equal(seenSentence('Thank you. I can see the valve under the sink.'), 'I can see the valve under the sink.');
+  assert.equal(seenSentence('I see, that sounds bad.'), null);
+  assert.equal(seenSentence('I see water on the floor'), 'I see water on the floor');
 });
