@@ -8,6 +8,8 @@ Demo video (2 minutes): [VIDEO LINK]. Live board, read-only: https://nightdesk.t
 
 ## The 90-second story
 
+Every hour counts. In Germany, one burst-pipe claim on a residential building cost over 4,600 euros on average in 2025, and leaks in pipes hidden in floors stay undetected longer ([GDV, the German insurers' association](https://www.gdv.de/gdv/medien/medieninformationen/leitungswasserschaeden-weniger-faelle-aber-hoehere-kosten-219842)).
+
 Friday, 18:40. The office of Danube View Property Management is closed. Nikolas Taschler in Apt 7, Margaretenstrasse 42, calls because water is coming out of the wall under his sink and dripping into the apartment below.
 
 1. Night Desk answers in a Mazed video room, recognizes Nikolas and opens a case: water damage, emergency, policy WH-2291-0042, deductible EUR 300.
@@ -30,7 +32,7 @@ The screenshots come from the scripted run, so the case card says "Classified by
 | Model | Role |
 |---|---|
 | **Percept 1**, Mazed's own model | Carries the tenant's video call. It sees the caller's camera and talks with him |
-| **Grok 4.5** | The reasoning model on Mazed. It classifies the case on the call, decides what happens next, picks the tools and fills their arguments |
+| **Grok 4.5** | The reasoning model on Mazed. It runs the conversation and decides when to open the case and how to classify it. Our server then runs the plan under the company rules |
 | **Grok Voice 3.0** | Carries the plumber call, a real phone call placed through Mazed |
 
 Mazed runs both conversations: the video room, the phone call, turn-taking and interruptions. Its agents reach our backend as a custom MCP server and choose the tools themselves. Agent instructions and the exact Mazed setup are in [docs/mazed-connection.md](docs/mazed-connection.md).
@@ -131,7 +133,7 @@ For the live setup, copy `.env.example` to `.env`, set `NIGHTDESK_KEY` and expos
 
 ## Tests
 
-`npm test` runs 83 tests in under 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
+`npm test` runs 91 tests in under 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
 
 ## What we built today
 
