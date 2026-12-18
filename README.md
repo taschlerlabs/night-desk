@@ -106,7 +106,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
  Dashboard (public/index.html): timeline, transcript, case card, actions, Approve
 ```
 
-With `NIGHTDESK_PLUMBER=mazed` and a Mazed key, `call_contractor` places the plumber call through Mazed's own MCP server, and the plumber agent reports back over `/mcp/plumber`. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
+With `NIGHTDESK_PLUMBER=mazed` and a Mazed key, `call_contractor` places the plumber call through Mazed's REST API (`POST /v1/calls`), and the plumber agent reports back over `/mcp/plumber`. Without it, `call_contractor` rings our own plumber page `/plumber`, and a scripted plumber answers if nobody picks up.
 
 ## Run it locally
 

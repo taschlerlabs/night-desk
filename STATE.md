@@ -1,11 +1,12 @@
 # Night Desk state
 
-Last updated: 2026-12-18 13:05 (project status)
+Last updated: 2026-12-18 by Grok (plumber dial over the Mazed REST API)
 
 ## Now
 - Built today from 12:04 at the Grok Build Hackathon Vienna.
 - Working end to end: a caller reaches the Night Desk agent in a Mazed video room, the agent uses the backend's MCP tools to identify the tenant, open the case and plan the actions, and the dashboard shows every step live with its reason. Owner email and insurance report wait for one-click approval.
 - Voice and reasoning: Percept 1 on Mazed takes the tenant call and can see the caller's camera, Grok 4.5 is the reasoning model on Mazed, Grok Voice 3.0 on Mazed places the call to the plumber.
+- `call_contractor` places that plumber call with one `POST /v1/calls` (`agent_id` and `to` in E.164). A failure shows "Start the plumber call in Mazed" and does not dial again.
 - Public board at https://nightdesk.taschler.net, read-only without the access key.
 
 ## Open
@@ -19,6 +20,7 @@ Last updated: 2026-12-18 13:05 (project status)
 - 12:35 The backend starts the plumber call through Mazed. The Mazed console button is the fallback.
 - 12:40 The board is public and read-only. Every change needs the access key.
 - 13:00 Percept 1 takes the tenant call because it sees the camera and chains the tools reliably. Grok Voice 3.0 keeps the plumber call.
+- 13:40 The plumber call is one POST to Mazed's REST API, not a second POST and not a call with an empty agent id. The auth key is stripped from any error Mazed sends back, because the board is public. A redirect is refused so a 307 cannot place a second call.
 
 ## Done
 - 12:14 Server, live event stream and dashboard.
@@ -26,3 +28,4 @@ Last updated: 2026-12-18 13:05 (project status)
 - 12:23 MCP endpoint and webhook for Mazed.
 - 12:41 Access key for every change, public read-only board.
 - 12:43 Main tenant renamed to Nikolas Taschler, plumber contact Matthias Stadlinger.
+- 13:40 Plumber dial over Mazed's REST API. Checked with `npm test` (47 passed), including one POST per case, a 422, a missing agent, a key echoed in an error, and an unreachable Mazed. No real Mazed call was placed.

@@ -35,17 +35,15 @@ export function loadConfig(overrides = {}, env = process.env) {
     ringTimeoutMs: num(env.NIGHTDESK_RING_TIMEOUT_MS, 60000),
     // script: our page and the scripted plumber. mazed: a Mazed agent phones the plumber and reports over /mcp/plumber.
     plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
-    // Mazed's own MCP server, used to place the plumber call when plumberLeg is mazed and a key is set.
     // The live model that takes the tenant's video call in Mazed, as the board names it.
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
     // The reasoning model behind the Mazed agent, which classifies the case on the call.
     reasoningModel: env.NIGHTDESK_REASONING_MODEL || 'Grok 4.5',
     // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up. Never before a case is open.
     mazedIdleEndMs: num(env.NIGHTDESK_MAZED_IDLE_END_MS, 180000),
-    mazedMcpUrl: env.MAZED_MCP_URL || 'https://mcp.mazed.ai/mcp',
+    // Mazed's REST API, used to place the plumber call when plumberLeg is mazed and a key is set.
+    mazedApiUrl: (env.MAZED_API_URL || 'https://api.mazed.ai/v1').replace(/\/$/, ''),
     mazedAuthKey: env.MAZED_AUTH_KEY || '',
-    mazedStartTool: env.MAZED_START_TOOL || 'start_session',
-    mazedStartArgs: env.MAZED_START_ARGS || '',
     mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
     mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
     mazedFromNumber: env.MAZED_FROM_NUMBER || '',

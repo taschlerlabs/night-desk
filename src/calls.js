@@ -193,8 +193,14 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         setStatus(call, 'missed');
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
-      if (viaMazed && dialer?.enabled) dialer.dial({ caseRecord: store.getCase(caseId), contractor });
-      else if (viaMazed) operatorHint(store, store.getCase(caseId), 'No Mazed auth key is set');
+      if (viaMazed && dialer?.enabled) {
+        dialer.dial({ caseRecord: store.getCase(caseId), contractor }).catch(() => {
+          const record = store.getCase(caseId);
+          const step = record?.actions?.find((a) => a.kind === 'call_contractor');
+          if (step?.mazedDial === 'queued' || step?.hint) return;
+          operatorHint(store, record, 'Mazed could not be reached');
+        });
+      } else if (viaMazed) operatorHint(store, store.getCase(caseId), 'No Mazed auth key is set');
       return call;
     },
 

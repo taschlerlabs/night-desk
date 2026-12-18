@@ -1,67 +1,37 @@
-// Places the plumber call as a real Mazed phone call: our backend asks Mazed's own MCP server to start an outbound
-// session of the plumber agent. Mazed's REST API has no docs yet, so the start tool's input schema is read at run
-// time, and MAZED_START_ARGS can set the exact arguments once they are known.
+// Places the plumber call as a real Mazed phone call: our backend asks Mazed's REST API to have the plumber agent
+// dial the plumber (POST {MAZED_API_URL}/calls). The agent then reads the case over /mcp/plumber.
+
+// E.164: a leading + stays, spaces, slashes, dashes, dots and brackets go, 00 becomes + and a national 0 becomes +43.
+export function toE164(phone) {
+  const raw = String(phone || '').trim();
+  const digits = raw.replace(/[\s/\-().]/g, '');
+  if (digits.startsWith('+')) return digits;
+  if (digits.startsWith('00')) return `+${digits.slice(2)}`;
+  if (digits.startsWith('0')) return `+43${digits.slice(1)}`;
+  return digits;
+}
 
 export function createMazedDialer({ config, store }) {
-  let sessionId = null;
-  let nextId = 1;
+  const callsUrl = () => `${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/calls`;
 
-  async function rpc(method, params) {
-    const res = await fetch(config.mazedMcpUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        Authorization: `Bearer ${config.mazedAuthKey}`,
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
-      signal: AbortSignal.timeout(10000),
-    });
-    sessionId = res.headers.get('mcp-session-id') || sessionId;
-    const text = await res.text();
-    if (!res.ok) throw new Error(`Mazed ${res.status}: ${text.slice(0, 200)}`);
-    // A streamable HTTP server may answer as one JSON body or as server-sent events.
-    const json = res.headers.get('content-type')?.includes('text/event-stream')
-      ? JSON.parse(text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean).at(-1))
-      : JSON.parse(text);
-    if (json.error) throw new Error(`Mazed: ${json.error.message}`);
-    return json.result;
+  // The board is public. A Mazed error must not carry the auth key, even if the body echoes it.
+  function forBoard(text) {
+    const key = String(config.mazedAuthKey || '');
+    let body = String(text || '').replace(/\s+/g, ' ').trim();
+    if (key) body = body.split(key).join('');
+    return body.slice(0, 150);
   }
 
-  async function connect() {
-    sessionId = null;
-    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'night-desk', version: '0.1.0' } });
-    await fetch(config.mazedMcpUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.mazedAuthKey}`, ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
-      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
-    }).catch(() => {});
-    const { tools } = await rpc('tools/list', {});
-    const start = tools.find((t) => t.name === config.mazedStartTool) || tools.find((t) => /start.*session|outbound|call/i.test(t.name));
-    if (!start) throw new Error(`Mazed has no tool to start a call (tools: ${tools.map((t) => t.name).join(', ')})`);
-    return start;
-  }
-
-  // Fills the start tool's arguments from its schema, or from the MAZED_START_ARGS template.
-  function argumentsFor(tool, facts) {
-    const fill = (value) => (typeof value === 'string' ? value.replace(/\{(\w+)\}/g, (m, k) => facts[k] ?? m) : value);
-    if (config.mazedStartArgs) {
-      const template = JSON.parse(config.mazedStartArgs);
-      return JSON.parse(JSON.stringify(template), (k, v) => fill(v));
+  function fail(action, caseRecord, reason) {
+    // A call Mazed already accepted must not be reported as a failure: that asks for a second real call.
+    if (action?.mazedDial === 'queued') return { ok: true, callId: action.mazedCallId || null };
+    if (action) action.mazedDial = 'failed';
+    try {
+      operatorHint(store, caseRecord, reason);
+    } catch {
+      // The hint is already on the action.
     }
-    const args = {};
-    for (const [name, spec] of Object.entries(tool.inputSchema?.properties || {})) {
-      if (/project/i.test(name)) args[name] = config.mazedPlumberProject;
-      else if (/agent/i.test(name)) args[name] = config.mazedPlumberAgent || config.mazedPlumberProject;
-      else if (/from|caller_?id|number_id/i.test(name)) args[name] = config.mazedFromNumber;
-      else if (/phone|^to$|callee|destination|number/i.test(name)) args[name] = facts.to;
-      else if (/direction/i.test(name)) args[name] = 'outbound';
-      else if (/confirm/i.test(name)) args[name] = true;
-      else if (spec?.type === 'object' && /var|context|meta|data/i.test(name)) args[name] = { case_id: facts.case_id, brief: facts.brief };
-    }
-    for (const key of Object.keys(args)) if (args[key] === undefined || args[key] === '') delete args[key];
-    return args;
+    return { ok: false, error: reason };
   }
 
   return {
@@ -69,17 +39,52 @@ export function createMazedDialer({ config, store }) {
       return config.plumberLeg === 'mazed' && Boolean(config.mazedAuthKey);
     },
     async dial({ caseRecord, contractor }) {
-      const facts = { to: contractor.phone, case_id: caseRecord.id, brief: `${caseRecord.summaryEn} at ${caseRecord.building?.address}` };
+      const action = caseRecord?.actions?.find((a) => a.kind === 'call_contractor');
+      // A POST places a real call and is not idempotent: one dial per case, whatever calls this again.
+      if (!action) return { ok: false, error: 'No plumber call is planned for this case' };
+      if (action.mazedDial) return { ok: false, error: 'Mazed was already asked to dial for this case' };
+      const agentId = config.mazedPlumberAgent || config.mazedPlumberProject || '';
+      const to = toE164(contractor?.phone);
+      // Refuse before the request: an empty agent or a number that is not E.164 must not become a real call.
+      if (!agentId || !/^\+[1-9]\d{6,15}$/.test(to)) {
+        const reason = !agentId ? 'No Mazed plumber agent is set' : 'The plumber number is not a phone number Mazed can dial';
+        return fail(action, caseRecord, reason);
+      }
+      action.mazedDial = 'sending';
       try {
-        const tool = await connect();
-        const args = argumentsFor(tool, facts);
-        const result = await rpc('tools/call', { name: tool.name, arguments: args });
-        if (result?.isError) throw new Error(result.content?.[0]?.text || 'start failed');
-        store.log({ kind: 'call', caseId: caseRecord.id, title: `Mazed is dialing ${contractor.phone}`, reason: `${tool.name} on Mazed, the plumber agent briefs the plumber` });
-        return { ok: true };
+        const res = await fetch(callsUrl(), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${config.mazedAuthKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent_id: agentId, to }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+        });
+        const text = await res.text().catch(() => '');
+        if (res.ok) {
+          let callId = null;
+          try {
+            const reply = JSON.parse(text);
+            if (reply && typeof reply === 'object') callId = reply.id || reply.call_id || null;
+          } catch {
+            callId = null;
+          }
+          // Queued before the board update: a log error must not ask the operator to dial again.
+          Object.assign(action, { mazedDial: 'queued', mazedCallId: callId });
+          try {
+            store.log({ kind: 'call', caseId: caseRecord.id, title: `Mazed is dialing ${contractor.phone}`, reason: 'Mazed phone call, the plumber agent briefs the plumber' });
+          } catch {
+            // The call is already placed.
+          }
+          return { ok: true, callId: action.mazedCallId };
+        }
+        const body = forBoard(text);
+        return fail(action, caseRecord, `Mazed answered ${res.status}${body ? `: ${body}` : ''}`);
       } catch (error) {
-        operatorHint(store, caseRecord, error.message);
-        return { ok: false, error: error.message };
+        if (action.mazedDial === 'queued') return { ok: true, callId: action.mazedCallId || null };
+        const reason = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+          ? 'Mazed did not answer within 10 s'
+          : `Mazed could not be reached${error?.cause?.code ? ` (${error.cause.code})` : ''}`;
+        return fail(action, caseRecord, reason);
       }
     },
   };
@@ -87,7 +92,15 @@ export function createMazedDialer({ config, store }) {
 
 // The fallback: an orange hint on the plumber action until the Mazed plumber agent picks the call up.
 export function operatorHint(store, caseRecord, reason) {
-  const action = caseRecord?.actions.find((a) => a.kind === 'call_contractor');
+  const action = caseRecord?.actions?.find((a) => a.kind === 'call_contractor');
   if (action) action.hint = 'Start the plumber call in Mazed';
-  store.log({ kind: 'warn', caseId: caseRecord?.id, title: 'Start the plumber call in Mazed', detail: reason, reason: 'Mazed did not place the call, press "Start outbound session" in the Mazed console' });
+  // The timeline renders reason, not detail, so the status has to be in the line the room can read.
+  const status = String(reason || '').replace(/\s+/g, ' ').trim();
+  store.log({
+    kind: 'warn',
+    caseId: caseRecord?.id,
+    title: 'Start the plumber call in Mazed',
+    detail: status,
+    reason: status ? `${status}. Press "Start outbound session" in the Mazed console` : 'Mazed did not place the call, press "Start outbound session" in the Mazed console',
+  });
 }
