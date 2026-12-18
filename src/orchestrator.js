@@ -420,7 +420,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (action.state !== 'planned') return { status: action.state, contractor: caseRecord.contractor.company, detail: action.detail };
     const call = calls.ringContractor({ caseId: caseRecord.id, contractorId: caseRecord.contractorId, scenario: caseRecord.scenario, scripted: caseRecord.scripted });
     caseRecord.callIds.push(call.id);
-    setAction(caseRecord, action, 'running', { detail: action.hint ? 'Not dialed, start it in Mazed' : 'Ringing', callId: call.id, by });
+    setAction(caseRecord, action, 'running', { detail: action.hint ? 'Not dialed, start it in Mazed' : call.dialPending ? `Calling ${caseRecord.contractor.company} in a moment` : 'Ringing', callId: call.id, by });
     const cost = actionOf(caseRecord, 'cost_warning');
     if (cost?.state === 'planned') notifyTenant({ kind: 'cost_warning' }, { caseId: caseRecord.id }, by);
     return {

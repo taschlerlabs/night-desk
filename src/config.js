@@ -80,6 +80,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     // Real calls are rationed: at most one dial per gap and this many per server lifetime.
     mazedDialMinGapMs: dialNum(env.NIGHTDESK_DIAL_MIN_GAP_MS, 180000),
     mazedDialMax: dialNum(env.NIGHTDESK_DIAL_MAX, 6),
+    // A Mazed tenant call's plumber dial waits this long (at most 30 s), or until the agent reports what it sees.
+    plumberDialDelayMs: Math.min(dialNum(env.NIGHTDESK_PLUMBER_DIAL_DELAY_MS, 0), 30000),
     // Safety net: planned steps the agent did not trigger run this long after the case opened.
     autopilotMs: num(env.NIGHTDESK_AUTOPILOT_MS, mock ? 0 : 30000),
     maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),

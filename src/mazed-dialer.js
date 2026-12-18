@@ -103,6 +103,12 @@ export function createMazedDialer({ config, store }) {
       }
       watchers.clear();
     },
+    // For /api/health: how many real dials this server placed, the cap, and when the next one is allowed.
+    budget() {
+      const max = dialBudget(config.mazedDialMax, 6);
+      const gap = dialBudget(config.mazedDialMinGapMs, 180000);
+      return { used: dials.count, max, nextAllowedInMs: Math.max(0, Math.round(dials.lastAt + gap - Date.now())) };
+    },
     get enabled() {
       return config.plumberLeg === 'mazed' && Boolean(config.mazedAuthKey);
     },

@@ -264,6 +264,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
     if (caseRecord) (caseRecord.observations ||= []).push({ text, at: demoNow().toISOString() });
     store.log({ kind: 'seen', actor: `${config.tenantModel} on Mazed`, title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
+    // What the agent sees is the cue for the plumber call, if it still waits for its delay.
+    if (call.caseId) calls.dialNow(call.caseId);
     return { ok: true, logged: true };
   }
 

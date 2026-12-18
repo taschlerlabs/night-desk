@@ -12,6 +12,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
   const sessions = new Map(); // callId -> RealtimeSession
   const phones = new Map(); // callId -> phone page WebSocket
   const timers = new Map();
+  const pendingDials = new Map(); // caseId -> places the delayed plumber dial now
   const scaled = (ms) => Math.max(1, Math.round(ms * (config.mock ? config.mockSpeed : 1)));
 
   function newCall(fields) {
@@ -202,8 +203,22 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         setStatus(call, 'missed');
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
-      if (viaMazed && dialer?.enabled) {
-        dialer.dial({ caseRecord: store.getCase(caseId), contractor }).then((result) => {
+      // The real dial: at once, or for a Mazed tenant call after plumberDialDelayMs, or as soon as the agent
+      // reports what it sees on camera, whichever comes first. One dial per case, the dialer guards that too.
+      const placeDial = () => {
+        clearTimeout(timers.get(`dial-${call.id}`));
+        timers.delete(`dial-${call.id}`);
+        pendingDials.delete(caseId);
+        if (store.getCall(call.id) !== call || call.status !== 'ringing') return;
+        const step = store.getCase(caseId)?.actions?.find((a) => a.kind === 'call_contractor');
+        if (call.dialPending && step?.state === 'running') {
+          step.detail = 'Ringing';
+          store.changed();
+        }
+        call.dialPending = false;
+        dial();
+      };
+      const dial = () => dialer.dial({ caseRecord: store.getCase(caseId), contractor }).then((result) => {
           // Mazed sends no end for the plumber call: its REST API says when the call is over.
           if (!result?.ok || !result.callId || !dialer.watch) return;
           dialer.watch(result.callId, {
@@ -224,7 +239,14 @@ export function createCallManager({ config, store, directory, orchestrator, dial
           if (step?.mazedDial === 'queued' || step?.hint) return;
           operatorHint(store, record, 'Mazed could not be reached');
         });
-      } else if (viaMazed) operatorHint(store, store.getCase(caseId), 'No Mazed auth key is set');
+      const delay = Math.min(Math.max(Number(config.plumberDialDelayMs) || 0, 0), 30000);
+      const mazedCaller = (store.getCase(caseId)?.callIds || []).some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
+      if (viaMazed && dialer?.enabled && delay > 0 && mazedCaller) {
+        call.dialPending = true;
+        timers.set(`dial-${call.id}`, setTimeout(placeDial, delay));
+        pendingDials.set(caseId, placeDial);
+      } else if (viaMazed && dialer?.enabled) placeDial();
+      else if (viaMazed) operatorHint(store, store.getCase(caseId), 'No Mazed auth key is set');
       return call;
     },
 
@@ -249,8 +271,13 @@ export function createCallManager({ config, store, directory, orchestrator, dial
       return store.state.calls.find((c) => c.role === 'tenant' && c.caseId === caseId && c.status !== 'ended') || null;
     },
 
+    // The agent saw the problem on camera: a delayed plumber dial goes out now.
+    dialNow(caseId) {
+      pendingDials.get(caseId)?.();
+    },
     closeAll() {
       dialer?.stopAll?.();
+      pendingDials.clear();
       for (const call of store.state.calls) if (!['ended', 'missed'].includes(call.status)) call.status = 'ended';
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();

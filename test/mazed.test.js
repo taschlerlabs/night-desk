@@ -1201,3 +1201,58 @@ test('session watchdog: open_case_now opens the case from the watched transcript
     fake.server.close();
   }
 });
+
+test('plumber dial delay: the real dial waits, goes at once on a camera observation, and a reset cancels it', async () => {
+  const posts = [];
+  const mazed = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    if (req.method === 'POST') posts.push(Date.now());
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.method === 'POST' ? { id: `call_${posts.length}` } : { status: 'in_progress' }));
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 60000, plumberDialDelayMs: 200 });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    // The delay: nothing before 200 ms, one dial after.
+    let { session } = await connect();
+    let t0 = Date.now();
+    await tool(session, 'create_case', { description: PIPE });
+    assert.equal(byKind((await state()).cases[0], 'call_contractor').detail, 'Calling Wagner Plumbing in a moment');
+    await sleep(120);
+    assert.equal(posts.length, 0, 'no dial before the delay');
+    await waitUntil(async () => posts.length === 1, 2000, 'the delayed dial');
+    assert.ok(posts[0] - t0 >= 190);
+    await sleep(250);
+    assert.equal(posts.length, 1, 'one dial per case');
+    const health = (await get(ctx.base, '/api/health')).body;
+    assert.deepEqual(Object.keys(health.dials), ['used', 'max', 'nextAllowedInMs']);
+    assert.ok(health.dials.used >= 1);
+
+    // A camera observation at 50 ms dials right then.
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    posts.length = 0;
+    Object.assign(ctx.app.config, { plumberDialDelayMs: 5000 });
+    ({ session } = await connect());
+    await tool(session, 'create_case', { description: PIPE });
+    await sleep(50);
+    t0 = Date.now();
+    await tool(session, 'log_observation', { observation: 'Water at the pipe under the sink' });
+    await waitUntil(async () => posts.length === 1, 1000, 'the dial on the observation');
+    assert.ok(posts[0] - t0 < 500);
+
+    // A reset during the delay: no dial.
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    posts.length = 0;
+    Object.assign(ctx.app.config, { plumberDialDelayMs: 150 });
+    ({ session } = await connect());
+    await tool(session, 'create_case', { description: PIPE });
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    await sleep(300);
+    assert.equal(posts.length, 0, 'the reset cancelled the dial');
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
+  }
+});

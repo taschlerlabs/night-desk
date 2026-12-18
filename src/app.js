@@ -31,7 +31,8 @@ export function createApp(config) {
   const directory = loadDemoData(config);
   const store = createStore({ snapshotPath: config.snapshotPath, meta: { tenantModel: config.tenantModel, reasoningModel: config.reasoningModel, plumberModel: config.plumberModel } });
   const orchestrator = createOrchestrator({ config, store, directory });
-  const calls = createCallManager({ config, store, directory, orchestrator, dialer: createMazedDialer({ config, store }) });
+  const dialer = createMazedDialer({ config, store });
+  const calls = createCallManager({ config, store, directory, orchestrator, dialer });
   orchestrator.attachCalls(calls);
   const events = createEventStream(store, { maxClients: config.maxStreamClients });
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
@@ -68,6 +69,7 @@ export function createApp(config) {
       room: config.mazedRoom,
       mode: config.mock ? 'mock' : 'live',
       runMode: config.runMode,
+      dials: dialer.budget(),
       voiceLabel: voiceLabel(config),
       models: xai
         ? { tenant: config.voiceModel, plumber: config.voiceModel, reasoning: config.textModel }
