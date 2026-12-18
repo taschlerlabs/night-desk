@@ -2,9 +2,9 @@
 
 **An after-hours emergency agent for property managers.** A tenant video-calls at night, the agent sees the damage on camera, phones the plumber on a real phone line and leaves the manager two drafts to approve in the morning. Built by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026.
 
-Live board, read-only: https://nightdesk.taschler.net
+![Burst pipe at 02:40. Nobody answers. Night Desk takes the call, books the plumber and drafts the reports. The manager only approves.](docs/img/title.png)
 
-![Night Desk dashboard during the call: the case card is filled and the plumber's phone is ringing](docs/img/dashboard-live.png)
+Live board, read-only: https://nightdesk.taschler.net
 
 **02:40 at night, a pipe bursts.** The property manager's office is closed. The tenant opens a video call, and Night Desk takes it from there. It sees the water on camera, talks him to the main valve named in the building file, calls the plumber, texts the tenant the arrival time, warns the neighbor below and drafts the owner email and the insurance report. In the morning the manager approves both with one click.
 
@@ -43,6 +43,8 @@ Every hour counts. In Germany, one burst-pipe claim on a residential building co
 6. The owner email and the insurance report are drafted with policy, deductible and arrival time filled in. They wait for the manager, who approves both with one click in the morning, and the board ends on the manager's morning briefing.
 
 The dashboard shows all of it live, with the time and the reason for every step.
+
+![Night Desk dashboard during the call: the case card is filled and the plumber's phone is ringing](docs/img/dashboard-live.png)
 
 ![Night Desk dashboard: the plumber confirmed, Wagner Plumbing arrives at 19:20, and the arrival time is texted to the tenant](docs/img/dashboard-arrival.png)
 
