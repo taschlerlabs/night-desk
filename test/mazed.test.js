@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { startApp, post, get, waitUntil, byKind } from './helpers.js';
 
 // The Mazed connection: the MCP endpoint the Mazed agent calls during the call, and the webhook after it.
@@ -195,8 +196,26 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
 });
 
-test('Mazed plumber leg: the plumber agent reads the brief over /mcp/plumber and writes the arrival time back', async () => {
-  ctx.app.config.plumberLeg = 'mazed';
+test('Mazed plumber leg: our backend dials through Mazed, the plumber agent reads the brief and writes the arrival time back', async () => {
+  // A stand-in for Mazed's own MCP server, which places the outbound call.
+  const seen = [];
+  const mazed = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const msg = JSON.parse(raw);
+    seen.push({ auth: req.headers.authorization, session: req.headers['mcp-session-id'], msg });
+    const reply = (result) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Mcp-Session-Id': 'mz-1' });
+      res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })}\n\n`);
+    };
+    if (msg.method === 'initialize') return reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'mazed' } });
+    if (msg.method === 'tools/list') return reply({ tools: [{ name: 'deploy_project', inputSchema: { type: 'object' } }, { name: 'start_session', inputSchema: { type: 'object', properties: { project_id: { type: 'string' }, to_number: { type: 'string' }, variables: { type: 'object' } } } }] });
+    if (msg.method === 'tools/call') return reply({ content: [{ type: 'text', text: '{"session_id":"ses_out"}' }], isError: false });
+    res.writeHead(202);
+    res.end();
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedMcpUrl: `http://127.0.0.1:${mazed.address().port}/mcp`, mazedPlumberProject: 'prj_plumber' });
   try {
     const tenant = await connect();
     await tool(tenant.session, 'lookup_tenant', {});
@@ -205,6 +224,14 @@ test('Mazed plumber leg: the plumber agent reads the brief over /mcp/plumber and
     await new Promise((r) => setTimeout(r, 400));
     let ringing = (await state()).calls.find((c) => c.role === 'contractor');
     assert.equal(ringing.status, 'ringing', 'no scripted plumber answers on the Mazed leg');
+    const start = await waitUntil(() => seen.find((x) => x.msg.method === 'tools/call'), 5000, 'start_session');
+    assert.equal(start.auth, 'Bearer mk-test');
+    assert.equal(start.session, 'mz-1');
+    assert.equal(start.msg.params.name, 'start_session');
+    assert.deepEqual(start.msg.params.arguments.project_id, 'prj_plumber');
+    assert.equal(start.msg.params.arguments.to_number, '+43 660 0000201');
+    assert.match(start.msg.params.arguments.variables.case_id, /^ND-/);
+    assert.ok((await state()).timeline.some((e) => e.title === 'Mazed is dialing +43 660 0000201'));
 
     const plumber = await connect('', '/mcp/plumber');
     const { body } = await rpc('tools/list', {}, { session: plumber.session, path: '/mcp/plumber' });
@@ -231,7 +258,8 @@ test('Mazed plumber leg: the plumber agent reads the brief over /mcp/plumber and
     assert.equal(s.calls.find((c) => c.role === 'tenant').status, 'ended');
     assert.ok(s.timeline.some((e) => e.reason === 'Mazed phone call, Grok Voice briefs the plumber'));
   } finally {
-    ctx.app.config.plumberLeg = 'script';
+    Object.assign(ctx.app.config, { plumberLeg: 'script', mazedAuthKey: '' });
+    mazed.close();
   }
 });
 

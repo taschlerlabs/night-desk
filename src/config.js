@@ -35,6 +35,14 @@ export function loadConfig(overrides = {}, env = process.env) {
     ringTimeoutMs: num(env.NIGHTDESK_RING_TIMEOUT_MS, 60000),
     // script: our page and the scripted plumber. mazed: a Mazed agent phones the plumber and reports over /mcp/plumber.
     plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
+    // Mazed's own MCP server, used to place the plumber call when plumberLeg is mazed and a key is set.
+    mazedMcpUrl: env.MAZED_MCP_URL || 'https://mcp.mazed.ai/mcp',
+    mazedAuthKey: env.MAZED_AUTH_KEY || '',
+    mazedStartTool: env.MAZED_START_TOOL || 'start_session',
+    mazedStartArgs: env.MAZED_START_ARGS || '',
+    mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
+    mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
+    mazedFromNumber: env.MAZED_FROM_NUMBER || '',
     // Safety net: planned steps the agent did not trigger run this long after the case opened.
     autopilotMs: num(env.NIGHTDESK_AUTOPILOT_MS, mock ? 0 : 30000),
     maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),

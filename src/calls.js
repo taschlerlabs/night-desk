@@ -6,7 +6,7 @@ import { contractorLines } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
 
 // The phone legs: the tenant's call in, and the agent's call out to the contractor.
-export function createCallManager({ config, store, directory, orchestrator }) {
+export function createCallManager({ config, store, directory, orchestrator, dialer }) {
   const sessions = new Map(); // callId -> RealtimeSession
   const phones = new Map(); // callId -> phone page WebSocket
   const timers = new Map();
@@ -192,6 +192,7 @@ export function createCallManager({ config, store, directory, orchestrator }) {
         setStatus(call, 'missed');
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
+      if (viaMazed && dialer?.enabled) dialer.dial({ caseRecord: store.getCase(caseId), contractor });
       return call;
     },
 

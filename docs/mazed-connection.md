@@ -114,6 +114,8 @@ Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
 
 Tools: `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
 
+Who dials: our backend, through Mazed's own MCP server (`MAZED_MCP_URL`, default `https://mcp.mazed.ai/mcp`) with `MAZED_AUTH_KEY` (Developers › Agent integrations › New connection › Auth key). On `call_contractor` it calls `start_session` (`MAZED_START_TOOL`) and fills the arguments from the tool's input schema: project from `MAZED_PLUMBER_PROJECT`, agent from `MAZED_PLUMBER_AGENT`, caller number from `MAZED_FROM_NUMBER`, the plumber's number from `LIVE_PLUMBER_PHONE`, and `case_id` plus a short brief in an object field such as `variables`. Once the exact argument shape is known, set it in `MAZED_START_ARGS` (JSON, with `{to}`, `{case_id}` and `{brief}` filled in). The board shows "Mazed is dialing …", or "Mazed could not place the plumber call" with the reason, and then waits 3 minutes for a call started in the Mazed console instead.
+
 The webhook ends a live plumber call before the tenant's, because in the demo the plumber hangs up first.
 
 Plumber agent instructions:

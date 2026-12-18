@@ -9,6 +9,7 @@ import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
 import { createMcpServer } from './mcp.js';
 import { createMazedWebhook } from './mazed-webhook.js';
+import { createMazedDialer } from './mazed-dialer.js';
 import { createFakeRealtime } from './mock/fake-realtime.js';
 import { SCRIPTS, scenarioNames } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
@@ -28,7 +29,7 @@ export function createApp(config) {
   const directory = loadDemoData(config);
   const store = createStore({ snapshotPath: config.snapshotPath });
   const orchestrator = createOrchestrator({ config, store, directory });
-  const calls = createCallManager({ config, store, directory, orchestrator });
+  const calls = createCallManager({ config, store, directory, orchestrator, dialer: createMazedDialer({ config, store }) });
   orchestrator.attachCalls(calls);
   const events = createEventStream(store);
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
