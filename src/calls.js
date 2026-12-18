@@ -129,7 +129,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
 
     startTenantCall({ from, mode = 'audio', scenario, language = 'en' }) {
       const call = newCall({ role: 'tenant', status: 'connecting', from: from || config.liveTenantPhone, scenario, language });
-      store.log({ kind: 'call', title: `Incoming call from ${call.from}`, reason: mode === 'text' ? 'Scripted demo call' : 'After-hours line', callId: call.id });
+      store.log({ kind: 'call', title: 'Incoming call', detail: call.from, reason: mode === 'text' ? 'Scripted demo call' : 'After-hours line', callId: call.id });
       // An audio call starts its voice session when the phone page connects with its sample rate.
       if (mode === 'text') startSession(call, { mode: 'text' });
       return call;

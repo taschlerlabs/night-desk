@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { demoNow } from './rules.js';
+import { maskPhones } from './privacy.js';
 
 const empty = () => ({ counters: {}, cases: [], calls: [], timeline: [] });
 
@@ -75,28 +76,36 @@ export function createStore({ snapshotPath }) {
 }
 
 // Server-sent events: the full state on connect and after every change, at most one frame per 40 ms.
+// Each client is full or masked from the moment it connects: public readers never get a phone number.
 export function createEventStream(store) {
-  const clients = new Set();
+  const clients = new Map();
   let pending = null;
+
+  const frames = () => {
+    const full = JSON.stringify(store.state);
+    return { full: `event: state\ndata: ${full}\n\n`, masked: `event: state\ndata: ${maskPhones(full)}\n\n` };
+  };
 
   store.subscribe(() => {
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
-      const frame = `event: state\ndata: ${JSON.stringify(store.state)}\n\n`;
-      for (const res of clients) res.write(frame);
+      if (!clients.size) return;
+      const frame = frames();
+      for (const [res, masked] of clients) res.write(masked ? frame.masked : frame.full);
     }, 40);
   });
 
-  return function handle(req, res) {
+  return function handle(req, res, { masked = true } = {}) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    res.write(`retry: 1500\nevent: state\ndata: ${JSON.stringify(store.state)}\n\n`);
-    clients.add(res);
+    const frame = frames();
+    res.write(`retry: 1500\n${masked ? frame.masked : frame.full}`);
+    clients.set(res, masked);
     // A named event every 2 s lets the page notice a proxy that holds the stream back, and switch to polling.
     const heartbeat = setInterval(() => res.write('event: ping\ndata: {}\n\n'), 2000);
     req.on('close', () => {

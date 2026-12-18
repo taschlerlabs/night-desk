@@ -92,7 +92,7 @@ export function createMazedDialer({ config, store }) {
           // Queued before the board update: a log error must not ask the operator to dial again.
           Object.assign(action, { mazedDial: 'queued', mazedCallId: callId });
           try {
-            store.log({ kind: 'call', caseId: caseRecord.id, title: `Mazed is dialing ${contractor.phone}`, reason: 'Mazed phone call, the plumber agent briefs the plumber' });
+            store.log({ kind: 'call', caseId: caseRecord.id, title: 'Mazed is dialing the plumber', detail: contractor.phone, reason: 'Mazed phone call, the plumber agent briefs the plumber' });
           } catch {
             // The call is already placed.
           }

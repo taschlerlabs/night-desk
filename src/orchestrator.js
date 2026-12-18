@@ -543,7 +543,7 @@ export function createOrchestrator({ config, store, directory }) {
     const at = demoNow().toISOString();
     const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', externalId: externalId || null, from: phone, startedAt: at, endedAt: at, transcript: transcript ? [{ role: 'caller', text: transcript, at }] : [], tools: [] };
     store.state.calls.push(call);
-    store.log({ kind: 'call', title: `Call report from a voice platform: ${phone}`, reason: 'Webhook /api/intake', callId: call.id });
+    store.log({ kind: 'call', title: 'Call report from a voice platform', detail: phone, reason: 'Webhook /api/intake', callId: call.id });
     const who = lookupTenant({ phone }, { callId: call.id });
     const result = await createCase({ description: summary || transcript || '', caller_language: language }, { callId: call.id });
     const caseRecord = store.getCase(result.case_id);

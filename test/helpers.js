@@ -20,11 +20,12 @@ export async function get(base, path) {
 }
 
 // Reads the server-sent event stream and keeps every state frame.
-export function collectEvents(base) {
+export function collectEvents(base, { headers = {}, path = '/api/events' } = {}) {
   const frames = [];
+  const raw = [];
   const controller = new AbortController();
   const done = (async () => {
-    const res = await fetch(`${base}/api/events`, { signal: controller.signal });
+    const res = await fetch(`${base}${path}`, { signal: controller.signal, headers });
     const decoder = new TextDecoder();
     let buffer = '';
     for await (const chunk of res.body) {
@@ -34,12 +35,16 @@ export function collectEvents(base) {
         const frame = buffer.slice(0, index);
         buffer = buffer.slice(index + 2);
         const data = frame.split('\n').find((l) => l.startsWith('data: '));
-        if (frame.includes('event: state') && data) frames.push(JSON.parse(data.slice(6)));
+        if (frame.includes('event: state') && data) {
+          raw.push(data.slice(6));
+          frames.push(JSON.parse(data.slice(6)));
+        }
       }
     }
   })().catch(() => {});
   return {
     frames,
+    raw,
     latest: () => frames.at(-1),
     stop: () => {
       controller.abort();

@@ -83,7 +83,7 @@ test('call_contractor asks Mazed once to dial the plumber, with exactly agent_id
   const { base } = await app(mazed.url, { autopilotMs: 200 });
   const tenant = await openCase(base);
 
-  await waitUntil(async () => (await state(base)).timeline.some((e) => e.title === 'Mazed is dialing +43 660 0000201'), 5000, 'the dialing entry');
+  await waitUntil(async () => (await state(base)).timeline.some((e) => e.title === 'Mazed is dialing the plumber'), 5000, 'the dialing entry');
   assert.equal(mazed.seen.length, 1);
   const [request] = mazed.seen;
   assert.equal(request.method, 'POST');
@@ -93,7 +93,7 @@ test('call_contractor asks Mazed once to dial the plumber, with exactly agent_id
   assert.deepEqual(request.body, { agent_id: 'prj_plumber', to: '+436600000201' });
 
   let s = await state(base);
-  const entry = s.timeline.find((e) => e.title === 'Mazed is dialing +43 660 0000201');
+  const entry = s.timeline.find((e) => e.title === 'Mazed is dialing the plumber');
   assert.equal(entry.reason, 'Mazed phone call, the plumber agent briefs the plumber');
   const action = byKind(s.cases[0], 'call_contractor');
   assert.equal(action.mazedCallId, 'call_123');
@@ -125,7 +125,7 @@ test('the dialer itself never posts twice for the same case, also while the firs
   assert.equal(mazed.seen[0].path, '/v1/calls');
   assert.deepEqual(mazed.seen[0].body, { agent_id: 'agt_plumber', to: '+436600000201' });
   assert.equal(caseRecord.actions[0].mazedCallId, 'call_9');
-  assert.deepEqual(log.map((e) => e.title), ['Mazed is dialing +43 660 0000201']);
+  assert.deepEqual(log.map((e) => e.title), ['Mazed is dialing the plumber']);
 });
 
 test('Mazed refusing the call shows the operator hint and the case keeps waiting', async () => {

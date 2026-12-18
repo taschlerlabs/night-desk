@@ -122,7 +122,7 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
   assert.equal(mazedCall.status, 'live');
   assert.equal(mazedCall.caseId, opened.case_id);
   assert.deepEqual(mazedCall.tools.map((t) => t.name).slice(0, 3), ['lookup_tenant', 'create_case', 'create_case']);
-  assert.ok(s.timeline.some((e) => e.title === 'Incoming Mazed call from +43 660 0000007'));
+  assert.ok(s.timeline.some((e) => e.title === 'Incoming Mazed call' && e.detail === '+43 660 0000007'));
 
   // Approving both drafts closes the case, as in the scripted demo
   await tool(session, 'draft_owner_email');

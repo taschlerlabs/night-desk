@@ -5,6 +5,7 @@ import { ROOT } from './config.js';
 import { loadDemoData } from './data.js';
 import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
+import { maskPhones } from './privacy.js';
 import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
 import { createMcpServer } from './mcp.js';
@@ -101,6 +102,8 @@ export function createApp(config) {
   const READ_ONLY = new Set(['/api/state', '/api/events', '/api/health', '/api/clock', '/api/scenarios']);
   const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'];
   const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
+  // Phone numbers in full only for the presenting laptop and readers with the key. Without a key set, the public gets the masked copy.
+  const fullReader = (url, req) => local(req) || (Boolean(config.accessKey) && authorized(url, req));
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -114,7 +117,8 @@ export function createApp(config) {
       if (url.pathname.startsWith('/api/')) {
         const readOnly = req.method === 'GET' && READ_ONLY.has(url.pathname);
         if (!readOnly && !mayChange(url, req)) return send(res, 401, { error: 'Missing or wrong key' });
-        if (req.method === 'GET' && url.pathname === '/api/events') return events(req, res);
+        if (req.method === 'GET' && url.pathname === '/api/events') return events(req, res, { masked: !fullReader(url, req) });
+        if (req.method === 'GET' && url.pathname === '/api/state' && !fullReader(url, req)) return sendJson(res, 200, maskPhones(JSON.stringify(store.state)));
         // Mazed webhook: the raw body is kept before anything reads it.
         if (req.method === 'POST' && url.pathname === '/api/mazed/webhook') return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
         const route = routes.find(([method, pattern]) => method === req.method && pattern.test(url.pathname));
@@ -184,8 +188,12 @@ function logMcpTiming(req, res, pathname) {
 }
 
 export function send(res, status, body) {
+  sendJson(res, status, JSON.stringify(body ?? {}));
+}
+
+function sendJson(res, status, json) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body ?? {}));
+  res.end(json);
 }
 
 export async function readBody(req) {

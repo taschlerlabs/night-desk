@@ -88,7 +88,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   function newCall(sessionId, phone) {
     const call = { id: store.nextId('C'), role: 'tenant', status: 'live', channel: 'mazed', mcpSession: sessionId, from: phone || null, startedAt: demoNow().toISOString(), endedAt: null, transcript: [], tools: [], lastToolAt: Date.now() };
     store.state.calls.push(call);
-    store.log({ kind: 'call', title: `Incoming Mazed call${call.from ? ` from ${call.from}` : ''}`, reason: `${config.tenantModel} on Mazed, tools over MCP`, callId: call.id });
+    store.log({ kind: 'call', title: 'Incoming Mazed call', detail: call.from || undefined, reason: `${config.tenantModel} on Mazed, tools over MCP`, callId: call.id });
     return call;
   }
 
