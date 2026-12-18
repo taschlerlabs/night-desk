@@ -77,7 +77,7 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 - **Owner limits are respected.** Costs above the owner's limit in the building file go to the owner as a draft, never as a decision.
 - **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
-- **The board is public, changes are not.** Anyone with the link can watch the dashboard. Every call, approval and reset needs the access key, except on the presenting laptop itself.
+- **The board is public, changes are not.** Anyone with the link can watch the dashboard, with phone numbers masked. Every call, approval and reset needs the access key, except on the presenting laptop itself, and a page from another site can't use that exemption. The live board takes at most 200 viewers at once.
 - **Real calls are rationed.** Only the team's own plumber phone is ever dialed, at most once every 3 minutes and 6 times per server run.
 - **The demo sends nothing real.** Texts and emails appear on the dashboard instead of going out. An approved draft is marked approved, not sent.
 
@@ -131,13 +131,18 @@ For the live setup, copy `.env.example` to `.env`, set `NIGHTDESK_KEY` and expos
 
 ## Tests
 
-`npm test` runs 37 tests in about 30 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber leg through Mazed, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order, and the lockout cost warning, the refused scam call and the next-day ticket each have their own test.
+`npm test` runs 83 tests in under 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
 
 ## What we built today
 
 Night Desk was built at the Grok Build Hackathon Vienna on 18 December 2026, from the first commit at 12:04. The plan, the agent prompts and the invented demo data were prepared before 12:00. The code was written today, one small step at a time, each tested and committed on its own, so the history shows the day step by step.
 
-The repository is set up for Grok Build: `AGENTS.md` holds the rules, `PLAYBOOK.md` the plan and prompts, and `TASKS.md` the board. Grok Build reviewed, tested and committed the plumber dialer in 7802c33, and added its own guard against dialing without an agent or a valid number, a filter that keeps the API key out of errors on the board, and two tests.
+The repository is set up for Grok Build: `AGENTS.md` holds the rules, `PLAYBOOK.md` the plan and prompts, and `TASKS.md` the board. Grok Build reviewed, tested and committed four steps, each with the full test suite:
+
+- `7802c33`, the plumber dialer: it added a guard against dialing without an agent or a valid number, a filter that keeps the API key out of errors on the board, and two tests.
+- `9074106`, the dial limits: it made a bad, negative or unreadable limit keep the safe default instead of turning the limit off.
+- `1d29bf6`, masked phone numbers on the public board: committed as written.
+- `94b2dfb`, server hardening: it added IPv6 localhost as this machine, a safe fallback for a bad viewer cap, and error handling so a dropped live stream can't crash the server.
 
 ## Team
 
