@@ -9,8 +9,8 @@ The shared board for both laptops and every agent on them. Rules in `AGENTS.md`,
 | P1 | 12:00 | Skeleton and live dashboard | Nikolas | done | bccc798 |
 | P2 | 12:45 | Grok triage and drafts | Nikolas | done (building rules, Grok when a key is set) | 2235505 |
 | P3 | 13:00 | Voice relay and tenant phone page | Nikolas | done (phone page serves `/phone` and `/plumber`) | 96ce40f |
-| M1 | 12:00 | Plumber phone page `/plumber` (page only, from 12:00 in his own worktree) | Matthias | open. Note from Nikolas 12:25: `public/phone.html` + `public/phone.js` now serve `/plumber` (ringing, Answer, transcript). Restyle or extend those files, they are yours after 12:45 | |
-| M2 | 13:30 | Dashboard styling: large type, light theme with dark on the T key, one accent color, newest step animates in (`AGENTS.md`, Stack and style) | Matthias | open | |
+| M1 | 12:00 | Plumber phone page `/plumber` | Matthias | dropped 12:20: the plumber call runs as a real Mazed phone call, the scripted `/plumber` page stays as fallback | |
+| M2 | 13:30 | Dashboard visual finish against the template look, only `public/style.css` | design chat | taken over by the design chat 12:30. Note from core: new markup uses existing classes only (`.badge` for the orange plumber hint, `.line.system-note` for the Mazed room line) | |
 | C1 | 13:30 | Checkpoint 13:30: P1 to P3 pass, tunnel up | both | open | |
 | P4 | 13:45 | Tools in the call | Nikolas | done | 96ce40f |
 | P5 | 14:30 | Orchestrator and texts | Nikolas | done with P2 | 2235505 |

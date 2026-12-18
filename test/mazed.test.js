@@ -192,7 +192,8 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   const odd = await fetch(`${ctx.base}/api/mazed/webhook?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'not json at all' });
   assert.equal(odd.status, 200);
   assert.equal((await odd.json()).call_id, null, 'no live call, nothing ended');
-  assert.equal((await post(ctx.base, '/api/mazed/webhook', { type: 'session.completed' })).status, 401);
+  const remote = await fetch(`${ctx.base}/api/mazed/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' }, body: '{"type":"session.completed"}' });
+  assert.equal(remote.status, 401, 'the webhook needs the key from outside');
   assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
 });
 
@@ -268,4 +269,54 @@ test('the plumber endpoint without a waiting emergency says so', async () => {
   const { body } = await rpc('tools/call', { name: 'get_case_brief', arguments: {} }, { session: plumber.session, path: '/mcp/plumber' });
   assert.equal(body.result.isError, true);
   assert.match(body.result.content[0].text, /No emergency is waiting/);
+});
+
+test('create_case starts with say_to_caller, and a polling agent is told to wait', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', { description: PIPE });
+  assert.equal(Object.keys(opened)[0], 'say_to_caller');
+  assert.match(opened.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/);
+  const first = await tool(session, 'check_case_status');
+  assert.equal(first.advice, undefined);
+  const again = await tool(session, 'check_case_status');
+  assert.match(again.advice, /No news yet/);
+});
+
+test('the case closes in any order: drafts approved before the call ends, summary written after', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', { description: PIPE });
+  await tool(session, 'call_contractor', { trade: 'plumber' });
+  await tool(session, 'notify_neighbor');
+  await tool(session, 'draft_owner_email');
+  await tool(session, 'draft_insurance_report');
+  await waitUntil(async () => (await tool(session, 'check_case_status')).arrival, 30000, 'arrival');
+  let c = (await state()).cases[0];
+  for (const kind of ['owner_email', 'insurance_report']) await post(ctx.base, `/api/cases/${opened.case_id}/actions/${byKind(c, kind).id}/approve?key=${KEY}`);
+  c = (await state()).cases[0];
+  assert.equal(c.status, 'open', 'the morning summary is still missing');
+  await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { type: 'session.completed' });
+  const s = await state();
+  assert.equal(s.cases[0].status, 'closed');
+  assert.equal(s.timeline.filter((e) => e.title === 'Case closed').length, 1);
+});
+
+test('Mazed plumber leg without a Mazed key: an orange hint asks for the console button, the case keeps waiting', async () => {
+  ctx.app.config.plumberLeg = 'mazed';
+  try {
+    const { session } = await connect();
+    await tool(session, 'lookup_tenant', {});
+    await tool(session, 'create_case', { description: PIPE });
+    await tool(session, 'call_contractor', { trade: 'plumber' });
+    let c = (await state()).cases[0];
+    assert.equal(byKind(c, 'call_contractor').hint, 'Start the plumber call in Mazed');
+    assert.ok((await state()).timeline.some((e) => e.title === 'Start the plumber call in Mazed'));
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    c = (await state()).cases[0];
+    assert.equal(byKind(c, 'call_contractor').hint, undefined, 'the hint goes once the plumber agent picks up');
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
 });

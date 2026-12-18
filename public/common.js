@@ -5,6 +5,7 @@ if (params.get('key')) localStorage.setItem('nightdesk-key', params.get('key'));
 const key = localStorage.getItem('nightdesk-key') || '';
 
 export const query = params;
+export const hasKey = Boolean(key);
 
 export function withKey(path) {
   if (!key) return path;

@@ -35,7 +35,7 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     const finished = type ? FINISHED.test(type) : Boolean(transcript.length) || !body;
 
     if (!finished) {
-      store.log({ kind: 'call', title: `Mazed event: ${type || 'unknown'}`, reason: 'Webhook /api/mazed/webhook' });
+      store.log({ kind: 'call', title: `Mazed event: ${type || 'unknown'}`, reason: 'Event from Mazed' });
       return { ok: true, event: type || null, finished: false };
     }
 
@@ -49,7 +49,7 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
       kind: 'call',
       title: 'Mazed call finished',
       detail: [Number.isFinite(seconds) && seconds > 0 ? `${Math.round(seconds)} s` : null, transcript.length ? `${transcript.length} transcript lines` : null].filter(Boolean).join(', ') || null,
-      reason: `Webhook ${type || 'without event type'}`,
+      reason: 'Call ended in Mazed',
       callId: call?.id,
       caseId: call?.caseId,
     });

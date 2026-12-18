@@ -16,7 +16,7 @@ export function createMazedDialer({ config, store }) {
         ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(10000),
     });
     sessionId = res.headers.get('mcp-session-id') || sessionId;
     const text = await res.text();
@@ -78,9 +78,16 @@ export function createMazedDialer({ config, store }) {
         store.log({ kind: 'call', caseId: caseRecord.id, title: `Mazed is dialing ${contractor.phone}`, reason: `${tool.name} on Mazed, the plumber agent briefs the plumber` });
         return { ok: true };
       } catch (error) {
-        store.log({ kind: 'warn', caseId: caseRecord.id, title: 'Mazed could not place the plumber call', detail: error.message, reason: 'Start it from the Mazed console, the board waits for it' });
+        operatorHint(store, caseRecord, error.message);
         return { ok: false, error: error.message };
       }
     },
   };
+}
+
+// The fallback: an orange hint on the plumber action until the Mazed plumber agent picks the call up.
+export function operatorHint(store, caseRecord, reason) {
+  const action = caseRecord?.actions.find((a) => a.kind === 'call_contractor');
+  if (action) action.hint = 'Start the plumber call in Mazed';
+  store.log({ kind: 'warn', caseId: caseRecord?.id, title: 'Start the plumber call in Mazed', detail: reason, reason: 'Mazed did not place the call, press "Start outbound session" in the Mazed console' });
 }

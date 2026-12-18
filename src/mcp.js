@@ -12,7 +12,7 @@ const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // A platform call cannot get the plumber's arrival time pushed into it, so the agent asks for it.
 const STATUS_TOOL = {
   name: 'check_case_status',
-  description: 'Get the current state of the case: arrival time of the contractor once confirmed, and which steps are done. Call it a minute after call_contractor, and whenever the caller asks when help arrives.',
+  description: 'Get the arrival time of the contractor and the state of each step. Check only when the caller asks when help arrives, or once after the plumber confirms.',
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
@@ -20,7 +20,7 @@ export function mcpTools() {
   return [
     ...TENANT_TOOLS.map((tool) => ({
       name: tool.name,
-      description: tool.name === 'call_contractor' ? 'Phone the contractor named in the case result now. Call check_case_status a minute later to get the arrival time.' : tool.description,
+      description: tool.name === 'call_contractor' ? 'Phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.' : tool.description,
       inputSchema: tool.parameters,
     })),
     STATUS_TOOL,
@@ -142,7 +142,14 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
-    if (name === STATUS_TOOL.name) return caseStatus(call);
+    if (name === STATUS_TOOL.name) {
+      // An agent that polls in a loop is told to wait, instead of getting the same answer forty times.
+      const status = caseStatus(call);
+      const same = JSON.stringify(status) === call.lastStatus && Date.now() - (call.lastStatusAt || 0) < 20000;
+      call.lastStatus = JSON.stringify(status);
+      if (!same) call.lastStatusAt = Date.now();
+      return same ? { ...status, advice: 'No news yet. Tell the caller you will let them know as soon as the plumber confirms, then wait.' } : status;
+    }
     // The same code path as the voice relay and POST /api/tools/:name.
     return orchestrator.runTool(name, args, { callId: call.id, phone: call.from });
   }

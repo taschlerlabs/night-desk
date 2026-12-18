@@ -53,7 +53,7 @@ export function createApp(config) {
   }
 
   const routes = [
-    ['GET', /^\/api\/health$/, () => ({ ok: true, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
+    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
@@ -96,6 +96,12 @@ export function createApp(config) {
     return url.searchParams.get('key') === config.accessKey || req.headers['x-nightdesk-key'] === config.accessKey;
   }
 
+  // The board is public and read-only: judges can watch it from the submission link. Everything that changes
+  // state needs the key, except on the presenting laptop itself (a loopback request with no proxy in front).
+  const READ_ONLY = new Set(['/api/state', '/api/events', '/api/health', '/api/clock', '/api/scenarios']);
+  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'];
+  const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
@@ -105,7 +111,8 @@ export function createApp(config) {
         return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
       if (url.pathname.startsWith('/api/')) {
-        if (!authorized(url, req)) return send(res, 401, { error: 'Missing or wrong key' });
+        const readOnly = req.method === 'GET' && READ_ONLY.has(url.pathname);
+        if (!readOnly && !mayChange(url, req)) return send(res, 401, { error: 'Missing or wrong key' });
         if (req.method === 'GET' && url.pathname === '/api/events') return events(req, res);
         // Mazed webhook: the raw body is kept before anything reads it.
         if (req.method === 'POST' && url.pathname === '/api/mazed/webhook') return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
@@ -126,7 +133,7 @@ export function createApp(config) {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/mock-realtime' && fake) return fake.handleUpgrade(req, socket, head);
     const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
-    if (match && authorized(url, req)) {
+    if (match && mayChange(url, req)) {
       return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0 }));
     }
     socket.destroy();

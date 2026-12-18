@@ -1,4 +1,4 @@
-import { api, esc, onState, time } from './common.js';
+import { api, esc, hasKey, onState, time } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const seenEntries = new Set();
@@ -9,6 +9,8 @@ const fullMessages = new Set();
 let firstRender = true;
 let manager = 'The manager';
 let wasClosed = false;
+// Judges watch the public board read-only. Buttons show on the presenting laptop, or with the key in the URL.
+let canControl = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || hasKey;
 
 const STATE_LABEL = { planned: 'Planned', running: 'Running', waiting_approval: 'Approve?', done: 'Done', failed: 'Failed' };
 const ROLE_LABEL = { caller: 'Tenant', agent: 'Night Desk', contractor: 'Contractor', system: 'System' };
@@ -63,7 +65,8 @@ function renderCase(c, state) {
   if (c.eta) eta = `<div class="eta">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}<small>${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
   else if (contractorCall?.state === 'running') {
     const ringing = contractorCall.detail === 'Ringing';
-    eta = `<div class="eta calling"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}</small></div>`;
+    const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
+    eta = `<div class="eta calling"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}${hint}</small></div>`;
   }
   const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
   const closed =
@@ -96,13 +99,13 @@ function renderAction(c, a) {
     ? `<details data-key="${esc(key)}" ${open ? 'open' : ''}><summary>${a.message.subject ? esc(a.message.subject) : 'Text message'}</summary>
         <div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" ${preview ? 'title="Click to read all"' : ''}>${esc(a.message.body)}</div></details>`
     : '';
-  const approve = waiting ? `<button data-approve="${esc(c.id)}/${esc(a.id)}">Approve</button>` : '';
+  const approve = waiting && canControl ? `<button data-approve="${esc(c.id)}/${esc(a.id)}">Approve</button>` : '';
   const steps = `<details data-key="${esc(key)}" ${detailsOpen.get(key) ? 'open' : ''}><summary>Steps read to the caller</summary><div class="message">${esc(a.detail)}</div></details>`;
   return `<li class="action ${esc(a.state)}">
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
     <span class="label">${esc(a.label)}</span>
     ${approve}
-    <span class="why">${esc(a.reason)}${a.by ? ` · by ${esc(a.by)}` : ''}</span>
+    <span class="why">${esc(a.reason)}${a.by ? ` · by ${esc(a.by)}` : ''}${a.hint && a.state === 'running' ? ` <span class="badge">${esc(a.hint)}</span>` : ''}</span>
     ${a.detail && a.kind !== 'safety_steps' ? `<span class="detail">${esc(a.detail)}</span>` : ''}
     ${a.kind === 'safety_steps' ? steps : message}
   </li>`;
@@ -158,15 +161,16 @@ function renderCalls(calls, names, c) {
       const status = call.status === 'ringing' ? '<span class="ringing">Ringing</span>' : `<span class="badge outline">${esc(CALL_STATUS[call.status] || call.status)}</span>`;
       const spoken = call.transcript.filter((l) => l.role !== 'system');
       // Repeats in a row (an agent polling for the arrival time) show once.
+      const room = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length ? [{ role: 'system-note', text: 'Video call in the Mazed room night-desk, Grok Voice speaks with the caller', tool: true, speaker: 'Mazed' }] : [];
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
-      const lines = [...spoken, ...steps]
+      const lines = [...spoken, ...room, ...steps]
         .map((l, i) => {
           const id = `${call.id}-${i}`;
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
           const speaker =
             l.role === 'contractor' && names[call.contractorId] ? names[call.contractorId] : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
-          return `<p class="line ${esc(l.role)} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.tool ? 'Night Desk · tool' : speaker)}</span>${esc(l.text)}</p>`;
+          return `<p class="line ${esc(l.role)} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
         })
         .join('');
       return `<div class="callbox ${call.status === 'live' ? 'live' : ''}"><h3>${who}${status}</h3>${lines}</div>`;
@@ -252,6 +256,8 @@ async function init() {
   $('mode').textContent = health.voiceLabel || (health.mode === 'mock' ? 'Mock mode' : 'Live · Grok Voice');
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
+  if (!health.locked) canControl = true;
+  for (const id of ['scenario', 'run', 'reset']) $(id).classList.toggle('hidden', !canControl);
   const scenarios = await api('/api/scenarios').catch(() => []);
   $('scenario').innerHTML = scenarios.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
   onState((state) => {

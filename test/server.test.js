@@ -41,13 +41,21 @@ test('pages are served, under their short paths too', async () => {
   assert.equal((await fetch(`${ctx.base}/../package.json`)).status, 404);
 });
 
-test('access key protects the API when set', async () => {
+test('with a key: the board is public and read-only, every change needs the key, except on the laptop itself', async () => {
   const locked = await startApp({ mock: true, accessKey: 'secret123' });
+  const remote = { 'cf-connecting-ip': '203.0.113.7' }; // what a request through the tunnel carries
+  const postAs = (path, headers = {}) => fetch(`${locked.base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' });
   try {
-    assert.equal((await fetch(`${locked.base}/api/state`)).status, 401);
-    assert.equal((await fetch(`${locked.base}/api/state?key=secret123`)).status, 200);
-    assert.equal((await fetch(`${locked.base}/api/state`, { headers: { 'x-nightdesk-key': 'secret123' } })).status, 200);
-    assert.equal((await fetch(`${locked.base}/`)).status, 200, 'pages stay public, the API is locked');
+    for (const path of ['/api/state', '/api/health', '/api/clock', '/api/scenarios', '/']) assert.equal((await fetch(`${locked.base}${path}`, { headers: remote })).status, 200, path);
+    assert.equal((await fetch(`${locked.base}/api/health`, { headers: remote }).then((r) => r.json())).locked, true);
+    for (const path of ['/api/reset', '/api/demo/run', '/api/tools/lookup_tenant', '/api/mazed/webhook', '/api/cases/ND-1/actions/A1/approve']) {
+      assert.equal((await postAs(path, remote)).status, 401, `${path} refused without the key`);
+    }
+    assert.equal((await postAs('/mcp', remote)).status, 401);
+    assert.equal((await postAs('/mcp')).status, 401, 'MCP always needs the key');
+    assert.equal((await postAs('/api/reset?key=secret123', remote)).status, 200);
+    assert.equal((await postAs('/api/reset', { ...remote, 'x-nightdesk-key': 'secret123' })).status, 200);
+    assert.equal((await postAs('/api/reset')).status, 200, 'the presenting laptop needs no key');
   } finally {
     await locked.app.close();
   }

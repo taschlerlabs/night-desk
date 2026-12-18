@@ -4,6 +4,7 @@ import { tenantInstructions, TENANT_GREETING, contractorInstructions, CONTRACTOR
 import { demoNow, isOfficeOpen, rulesNow, shortName } from './rules.js';
 import { contractorLines } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
+import { operatorHint } from './mazed-dialer.js';
 
 // The phone legs: the tenant's call in, and the agent's call out to the contractor.
 export function createCallManager({ config, store, directory, orchestrator, dialer }) {
@@ -193,6 +194,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
       if (viaMazed && dialer?.enabled) dialer.dial({ caseRecord: store.getCase(caseId), contractor });
+      else if (viaMazed) operatorHint(store, store.getCase(caseId), 'No Mazed auth key is set');
       return call;
     },
 

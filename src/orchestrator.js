@@ -20,8 +20,18 @@ export function createOrchestrator({ config, store, directory }) {
 
   function setAction(caseRecord, action, state, fields = {}) {
     Object.assign(action, fields, { state, updatedAt: demoNow().toISOString() });
+    if (['done', 'failed'].includes(state)) closeIfDone(caseRecord);
     store.changed();
     return action;
+  }
+
+  // A case with drafts closes once the manager approved them and every other step is done, in whatever order.
+  function closeIfDone(caseRecord) {
+    if (!caseRecord || caseRecord.status === 'closed') return;
+    if (!caseRecord.actions.some((a) => a.needsApproval)) return;
+    if (!caseRecord.actions.every((a) => ['done', 'failed'].includes(a.state))) return;
+    caseRecord.status = 'closed';
+    log(caseRecord, { kind: 'closed', title: 'Case closed', reason: 'Every step done, the manager approved the drafts' });
   }
 
   // ---- Tools for the tenant call ------------------------------------------------------------
@@ -170,6 +180,8 @@ export function createOrchestrator({ config, store, directory }) {
   function agentView(caseRecord) {
     const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'manager_summary'];
     return {
+      // Spoken first: the voice model reads this out word for word, so the caller hears the steps from the building file.
+      say_to_caller: caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
       case_id: caseRecord.id,
       category: caseRecord.category,
       emergency: caseRecord.emergency,
@@ -196,7 +208,7 @@ export function createOrchestrator({ config, store, directory }) {
     return {
       status: 'calling',
       contractor: caseRecord.contractor.company,
-      message: `Calling ${caseRecord.contractor.company} now. The arrival time comes back as a system message, and the caller gets it by text.`,
+      message: `Calling ${caseRecord.contractor.company} now. The caller gets a text with the arrival time as soon as they confirm.`,
     };
   }
 
@@ -390,8 +402,9 @@ export function createOrchestrator({ config, store, directory }) {
   function onContractorAnswered(call) {
     const caseRecord = store.getCase(call.caseId);
     const action = actionOf(caseRecord, 'call_contractor');
+    if (action) delete action.hint;
     if (action?.state === 'running') setAction(caseRecord, action, 'running', { detail: `On the phone with ${caseRecord.contractor.company}` });
-    log(caseRecord, { kind: 'call', title: `${caseRecord.contractor.company} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Scripted answer in the demo', callId: call.id });
+    log(caseRecord, { kind: 'call', title: `${caseRecord.contractor.company} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the plumber line', callId: call.id });
   }
 
   function onContractorMissed(call) {
@@ -405,12 +418,11 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = store.getCase(caseId);
     const action = caseRecord?.actions.find((a) => a.id === actionId);
     if (!action || action.state !== 'waiting_approval') return null;
-    setAction(caseRecord, action, 'done', { approvedAt: demoNow().toISOString(), detail: `Approved, sent to ${action.message.to} (simulated)` });
+    // Logged before the check, so "Approved" comes before "Case closed" on the timeline.
+    Object.assign(action, { state: 'done', approvedAt: demoNow().toISOString(), detail: `Approved, sent to ${action.message.to} (simulated)`, updatedAt: demoNow().toISOString() });
     log(caseRecord, { kind: 'approval', title: `Approved: ${action.label}`, reason: 'One click by the manager' });
-    if (caseRecord.actions.every((a) => ['done', 'failed'].includes(a.state))) {
-      caseRecord.status = 'closed';
-      log(caseRecord, { kind: 'closed', title: 'Case closed', reason: 'Every step done, the manager approved the drafts' });
-    }
+    closeIfDone(caseRecord);
+    store.changed();
     return action;
   }
 
