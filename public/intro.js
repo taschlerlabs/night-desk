@@ -4,8 +4,12 @@
   var params = new URLSearchParams(location.search);
   var present = params.get('present');
   if (present !== null) sessionStorage.setItem('nd-present', present === '0' ? '0' : '1');
+  var slide = document.getElementById('slide');
+  var hint = slide.getAttribute('title');
   var setPresenting = function (on) {
     document.body.classList.toggle('presenting', on);
+    // No hover tooltip on stage or in the recording.
+    if (on) slide.removeAttribute('title'); else slide.setAttribute('title', hint);
     sessionStorage.setItem('nd-present', on ? '1' : '0');
   };
   setPresenting(sessionStorage.getItem('nd-present') === '1');

@@ -916,7 +916,7 @@ body.intro { margin: 0; height: 100vh; overflow: hidden; }
 .slide-horizon { position: absolute; left: 0; right: 0; bottom: 15vh; height: 2px; background: var(--line-strong); transform-origin: left; animation: fill-x 1s var(--ease) both; }
 .slide-brand { position: relative; display: flex; align-items: center; gap: 0.9rem; margin-top: -12vh; font-family: var(--serif); font-size: 1.6rem; font-weight: 650; animation: rise 0.6s var(--ease) 0.2s both; }
 .slide-brand .brand-mark { width: 2.6rem; height: 2.6rem; color: var(--brand); }
-.slide-title { position: relative; margin: 2.2rem 0 0; max-width: none; font-family: var(--serif); font-size: 4.6rem; font-weight: 650; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance; animation: rise 0.7s var(--ease) 0.35s both; }
+.slide-title { position: relative; margin: 2.2rem 0 0; max-width: none; font-family: var(--serif); font-size: 4.6rem; font-weight: 650; letter-spacing: -0.025em; line-height: 1.14; text-wrap: balance; font-variant-numeric: lining-nums proportional-nums; font-kerning: normal; animation: rise 0.7s var(--ease) 0.35s both; }
 .slide-sub { position: relative; margin: 1.6rem 0 0; max-width: 36ch; font-size: 1.55rem; line-height: 1.35; color: var(--muted); font-weight: 500; text-wrap: pretty; animation: rise 0.7s var(--ease) 0.55s both; }
 .slide-fact { position: relative; display: flex; align-items: baseline; gap: 1.2rem; margin-top: 2.6rem; padding-top: 1.4rem; border-top: 1px solid var(--line); max-width: 44rem; animation: rise 0.7s var(--ease) 0.8s both; }
 .slide-number { font-family: var(--serif); font-size: 3.2rem; font-weight: 650; letter-spacing: -0.02em; color: var(--signal); font-variant-numeric: tabular-nums; }
@@ -975,3 +975,9 @@ body.intro { margin: 0; height: 100vh; overflow: hidden; }
 .entry.kind-briefing::before { border-color: var(--ok); background: var(--ok); }
 /* While the plumber call leads, the tenant's side card keeps its newest line to two lines of text. */
 #transcript .callbox.side .line .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* The headline's time: lining numerals with a hair of tracking, so 02:40 sits evenly in the serif. */
+.slide-time { letter-spacing: 0.01em; font-feature-settings: "lnum" 1, "pnum" 1, "kern" 1; }
+/* The team line as a signature: the lab in ink, the names muted beside it. */
+.slide-sign { display: inline-flex; align-items: baseline; gap: 1.1rem; }
+.slide-sign b { font-family: var(--serif); font-size: 1.3rem; font-weight: 650; letter-spacing: 0.01em; color: var(--text); }
+.slide-sign span { padding-left: 1.1rem; border-left: 1px solid var(--line-strong); }
