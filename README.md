@@ -35,7 +35,7 @@ Every hour counts. In Germany, one burst-pipe claim on a residential building co
 
 02:40 at night. The office of Danube View Property Management is closed. Nikolas Taschler in Apt 7, Margaretenstrasse 42, calls because a pipe burst in his kitchen and water is dripping into the apartment below.
 
-1. Night Desk answers in a Mazed video room, takes his name and opens a case: water damage, emergency, policy WH-2291-0042, deductible EUR 300.
+1. Night Desk answers in a Mazed video room with "Night Desk for Danube View Property Management. How can I help?", takes his name and opens a case: water damage, emergency, policy WH-2291-0042, deductible EUR 300.
 2. He turns his camera on. The agent sees the leak, says what it sees and logs it on the board as "Seen on camera".
 3. It talks him to the main water valve, "basement, door B, red wheel left of the meters", read from the building file.
 4. It phones Matthias Stadlinger of Wagner Plumbing, briefs him and writes his arrival time back into the case.
