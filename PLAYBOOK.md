@@ -1,6 +1,8 @@
 # Night Desk: build playbook for 18 Dec 2026, 12:00 to 18:00
 
-Written 18 Dec 2026 from the primary docs. Sources at the end. Event facts and rules: `status-2026-12-18.md`. Goal and demo story: `../win-plan.md`. This file replaces the voice path in `AGENTS.md` ("Mazed, otherwise Twilio"): Twilio is out, the browser phone is the default.
+Written 18 Dec 2026 from the primary docs, before the build. Sources at the end.
+
+**What was built (status 18 Dec, 13:30).** Mazed carries both calls. The tenant talks to a Mazed agent on Percept 1 in a Mazed video room, and the agent sees the caller's camera. Grok 4.5 is the reasoning model on Mazed and picks the tools. A second Mazed agent on Grok Voice 3.0 places a real phone call to the plumber. Both agents reach our backend as custom MCP servers (`/mcp`, `/mcp/plumber`). The xAI relay with browser phone pages from sections 2, 3 and 5 is built as the second path, for a setup with an xAI key. The current setup is in `README.md` and `docs/mazed-connection.md`. The sections below are the plan as written, with names and facts updated.
 
 No code exists yet. Everything below is plan, data and prompts. The repository is created at 12:00.
 
@@ -14,7 +16,20 @@ No code exists yet. Everything below is plan, data and prompts. The repository i
 
 ## 2. Architecture
 
-One Node.js service on Nikolas's Mac, three browser pages, one public HTTPS address through a Cloudflare quick tunnel.
+As built: one Node.js service on Nikolas's Mac with a public HTTPS address, Mazed in front of it.
+
+```
+ Tenant: Mazed video room, Percept 1      Plumber: real phone call, Grok Voice 3.0
+ reasoning Grok 4.5 on Mazed               placed by a second Mazed agent
+        |  MCP  /mcp                                |  MCP  /mcp/plumber
+        v                                           v
+ Night Desk backend: tools, company rules, orchestrator, store
+        |  server-sent events  /api/events
+        v
+ Dashboard (timeline, transcript, case card, actions, drafts with Approve)
+```
+
+The plan below, a relay to the Grok Voice API with browser phone pages, is built as the second path.
 
 ```
  Tenant phone (Matthias)          Plumber phone (Matthias, 2nd device)
@@ -33,7 +48,7 @@ One Node.js service on Nikolas's Mac, three browser pages, one public HTTPS addr
  |  Tool layer  POST /api/tools/:name  (same code for the voice |
  |              relay, for Mazed API calls and for curl tests)  |
  |                                                              |
- |  Orchestrator: Grok 4.7 triage and drafts                    |
+ |  Orchestrator: Grok triage, drafts from src/messages.js     |
  |     POST https://api.grok.com/v1/responses (json_schema)     |
  |                                                              |
  |  Case store in memory + data/snapshot.json                   |
@@ -54,19 +69,19 @@ Why a server relay and not the browser talking to xAI directly: the API key neve
 
 | Order | Path | Use when |
 |---|---|---|
-| 1 | **Grok Voice API through our relay, browser phones** | Default. Works with nothing but an xAI API key with credit |
-| 2 | **Mazed for the tenant call, path 1 for the plumber call** | Mazed account in hand by 11:30 and the checks below pass |
-| 3 | **Same as 1, tenant page on the laptop itself** (localhost, no tunnel) | Tunnel or phone browser fails |
+| 1 | **Mazed for both calls over MCP** (built, the demo path) | Percept 1 on the tenant call, Grok Voice 3.0 on the plumber call |
+| 2 | **Grok Voice API through our relay, browser phones** (built, second path) | With an xAI API key |
+| 3 | **Same as 2, tenant page on the laptop itself** (localhost, no tunnel) | Tunnel or phone browser fails |
 | 4 | **Text-driven call**: "Simulate call" button sends the tenant's lines as text into the same voice session, Grok still answers out loud | Microphone or room noise fails |
 | 5 | **Backup video** recorded at 16:30 | Network or API is down at judging |
 
 Not used: Twilio (trial blocks Media Streams, a real number costs money), the xAI US number (an Austrian phone calling a US number costs money on the phone tariff, and outbound has no API), Vapi or Retell (Mazed's competitors at Mazed's event).
 
-**Fork A, 11:30, Mazed or not.** Mazed carries the tenant call only if all four are true, each tested in the Mazed canvas before 12:00 with a throwaway agent: (1) we have an account with credits, (2) the agent answers a web widget or phone call from Matthias's phone in Austria, (3) an "API call" action can POST to an outside HTTPS URL and use the JSON reply in the conversation, (4) the Mazed team confirms a hybrid (Mazed inbound, Grok Voice outbound) counts for their challenge. Otherwise path 1 for everything, and Matthias builds the plumber page and the dashboard instead.
+**Fork A, Mazed or not. Decided: Mazed.** The Mazed agent reaches our tools as a custom MCP server instead of API call actions, takes the tenant call in a Mazed video room and places the plumber call from a Mazed number.
 
-**Fork B, 13:30, does the relay talk.** Done means: on the laptop, `/call` connects, you say "Hello", you hear Grok answer within about 2 seconds, and both transcripts appear on the dashboard. If not: run `/call` on localhost first (path 3) and fix the phone later. If the upstream socket itself fails (401, no credit), stop and fix credit before anything else.
+**Fork B, 13:30, does the relay talk.** Done means: on the laptop, `/call` connects, you say "Hello", you hear Grok answer within about 2 seconds, and both transcripts appear on the dashboard. If not: run `/call` on localhost first (path 3) and fix the phone later. If the upstream socket itself fails (401), stop and fix the key before anything else.
 
-**Fork C, 15:00, must-work path.** Done means three runs in a row of the main scenario: the call comes in, the agent recognizes Anna Huber and gives the valve steps from the building file, and the case card appears on the dashboard with policy WH-2291-0042. If not: cut the outbound call and the extras, spend until 16:30 only on this path.
+**Fork C, 15:00, must-work path.** Done means three runs in a row of the main scenario: the call comes in, the agent recognizes Nikolas Taschler and gives the valve steps from the building file, and the case card appears on the dashboard with policy WH-2291-0042. If not: cut the outbound call and the extras, spend until 16:30 only on this path.
 
 **Fork D, 16:30, outbound call.** The plumber call goes into the live demo only if it worked in 2 of the last 3 runs. Otherwise the demo ends at "the plumber is being called" and the dashboard shows the queued call, and the backup video shows the full run.
 
@@ -78,22 +93,22 @@ Not used: Twilio (trial blocks Media Streams, a real number costs money), the xA
 
 | Variable | Value | Notes |
 |---|---|---|
-| `XAI_API_KEY` | from console.x.ai › API Keys | Needs API credit, separate from Grok Build credit |
+| `XAI_API_KEY` | from console.x.ai › API Keys | Optional. Without it the backend runs on the company rules |
 | `XAI_BASE_URL` | `https://api.grok.com/v1` | Fallback `https://api.x.ai/v1` |
 | `XAI_REALTIME_URL` | `wss://api.grok.com/v1/realtime` | Fallback `wss://api.x.ai/v1/realtime` |
 | `XAI_VOICE_MODEL` | `grok-voice-3.0` | Pinned, `grok-voice-latest` is the alias |
-| `XAI_TEXT_MODEL` | `grok-4.7` | Triage and drafts |
+| `XAI_TEXT_MODEL` | `grok-4.7` | Triage. The drafts come from the templates in `src/messages.js` |
 | `XAI_VOICE` | `eve` | Default voice. Try `ara` and `rex` in the console playground before 12:00 and keep the best |
 | `PORT` | `3000` | |
 | `PUBLIC_URL` | the `https://….trycloudflare.com` address | Set after the tunnel starts, shown as a QR code on the dashboard |
 | `NIGHTDESK_CLOCK` | `2026-12-18T18:40:00+01:00` | Fixes "now" to the scenario time, so tests at 13:00 still count as outside office hours. Empty means real time |
-| `LIVE_TENANT_PHONE` | Matthias's number | Replaces the placeholder of the same name in demo-data |
-| `LIVE_PLUMBER_PHONE` | Matthias's second number | Replaces the placeholder of the same name in demo-data |
+| `LIVE_TENANT_PHONE` | the tenant's phone in the demo | Replaces the placeholder of the same name in demo-data |
+| `LIVE_PLUMBER_PHONE` | the phone that takes the plumber call | Replaces the placeholder of the same name in demo-data |
 | `NIGHTDESK_KEY` | a random string | Shared secret for the public tunnel: every page and API call needs `?key=<value>`, so strangers with the URL can't call the tools |
 
 Names follow `../reference-build/.env.example`, written the same night by a parallel helper, so the two never drift.
 
-Mazed needs no variable on our side: its API call action calls our public URL.
+Mazed needs `NIGHTDESK_KEY` in its MCP URLs, and the plumber call through Mazed needs `NIGHTDESK_PLUMBER=mazed` and `MAZED_AUTH_KEY`. Details in `docs/mazed-connection.md`.
 
 ## 5. Exact API calls and events
 
@@ -112,7 +127,7 @@ First message after `session.created`:
     "turn_detection": { "type": "server_vad" },
     "audio": {
       "input":  { "format": { "type": "audio/pcm", "rate": 24000 },
-                  "transcription": { "keyterms": ["Margaretenstrasse", "Apt 7", "Danube View", "Wagner Plumbing", "Anna Huber"] } },
+                  "transcription": { "keyterms": ["Margaretenstrasse", "Apt 7", "Danube View", "Wagner Plumbing", "Nikolas Taschler"] } },
       "output": { "format": { "type": "audio/pcm", "rate": 24000 } }
     },
     "tools": [ "<function tools from section 6>" ]
@@ -215,13 +230,13 @@ All tools are one function each in the tool layer and reachable as `POST /api/to
 
 | Tool | Session | Arguments | Reads from demo-data | Returns and does |
 |---|---|---|---|---|
-| `lookup_tenant` | tenant | `phone` (string), `name` (string), `address_hint` (string), all optional, at least one | `tenants[]` by phone, then name, then building address | Tenant, unit, `note`, building with `main_water_valve`, `insurance`, `owner`, allowed `contractors`. The server also runs it once at call start with `LIVE_TENANT_PHONE`, so the agent knows Anna before she speaks |
+| `lookup_tenant` | tenant | `phone` (string), `name` (string), `address_hint` (string), all optional, at least one | `tenants[]` by phone, then name, then building address | Tenant, unit, `note`, building with `main_water_valve`, `insurance`, `owner`, allowed `contractors`. The server also runs it once at call start with `LIVE_TENANT_PHONE`, so the agent knows the tenant before he speaks |
 | `create_case` | tenant | `tenant_id` (enum of tenant ids), `description` (string), `caller_reported` (array of strings), `safety_steps_given` (array of strings) | tenant and building | Case id `NB-0001`, runs the Grok 4.7 triage (5.3) in the background, returns `{case_id, category, emergency, handle_now, contractor_id}` within about 3 seconds or a "triage running" placeholder |
 | `call_contractor` | tenant | `case_id` (string), `contractor_id` (enum of contractor ids) | `contractors[]` (company, phone, `callout_eur`, `hourly_eur`, `languages`) | Starts the plumber session and rings `/plumber`. Returns `{status:"dialing", company:"Wagner Plumbing"}` at once, the arrival time comes later |
-| `notify_tenant` | tenant and orchestrator | `case_id`, `tenant_id`, `language` (`en`), `message` (string) | `tenants[]` phone and `language` | Simulated SMS: shown on the dashboard and on the tenant page. Used twice in the main run: Anna gets the arrival time in English, Mehmet Yilmaz (T-MG42-04, Apt 4, below) a water warning in English |
-| `draft_owner_email` | orchestrator | `case_id` | building `owner` (Dr. Thomas Berger, `en`, "update on every repair over EUR 500"), contractor rates | English email drafted by Grok 4.7, state `waiting_for_approval`, Approve button. Nothing is sent |
-| `draft_insurance_report` | orchestrator | `case_id` | building `insurance` (WH-2291-0042, deductible EUR 300, "report water damage without delay, keep photos and the plumber's report") | Damage report drafted by Grok 4.7, state `waiting_for_approval`, Approve button |
-| `record_contractor_eta` | plumber | `case_id`, `eta_minutes` (integer 5 to 240), `accepted` (boolean), `notes` (string) | | Writes the arrival time to the case, then the orchestrator runs `notify_tenant` for Anna |
+| `notify_tenant` | tenant and orchestrator | `case_id`, `tenant_id`, `language` (`en`), `message` (string) | `tenants[]` phone and `language` | Simulated SMS: shown on the dashboard and on the tenant page. Used twice in the main run: Nikolas Taschler gets the arrival time in English, Mehmet Yilmaz (T-MG42-04, Apt 4, below) a water warning in English |
+| `draft_owner_email` | orchestrator | `case_id` | building `owner` (Dr. Thomas Berger, `en`, "update on every repair over EUR 500"), contractor rates | English email written from the templates in `src/messages.js`, state `waiting_for_approval`, Approve button. Nothing is sent |
+| `draft_insurance_report` | orchestrator | `case_id` | building `insurance` (WH-2291-0042, deductible EUR 300, "report water damage without delay, keep photos and the plumber's report") | Damage report written from the templates in `src/messages.js`, state `waiting_for_approval`, Approve button |
+| `record_contractor_eta` | plumber | `case_id`, `eta_minutes` (integer 5 to 240), `accepted` (boolean), `notes` (string) | | Writes the arrival time to the case, then the orchestrator runs `notify_tenant` for Nikolas Taschler |
 
 Keep the tenant session to four tools. Fewer tools mean fewer wrong calls and faster turns. The two drafts and the neighbor warning run in the orchestrator after `create_case` and `record_contractor_eta`, so the agent never has to remember them.
 
@@ -243,7 +258,7 @@ Function tool format for `session.update` (one example, the others follow the ta
 }
 ```
 
-Expected main run (the `expected_agent_actions` in demo-data): `lookup_tenant` (at call start) › agent gives the valve steps › `create_case` › triage: water_damage, emergency, handle_now, plumber-1 › agent tells Anna the plumber is being called and ends the call › `call_contractor` rings `/plumber` › plumber agent explains the case › Matthias says "I can be there in 40 minutes" › `record_contractor_eta` › SMS to Anna (en) and to Mehmet (de) › owner email and insurance report wait for Approve.
+Expected main run (the `expected_agent_actions` in demo-data): `lookup_tenant` (at call start) › agent gives the valve steps › `create_case` › triage: water_damage, emergency, handle_now, plumber-1 › agent tells Nikolas Taschler the plumber is being called and ends the call › `call_contractor` rings `/plumber` › plumber agent explains the case › Matthias says "I can be there in 40 minutes" › `record_contractor_eta` › SMS to Nikolas Taschler (en) and to Mehmet (de) › owner email and insurance report wait for Approve.
 
 ## 7. Agent prompts (paste into the code as files `prompts/tenant.md` and `prompts/plumber.md`)
 
@@ -291,7 +306,7 @@ The GitHub repository goes into the organization taschlerlabs (decided 17 Dec), 
 
 **P1, 12:05, skeleton and live dashboard.**
 "Read AGENTS.md, PLAYBOOK.md sections 2, 4 and 6, and demo-data.json. Build a Node.js server (Express, ws, plain JavaScript ESM, no build step, no database) on port 3000 that loads demo-data.json, replaces LIVE_TENANT_PHONE and LIVE_PLUMBER_PHONE from the env, keeps cases in memory with a snapshot in data/snapshot.json, serves GET /api/stream as server-sent events, POST /api/tools/:name for the tools in section 6 (stub the Grok calls for now), POST /api/reset, and a dashboard page /dashboard: dark background, large type, one accent color, a timeline where the newest entry animates in, a case card, an action list with states planned, running, done, waiting_for_approval. Add .env.example and .gitignore with .env."
-Done when: `npm start` runs, the dashboard opens, and `curl -X POST localhost:3000/api/tools/lookup_tenant -H 'content-type: application/json' -d '{"name":"Anna Huber"}'` returns Anna with building MG42 and shows a timeline entry live.
+Done when: `npm start` runs, the dashboard opens, and `curl -X POST localhost:3000/api/tools/lookup_tenant -H 'content-type: application/json' -d '{"name":"Nikolas Taschler"}'` returns Nikolas Taschler with building MG42 and shows a timeline entry live.
 
 **P2, 12:45, Grok triage and drafts.**
 "Implement the Grok 4.7 calls from PLAYBOOK.md section 5.3: triage on create_case with the json_schema exactly as given, plus draft_owner_email (English, to the owner in the building file) and draft_insurance_report. Use the Responses API at XAI_BASE_URL. Enforce the hard rules in code: office hours by NIGHTDESK_CLOCK, contractor must belong to the building. Log every Grok call with its latency on the timeline."
@@ -307,13 +322,13 @@ Done when: on the laptop at localhost, tapping Call plays the greeting, you say 
 Done when: Matthias reads `spoken_by_tenant` from demo-data into `/call` on his phone, the agent gives the sink valve and the main valve (basement, door B, red wheel), the case card fills with WH-2291-0042 and deductible EUR 300, and the action list shows the plumber call as running. Three runs in a row.
 
 **P5, 14:30, orchestrator and texts.**
-"After create_case, run the orchestrator: notify_tenant for the tenant below (T-MG42-04) in English, draft_owner_email, draft_insurance_report. Show each text as a phone-style SMS bubble on the dashboard and, for Anna, on /call after the call ends. Approve buttons set the draft to approved, nothing is sent anywhere."
+"After create_case, run the orchestrator: notify_tenant for the tenant below (T-MG42-04) in English, draft_owner_email, draft_insurance_report. Show each text as a phone-style SMS bubble on the dashboard and, for Nikolas Taschler, on /call after the call ends. Approve buttons set the draft to approved, nothing is sent anywhere."
 Done when: one main run produces the English warning for Mehmet Yilmaz, both drafts in waiting_for_approval, and Approve flips them.
 **Checkpoint 15:00 (Fork C):** the must-work path passes three times in a row from Matthias's phone. Commit and tag `must-work`.
 
 **P6, 15:00, outbound plumber call.**
-"Build /plumber: a phone page that shows an incoming call from Night Desk with ringing sound and an Accept button (the tap unlocks audio). call_contractor now opens a second upstream voice session with prompts/plumber.md filled from the case and contractor, and the tool record_contractor_eta. When the plumber accepts, the server relays audio like /call. On record_contractor_eta, write the arrival time to the case and run notify_tenant for Anna in English with the time. If the tenant call is still open, push the update as a system message as in section 5.1."
-Done when: after a main run, `/plumber` rings on the second phone, the agent explains the case, Matthias says "I can be there in 40 minutes", the case shows ETA 40 minutes and Anna's SMS shows the time.
+"Build /plumber: a phone page that shows an incoming call from Night Desk with ringing sound and an Accept button (the tap unlocks audio). call_contractor now opens a second upstream voice session with prompts/plumber.md filled from the case and contractor, and the tool record_contractor_eta. When the plumber accepts, the server relays audio like /call. On record_contractor_eta, write the arrival time to the case and run notify_tenant for Nikolas Taschler in English with the time. If the tenant call is still open, push the update as a system message as in section 5.1."
+Done when: after a main run, `/plumber` rings on the second phone, the agent explains the case, Matthias says "I can be there in 40 minutes", the case shows ETA 40 minutes and the tenant's SMS shows the time.
 
 **P7, 16:00, demo polish.**
 "Add a Reset demo button (clears cases, keeps the tunnel), a QR code of PUBLIC_URL/call and PUBLIC_URL/plumber on the dashboard, a Simulate call button that sends spoken_by_tenant as text turns into a real voice session (fallback path 4), a visible connection state per call, an error banner for xAI errors, and a footer 'Built today with Grok Build, Grok 4.7 and Grok Voice'."
@@ -328,17 +343,15 @@ Scam call: the backup scenario "someone claims to be the plumber and asks for ne
 ## 9. Team split
 
 - **Nikolas** (his Mac, his Grok Build account): server, tools, orchestrator, voice relay. Presents.
-- **Matthias** (his laptop, his own Grok Build account and credits): from 12:00 either the Mazed canvas (Fork A yes) or, in a git worktree (`grok -w plumber`), the /plumber page and the dashboard styling. Test caller every 30 minutes. Timekeeper. Plays tenant and plumber.
+- **Matthias** (his laptop): from 12:00 either the Mazed canvas (Fork A yes) or, in a git worktree (`grok -w plumber`), the /plumber page and the dashboard styling. Test caller every 30 minutes. Timekeeper. Plays the plumber.
 - Shared GitHub repository, small commits, pull often, never edit the same file at the same time.
-- Evidence for "how well you used Grok Build": plan-mode plans committed in `docs/plans/`, `/share` links of the main sessions, commit history starting after 12:00.
 
 ## 10. Risk register
 
 | Risk | Sign | Mitigation |
 |---|---|---|
 | Venue Wi-Fi with 300 people | Upstream socket drops, audio stutters | Mac on Nikolas's phone hotspot from 12:00, phones on mobile data, venue Wi-Fi never used for the demo |
-| No API credit or wrong key | 401 or "no credits" on the first upstream connect | Test the key with one `curl https://api.grok.com/v1/models -H "Authorization: Bearer $XAI_API_KEY"` before 12:00. Credits redeemed at check-in. A USD 5 top-up only with Nikolas's OK |
-| Grok Build has no usage left | Nikolas's Free week is at 100 % until 24 Dec 19:40 | Redeem the hackathon credit at 10:00 and run one `grok -p "say ok"`. If that fails: Matthias's account leads, decision on a paid plan by the lead before 12:00 |
+| Wrong or missing API key | 401 on the first upstream connect | Test the key with one `curl https://api.grok.com/v1/models -H "Authorization: Bearer $XAI_API_KEY"` before 12:00 |
 | Mic permission on the phone | No audio, silent page | Page only over the HTTPS tunnel (getUserMedia needs HTTPS), audio starts on the Call tap, iPhone silent switch off, Chrome or Safari up to date, fallback path 3 or 4 |
 | Echo and self-interruption on speaker | Agent cuts itself off | `echoCancellation: true`, phone volume at about 70 %, wired or Bluetooth headphones for rehearsals, push-to-talk (`turn_detection: null`) as switch |
 | Room noise triggers VAD | Agent stops mid-sentence | Push-to-talk switch on the page, speak close to the phone |
@@ -347,15 +360,13 @@ Scam call: the backup scenario "someone claims to be the plumber and asks for ne
 | Rate limits | 429, `code: "slow_down"` | Tier 0 allows 10 concurrent voice sessions and 150 requests per second on grok-4.7, far above our needs. Retry after `retry-after`, never loop retries |
 | Quick tunnel URL changes or drops | Phones lose the page | Start once at 13:30 and never restart, QR code on the dashboard, laptop path 3 as fallback |
 | Wrong voice language | Agent answers in another language to an English caller | Language rule in the prompt, `language_hint` only if needed |
-| Strangers on the public tunnel | Unknown calls in the timeline, credit draining | `NIGHTDESK_KEY` required on every page and API call, the QR codes carry it |
+| Strangers on the public tunnel | Unknown calls in the timeline | `NIGHTDESK_KEY` required on every page and API call, the QR codes carry it |
 | Secrets in the repository | `.env` committed | `.gitignore` from P1, check `git status` before the first push |
 | Laptop sleeps or locks | Server pauses | `caffeinate -dimsu` in a terminal during the build and the demo, charger connected |
-| Pre-built suspicion | Judge asks what was built today | Only data, prompts and this plan existed before 12:00. Show the commit history and Grok Build sessions |
 
 ## 11. Demo-day checklist
 
 **10:00 to 12:00**
-- [ ] Check in, credits redeemed on both accounts: Grok Build (grok.com/dashboard/billing › Credit grants) and API (console.x.ai › Billing › API spend management › promo code). Read the amounts
 - [ ] `grok -p "say ok"` answers on both laptops
 - [ ] API key in 1Password and `.env`, one `curl …/v1/models` returns 200
 - [ ] Voice playground in console.x.ai: pick the voice, try the opening line
@@ -369,7 +380,7 @@ Scam call: the backup scenario "someone claims to be the plumber and asks for ne
 - [ ] Phone volume about 70 %, Do Not Disturb on, mobile data on
 - [ ] One quiet test call 10 minutes before, then Reset
 - [ ] Backup video ready to play offline
-- [ ] Cue card: pitch, Anna's line, "I can be there in 40 minutes"
+- [ ] Cue card: pitch, the tenant's line, "I can be there in 40 minutes"
 - [ ] After every run: Reset
 
 **19:30 finals (if shortlisted)**
@@ -392,5 +403,5 @@ Scam call: the backup scenario "someone claims to be the plumber and asks for ne
 - Cookbook examples (web relay, WebRTC relay, Twilio phone): https://github.com/xai-org/xai-cookbook/tree/main/examples/voice-agent-web , https://github.com/xai-org/xai-cookbook/tree/main/examples/voice-agent-webrtc , https://github.com/xai-org/xai-cookbook/tree/main/examples/voice-agent-phone
 - Voice Agent Builder launch post (free number per account, tools to APIs and MCP, USD 0.08 per minute plus 0.01 telephony): https://grok.com/news/grok-voice-agent-builder . Its docs page https://docs.grok.com/developers/model-capabilities/audio/agent-builder returns 404 since at least 18 Dec 02:30
 - Grok Build TUI, plan mode, subagents, worktrees, CLI: https://docs.grok.com/build/overview , https://docs.grok.com/build/features/plan-mode , https://docs.grok.com/build/features/subagents , https://docs.grok.com/build/features/worktrees , https://docs.grok.com/build/cli/reference
-- Grok Build models, plans and credit: https://docs.grok.com/build/agents-window/models-and-pricing , https://docs.grok.com/x-subscription/prepaid-balance , https://docs.grok.com/x-subscription/usage-limits
+- Grok Build models and pricing: https://docs.grok.com/build/agents-window/models-and-pricing , https://docs.grok.com/x-subscription/prepaid-balance , https://docs.grok.com/x-subscription/usage-limits
 - Mazed (pricing table with MCP and outbound telephony, sign-ups paused, docs coming soon): https://mazed.ai/pricing , https://app.mazed.ai/login , https://mazed.ai/docs , https://mazed.ai/blog/from-canvas-to-production

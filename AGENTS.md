@@ -4,19 +4,19 @@ Instructions for the coding agent (Grok Build reads this file). Written before t
 
 ## Goal
 
-A tenant calls the property manager outside office hours. A voice agent on the Grok Voice API takes the call from a browser phone page (Mazed in front of it only if the Mazed team gives access on site). The exact steps, events and prompts are in `PLAYBOOK.md`, which wins where this file differs. Our backend gets the case, decides what to do with Grok, does it, and shows everything live on one dashboard. The demo runs on stage in 90 seconds, so reliability beats features.
+A tenant calls the property manager outside office hours. A voice agent on Mazed takes the call in a Mazed video room (Percept 1, which sees the caller's camera, with Grok 4.5 as the reasoning model), and a second Mazed agent on Grok Voice 3.0 phones the contractor. Both reach our backend's tools over MCP. The exact steps, events and prompts are in `PLAYBOOK.md`, which wins where this file differs. Our backend gets the case, decides what to do with Grok, does it, and shows everything live on one dashboard. The demo runs on stage in 90 seconds, so reliability beats features.
 
 ## The one path that must work (build this first, nothing else until it runs end to end)
 
-1. The voice session (Grok Voice in the browser, or Mazed through an API call action) sends the caller's phone number and the transcript to our backend's tool endpoints.
+1. The voice session (the Mazed agent over MCP, or Grok Voice through our relay from a browser phone page) calls our backend's tools with the caller's phone number and what the caller said.
 2. Backend looks up tenant, unit and building in `demo-data.json`.
-3. Grok (grok-4.7 through the xAI API, standard chat completions format) classifies the case and returns structured JSON: category, urgency, emergency yes or no, safety steps for the caller, contractor to call, messages to draft.
+3. The company rules classify the case from the building file, and with an xAI key Grok (`XAI_TEXT_MODEL` through the xAI API) classifies it and returns structured JSON: category, urgency, emergency yes or no, safety steps for the caller, contractor to call, messages to draft.
 4. Backend stores the case and pushes every step to the dashboard live (server-sent events or WebSocket).
 5. Dashboard shows: a live timeline, the transcript, the case card (building, unit, insurance policy, deductible, main valve location), and the action list with states (planned, running, done, waiting for approval).
 
 ## Then, in this order
 
-1. Outbound call to the contractor: a second browser phone page that rings, with its own Grok Voice session briefing the plumber (no Twilio, no phone number). The callee says an arrival time, the agent writes it back to the case.
+1. Outbound call to the contractor: a second Mazed agent on Grok Voice 3.0 places a real phone call and briefs the plumber (offline fallback: our browser plumber page). The callee says an arrival time, the agent writes it back to the case.
 2. Text to the tenant with the arrival time, warning text to the tenant below.
 3. Drafts for the owner email and the insurance damage report, each with an "Approve" button. Nothing goes to an owner or insurer without that click.
 4. A "Reset demo" button that clears all cases.
@@ -40,7 +40,7 @@ A tenant calls the property manager outside office hours. A voice agent on the G
 
 ## Demo data
 
-`demo-data.json` holds the invented company, two buildings, three tenants, four contractors and the scenarios. The main scenario is "Burst pipe, Friday 18:40, office closed" with tenant Anna Huber, Margaretenstrasse 42, Apt 7. LIVE_TENANT_PHONE and LIVE_PLUMBER_PHONE are filled in on the day with the team's phones.
+`demo-data.json` holds the invented company, two buildings, three tenants, four contractors and the scenarios. The main scenario is "Burst pipe, Friday 18:40, office closed" with tenant Nikolas Taschler, Margaretenstrasse 42, Apt 7. LIVE_TENANT_PHONE and LIVE_PLUMBER_PHONE are filled in on the day with the team's phones.
 
 ## Team protocol (two laptops, several agents)
 
