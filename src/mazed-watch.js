@@ -73,9 +73,10 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
   }
 
   function attach(session) {
-    const call = mcp.watchedCall(session.id);
-    const started = Date.parse(session.started_at);
-    sessions.set(session.id, { callId: call.id, missing: 0, startedAt: Number.isFinite(started) ? Math.min(started, Date.now()) : Date.now(), seen: new Set() });
+    const parsed = Date.parse(session.started_at ?? session.created_at);
+    const startedAt = Number.isFinite(parsed) ? Math.min(parsed, Date.now()) : Date.now();
+    const call = mcp.watchedCall(session.id, startedAt);
+    sessions.set(session.id, { callId: call.id, missing: 0, startedAt, seen: new Set() });
   }
 
   function finish(id, status) {

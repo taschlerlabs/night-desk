@@ -225,6 +225,14 @@ export function createCallManager({ config, store, directory, orchestrator, dial
             // A call our side ended first (end_call, quiet time) is still watched while the case has no arrival time,
             // so the minutes in Mazed's transcript count once Mazed reports the call over.
             isOver: () => store.getCall(call.id) !== call || call.status === 'missed' || (call.status === 'ended' && Boolean(store.getCase(caseId)?.eta)),
+            // Mazed says the plumber picked up: the board shows it now, not only at the agent's first tool.
+            onPickedUp: () => {
+              if (store.getCall(call.id) !== call || call.status !== 'ringing') return;
+              manager.answer(call.id, { by: 'mazed' });
+              call.channel = 'mazed';
+              call.lastToolAt = Date.now();
+              store.changed();
+            },
             onEnd: (status, reply) => {
               // The ended call's transcript, so the arrival minutes the plumber said can still be read.
               const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);

@@ -23,7 +23,9 @@ function dialBudget(value, fallback) {
 }
 
 // Mazed call states that mean the call is still going. Anything else is over.
-const ACTIVE = new Set(['queued', 'pending', 'ringing', 'in_progress', 'in-progress', 'active', 'live', 'initiated', 'dialing']);
+const ACTIVE = new Set(['queued', 'pending', 'ringing', 'in_progress', 'in-progress', 'active', 'live', 'initiated', 'dialing', 'answered', 'connected']);
+// Of those, the states that mean somebody picked up.
+const PICKED_UP = new Set(['in_progress', 'in-progress', 'answered', 'active', 'live', 'connected']);
 
 export function createMazedDialer({ config, store }) {
   const watchers = new Set();
@@ -53,7 +55,7 @@ export function createMazedDialer({ config, store }) {
 
   // After a dial: GET {MAZED_API_URL}/calls/{id} every mazedPollMs (5 s timeout each) for at most mazedPollMaxMs,
   // until Mazed reports the call over or isOver() says our side already ended it. Never logs the key.
-  function watch(callId, { isOver, onEnd }) {
+  function watch(callId, { isOver, onEnd, onPickedUp }) {
     if (!callId) return null;
     const w = { timer: null, stopped: false };
     const started = Date.now();
@@ -78,6 +80,24 @@ export function createMazedDialer({ config, store }) {
           stop();
           onEnd(status, reply);
           return;
+        }
+        if (!w.stopped && !w.pickedUp && onPickedUp) {
+          // Picked up: the call state says so, or the plumber agent's session already has a transcript line.
+          let picked = PICKED_UP.has(status);
+          const sessionId = reply && typeof reply === 'object' ? reply.session_id ?? reply.call?.session_id ?? reply.data?.session_id : null;
+          if (!picked && typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId)) {
+            const sres = await fetch(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(sessionId)}`, {
+              headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
+              redirect: 'error',
+              signal: AbortSignal.timeout(5000),
+            }).catch(() => null);
+            const session = sres?.ok ? await sres.json().catch(() => null) : null;
+            picked = Array.isArray(session?.transcript) && session.transcript.length > 0;
+          }
+          if (picked && !w.stopped) {
+            w.pickedUp = true;
+            onPickedUp();
+          }
         }
       } catch {
         // A failed poll waits for the next one.

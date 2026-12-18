@@ -447,13 +447,16 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
 
   // The board call for a live Mazed session the watchdog found. A live call of the same caller ID that MCP opened a
   // moment ago without a session is this session's call, so the two never become two calls.
-  function watchedCall(mazedSessionId) {
+  // The call starts when the Mazed session started, on the demo clock, so the board's live timer counts from there.
+  function watchedCall(mazedSessionId, startedAtMs = Date.now()) {
     const known = store.state.calls.find((c) => c.role === role && c.mazedSessionId === mazedSessionId);
     if (known) return known;
     const phone = (config.mazedCallerPhone ?? config.liveTenantPhone) || null;
     const recent = liveMazedCalls().filter((c) => !c.mazedSessionId && (c.from || null) === phone && Date.now() - (c.lastToolAt || 0) < config.mcpAdoptMs).at(-1);
     const call = recent || newCall(null, phone);
     call.mazedSessionId = mazedSessionId;
+    const elapsed = Math.max(0, Date.now() - startedAtMs);
+    call.startedAt = new Date(demoNow().getTime() - elapsed).toISOString();
     store.changed();
     return call;
   }

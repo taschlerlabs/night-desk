@@ -1139,10 +1139,15 @@ test('session watchdog: a live Mazed session is a call at once, its transcript s
   Object.assign(ctx.app.config, fake.config);
   try {
     const session = fake.add('ses_watch000001');
+    session.started_at = new Date(Date.now() - 30000).toISOString();
     const t0 = Date.now();
     const card = await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant' && c.mazedSessionId === session.id), 2000, 'the call card');
     assert.ok(Date.now() - t0 < 500, 'the call is on the board within a few polls');
     assert.equal(card.channel, 'mazed');
+    const clock = (await get(ctx.base, '/api/clock')).body;
+    const now = Number(clock.now);
+    const age = now - Date.parse(card.startedAt);
+    assert.ok(age >= 29000 && age < 40000, `the call counts from the session start (${age} ms)`);
     assert.ok((await state()).timeline.some((e) => e.title === 'Incoming Mazed call' && e.callId === card.id));
     fake.say(session, 'agent', 'Night Desk, how can I help?');
     fake.say(session, 'end_user', 'Hello, can you hear me?');
@@ -1254,5 +1259,46 @@ test('plumber dial delay: the real dial waits, goes at once on a camera observat
   } finally {
     Object.assign(ctx.app.config, saved);
     mazed.close();
+  }
+});
+
+test('the plumber call shows picked up as soon as Mazed reports it in progress or its session talks, before any tool call', async () => {
+  for (const signal of ['status', 'transcript']) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    let status = 'ringing';
+    const transcript = [];
+    const mazed = http.createServer(async (req, res) => {
+      for await (const chunk of req) void chunk;
+      res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+      if (req.method === 'POST') return res.end(JSON.stringify({ id: 'call_pick' }));
+      if (req.url === '/sessions/ses_plumb000001') return res.end(JSON.stringify({ id: 'ses_plumb000001', status: 'active', transcript }));
+      res.end(JSON.stringify({ id: 'call_pick', status, session_id: 'ses_plumb000001' }));
+    });
+    await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+    const saved = { ...ctx.app.config };
+    Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+    try {
+      const { session } = await connect();
+      await tool(session, 'create_case', { description: PIPE });
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal((await state()).calls.find((c) => c.role === 'contractor').status, 'ringing', 'still ringing while Mazed says so');
+      if (signal === 'status') status = 'in_progress';
+      else transcript.push({ role: 'agent', text: 'Hello, this is Night Desk.', at: new Date().toISOString() });
+      const s = await waitUntil(async () => {
+        const now = await state();
+        return now.calls.find((c) => c.role === 'contractor').status === 'live' ? now : null;
+      }, 2000, `the pick-up from the ${signal}`);
+      const plumber = s.calls.find((c) => c.role === 'contractor');
+      assert.equal(plumber.answeredBy, 'mazed');
+      assert.equal(plumber.tools.length, 0, 'no tool call yet');
+      assert.ok(s.timeline.some((e) => / picked up$/.test(e.title) && e.callId === plumber.id));
+      // The agent's first tool still works on the same call.
+      const p = await connect('', '/mcp/plumber');
+      assert.match((await tool(p.session, 'get_case_brief', {}, '', '/mcp/plumber')).say_to_plumber, /^This is Night Desk/);
+      assert.equal((await state()).calls.filter((c) => c.role === 'contractor').length, 1);
+    } finally {
+      Object.assign(ctx.app.config, saved);
+      mazed.close();
+    }
   }
 });
