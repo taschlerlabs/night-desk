@@ -1067,3 +1067,38 @@ test('a webhook without the key ends a call only after Mazed confirms the sessio
     mazed.close();
   }
 });
+
+const MAIN_PLAN = ['safety_steps', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report', 'manager_summary'];
+
+test('main scenario: a garbled sentence from the Apt 7 caller still gets all seven steps, the neighbor and the owner email', async () => {
+  for (const extra of [{}, { category: 'water_damage', emergency: true, affects_other_unit: false, safety_actions: ['take_photos'] }]) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: 'uh water uh kitchen sink pipe hello can you hear', ...extra });
+    const c = (await state()).cases[0];
+    assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN, JSON.stringify(extra));
+    assert.equal(c.contractor.company, 'Wagner Plumbing');
+    assert.match(byKind(c, 'notify_neighbor').label, /Mehmet Yilmaz, Apt 4/);
+    assert.ok(c.estimate > c.ownerLimit);
+  }
+});
+
+test('the plumber agent: a skipped brief comes first once, and a second confirm_arrival changes nothing', async () => {
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: '' });
+  try {
+    const tenant = await connect();
+    await tool(tenant.session, 'create_case', { description: PIPE });
+    const plumber = await connect('', '/mcp/plumber');
+    const first = await tool(plumber.session, 'confirm_arrival', { eta_minutes: 35 }, '', '/mcp/plumber');
+    assert.match(first.say_to_plumber, /^This is Night Desk for Danube View Property Management with an emergency at Margaretenstrasse 42.*Thank you, 35 minutes, about \d\d:\d\d\. I'll let the tenant know\. Good night\.$/);
+    const before = await state();
+    const second = await tool(plumber.session, 'confirm_arrival', { eta_minutes: 50 }, '', '/mcp/plumber');
+    assert.equal(second.say_to_plumber, first.say_to_plumber.replace(/^.*\?\s/, ''), 'the same answer, without the brief again');
+    assert.equal(second.next_step, first.next_step);
+    const after = await state();
+    assert.equal(after.cases[0].eta.minutes, 35, 'the first arrival stays');
+    assert.equal(after.timeline.length, before.timeline.length, 'nothing new on the timeline');
+  } finally {
+    Object.assign(ctx.app.config, { plumberLeg: 'script', mazedAuthKey: '' });
+  }
+});

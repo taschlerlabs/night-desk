@@ -266,10 +266,13 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       call.tools.push({ name, args, at: demoNow().toISOString() });
       call.lastToolAt = Date.now();
       store.changed();
-      if (name === END_TOOL.name) return hangUp(call);
       if (name === BRIEF_TOOL.name) return caseBrief(call);
-      const result = await orchestrator.runTool(name, args, { callId: call.id });
-      return name === 'confirm_arrival' ? arrivalAnswer(result) : result;
+      // An agent that skipped get_case_brief still gets the brief first, once, so the plumber hears the emergency.
+      const brief = call.briefAt || !call.caseId ? null : caseBrief(call);
+      const own = name === END_TOOL.name ? hangUp(call) : await orchestrator.runTool(name, args, { callId: call.id });
+      const result = name === 'confirm_arrival' ? arrivalAnswer(own) : own;
+      if (!brief || !result || typeof result !== 'object') return result;
+      return { ...result, say_to_plumber: [brief.say_to_plumber, result.say_to_plumber].filter(Boolean).join(' ') };
     }
     const call = callFor(sessionId, phone, name);
     call.lastToolAt = Date.now();

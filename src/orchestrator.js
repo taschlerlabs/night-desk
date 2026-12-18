@@ -179,15 +179,21 @@ export function createOrchestrator({ config, store, directory }) {
       : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
     const c = classified.result;
     // The main scenario never depends on how well the description was extracted: water from the tenant above Apt 4.
+    // The full plan every time: safety steps, plumber, tenant text, neighbor, owner email, insurance report, summary.
     if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText)) {
-      if (c.category !== 'water_damage' || !c.emergency) {
-        const summary = c.category === 'water_damage' ? c.summary_en : MAIN_WATER.summary_en;
-        Object.assign(c, { ...MAIN_WATER, safety_actions: [...MAIN_WATER.safety_actions], notify: [...MAIN_WATER.notify], summary_en: summary, caller_language: c.caller_language });
-        c.reasoning = `${MAIN_WATER.reasoning} The tenant of ${tenant.unit.split(',')[0]} reported water, and the unit below is at risk.`;
-        classified.overruled = false;
-      }
-      c.affects_other_unit = true;
-      if (!c.notify?.includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
+      const already = c.category === 'water_damage' && c.emergency;
+      const limit = directory.ownerLimit(tenant.building);
+      Object.assign(c, {
+        ...MAIN_WATER,
+        safety_actions: [...MAIN_WATER.safety_actions],
+        notify: [...MAIN_WATER.notify],
+        summary_en: already ? c.summary_en : MAIN_WATER.summary_en,
+        reasoning: already ? c.reasoning : `${MAIN_WATER.reasoning} The tenant of ${tenant.unit.split(',')[0]} reported water, and the unit below is at risk.`,
+        caller_language: c.caller_language,
+        // A smaller estimate would drop the owner email: the repair plus the damage below is above the owner's limit.
+        estimated_cost_eur: c.estimated_cost_eur > limit ? c.estimated_cost_eur : 0,
+      });
+      classified.overruled = false;
     }
     if (language === 'de' || language === 'en') c.caller_language = language;
     // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
@@ -196,6 +202,11 @@ export function createOrchestrator({ config, store, directory }) {
 
     const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
     const neighbor = tenant ? directory.neighborBelow(tenant) : null;
+    // Water damage above another apartment always warns the neighbor below, whether or not the caller said "below".
+    if (c.category === 'water_damage' && neighbor) {
+      c.affects_other_unit = true;
+      if (!(c.notify || []).includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
+    }
     const ownerLimit = building ? directory.ownerLimit(building.id) : 0;
     const plan = buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen });
 
@@ -512,9 +523,11 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
     if (!caseRecord) return { recorded: false };
+    // The first arrival a contractor call gives stays: a repeat on the same call changes nothing.
+    if (caseRecord.eta && caseRecord.eta.callId === call.id) return { recorded: true, eta_minutes: caseRecord.eta.minutes, arrival: caseRecord.eta.arrival };
     const eta = Math.max(1, Math.round(Number(minutes) || 0));
     const arrival = clockTime(new Date(nowMs() + eta * 60000));
-    caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null };
+    caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null, callId: call.id };
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'done', { detail: `Arrives at about ${arrival}, in ${eta} minutes` });
     log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${arrival} (${eta} minutes)`, reason, callId: call.id });
