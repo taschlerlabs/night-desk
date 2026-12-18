@@ -10,6 +10,10 @@ let firstRender = true;
 let manager = 'The manager';
 let tenantModel = 'Percept 1';
 let wasClosed = false;
+// One-shot animations: the board re-renders on every push, so only what is new this render gets `fresh` or `changed`.
+let lastCaseId = null;
+let lastEta = '';
+const lastActionState = new Map();
 // Judges watch the public board read-only. Buttons show on the presenting laptop, or with the key in the URL.
 let canControl = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || hasKey;
 
@@ -66,11 +70,14 @@ function renderCase(c, state) {
         : `Classified by the company rules${c.classifiedBy?.note ? `, ${esc(c.classifiedBy.note)}` : ''}`;
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
   let eta = '';
-  if (c.eta) eta = `<div class="eta">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}<small>${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
+  const etaKind = c.eta ? 'arrived' : contractorCall?.state === 'running' ? 'calling' : '';
+  const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
+  lastEta = etaKind;
+  if (c.eta) eta = `<div class="eta ${etaFresh}">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}<small>${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
   else if (contractorCall?.state === 'running') {
     const ringing = contractorCall.detail === 'Ringing';
     const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
-    eta = `<div class="eta calling"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}${hint}</small></div>`;
+    eta = `<div class="eta calling ${etaFresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? 'Ringing' : 'Waiting for an arrival time'}${hint}</small></div>`;
   }
   const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
   const closed =
@@ -80,7 +87,9 @@ function renderCase(c, state) {
         }</small></div></div>`
       : '';
   const fraud = c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : '';
-  return `<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${c.status === 'closed' ? 'closed' : ''}">
+  const caseFresh = !firstRender && c.id !== lastCaseId ? 'fresh' : '';
+  lastCaseId = c.id;
+  return `<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${c.status === 'closed' ? 'closed' : ''} ${caseFresh}">
     ${closed}
     <div class="case-id">Case ${esc(c.id)} · opened ${time(c.createdAt, false)}</div>
     <div class="case-head">
@@ -105,7 +114,10 @@ function renderAction(c, a) {
     : '';
   const approve = waiting && canControl ? `<button data-approve="${esc(c.id)}/${esc(a.id)}">Approve</button>` : '';
   const steps = `<details data-key="${esc(key)}" ${detailsOpen.get(key) ? 'open' : ''}><summary>Steps read to the caller</summary><div class="message">${esc(a.detail)}</div></details>`;
-  return `<li class="action ${esc(a.state)}">
+  const before = lastActionState.get(a.id);
+  lastActionState.set(a.id, a.state);
+  const changed = !firstRender && before !== undefined && before !== a.state ? 'changed' : '';
+  return `<li class="action ${esc(a.state)} ${changed}">
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
     <span class="label">${esc(a.label)}</span>
     ${approve}
@@ -241,6 +253,9 @@ $('reset').addEventListener('click', async () => {
   }
   disarm();
   for (const set of [seenEntries, seenLines, shownApprovals, fullMessages]) set.clear();
+  lastActionState.clear();
+  lastCaseId = null;
+  lastEta = '';
   detailsOpen.clear();
   $('case').parentElement.scrollTop = 0;
   await api('/api/reset', {});
