@@ -136,7 +136,7 @@ For the live setup, copy `.env.example` to `.env`, set `NIGHTDESK_KEY` and expos
 
 Night Desk was built at the Grok Build Hackathon Vienna on 18 December 2026, from the first commit at 12:04. The plan, the agent prompts and the invented demo data were prepared before 12:00. The code was written today, one small step at a time, each tested and committed on its own, so the history shows the day step by step.
 
-The repository is set up for Grok Build: `AGENTS.md` holds the rules, `PLAYBOOK.md` the plan and prompts, and `TASKS.md` the board.
+The repository is set up for Grok Build: `AGENTS.md` holds the rules, `PLAYBOOK.md` the plan and prompts, and `TASKS.md` the board. Grok Build reviewed, tested and committed the plumber dialer in 7802c33, and added its own guard against dialing without an agent or a valid number, a filter that keeps the API key out of errors on the board, and two tests.
 
 ## Team
 
