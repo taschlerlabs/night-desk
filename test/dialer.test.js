@@ -276,7 +276,8 @@ test('the plumber brief names the tenant without the phone number', async () => 
   const plumber = client(base, { path: '/mcp/plumber' });
   await plumber.connect();
   const brief = await plumber.tool('get_case_brief', {});
-  assert.equal(brief.tenant, 'Nikolas Taschler');
+  assert.deepEqual(Object.keys(brief), ['say_to_plumber', 'next_step'], 'short and flat');
+  assert.match(brief.say_to_plumber, /Margaretenstrasse 42, Apt 7/);
   assert.ok(!JSON.stringify(brief).includes('0000007'), 'no digits of the tenant phone');
   assert.ok(!JSON.stringify(brief).includes('6600000007'));
 });

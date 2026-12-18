@@ -59,6 +59,11 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedIdleEndMs: num(env.NIGHTDESK_MAZED_IDLE_END_MS, 180000),
     // A Mazed tenant call that never got a case ends after this long without tools, so no stray call stays live.
     mazedEmptyIdleEndMs: num(env.NIGHTDESK_MAZED_EMPTY_IDLE_END_MS, 600000),
+    // A Mazed plumber call with no tool use for this long is over, Mazed sends no end for it.
+    mazedPlumberIdleEndMs: num(env.NIGHTDESK_MAZED_PLUMBER_IDLE_END_MS, 75000),
+    // After a dial, GET {MAZED_API_URL}/calls/{id} this often, for at most this long, until Mazed reports the call over.
+    mazedPollMs: num(env.NIGHTDESK_MAZED_POLL_MS, 10000),
+    mazedPollMaxMs: num(env.NIGHTDESK_MAZED_POLL_MAX_MS, 15 * 60000),
     // A new MCP session that starts with create_case after this long of quiet on the caller ID's call is a new caller.
     mazedNewCallerAfterMs: num(env.NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS, 60000),
     // Mazed's REST API, used to place the plumber call when plumberLeg is mazed and a key is set.

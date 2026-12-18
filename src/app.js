@@ -148,6 +148,20 @@ export function createApp(config) {
         if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
         return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
+      // Mazed drops query strings from webhook URLs, so the key may also be the last path segment:
+      // POST /api/mazed/webhook/<NIGHTDESK_KEY>. A wrong segment gets 401. The URL is never logged.
+      const hook = /^\/api\/mazed\/webhook\/([^/]+)$/.exec(url.pathname);
+      if (hook) {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' });
+        let segment = '';
+        try {
+          segment = decodeURIComponent(hook[1]);
+        } catch {
+          segment = '';
+        }
+        if (config.accessKey && segment !== config.accessKey) return send(res, 401, { error: 'Missing or wrong key' });
+        return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
+      }
       if (url.pathname.startsWith('/api/')) {
         const readOnly = req.method === 'GET' && READ_ONLY.has(url.pathname);
         if (!readOnly && !mayChange(url, req)) return send(res, 401, { error: 'Missing or wrong key' });

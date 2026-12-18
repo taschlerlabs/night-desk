@@ -22,7 +22,10 @@ export function createCallManager({ config, store, directory, orchestrator, dial
 
   function setStatus(call, status) {
     call.status = status;
-    if (status === 'ended' || status === 'missed') call.endedAt = demoNow().toISOString();
+    if (status === 'ended' || status === 'missed') {
+      call.endedAt = demoNow().toISOString();
+      call.endedAtMs = Date.now();
+    }
     store.changed();
     sendToPhone(call.id, { type: 'status', status });
   }
@@ -199,7 +202,14 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
       if (viaMazed && dialer?.enabled) {
-        dialer.dial({ caseRecord: store.getCase(caseId), contractor }).catch(() => {
+        dialer.dial({ caseRecord: store.getCase(caseId), contractor }).then((result) => {
+          // Mazed sends no end for the plumber call: its REST API says when the call is over.
+          if (!result?.ok || !result.callId || !dialer.watch) return;
+          dialer.watch(result.callId, {
+            isOver: () => store.getCall(call.id) !== call || ['ended', 'missed'].includes(call.status),
+            onEnd: (status) => endCall(call.id, `Mazed reports the plumber call ${status}`),
+          });
+        }).catch(() => {
           const record = store.getCase(caseId);
           const step = record?.actions?.find((a) => a.kind === 'call_contractor');
           if (step?.mazedDial === 'queued' || step?.hint) return;
@@ -231,6 +241,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     },
 
     closeAll() {
+      dialer?.stopAll?.();
       for (const call of store.state.calls) if (!['ended', 'missed'].includes(call.status)) call.status = 'ended';
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();

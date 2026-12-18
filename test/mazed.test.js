@@ -97,10 +97,11 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
   assert.equal(who.tenant_id, 'T-MG42-07');
 
   const opened = await tool(session, 'create_case', { description: PIPE });
-  assert.equal(opened.category, 'water_damage');
-  assert.equal(opened.emergency, true);
-  assert.ok(opened.safety_steps.some((s) => s.includes('Basement, door B, red wheel')), 'valve location from the building file');
-  assert.deepEqual(opened.next_actions, [], 'a Mazed call has its plan running already');
+  assert.deepEqual(Object.keys(opened), ['say_to_caller', 'case_id', 'next_step'], 'short and flat for Mazed');
+  assert.equal(opened.next_step, 'Read say_to_caller now.', 'a Mazed call has its plan running already');
+  assert.match(opened.say_to_caller, /Basement, door B, red wheel/, 'valve location from the building file');
+  const created = (await state()).cases[0];
+  assert.deepEqual([created.category, created.emergency], ['water_damage', true]);
 
   const again = await tool(session, 'create_case', { description: 'Still water everywhere.' });
   assert.equal(again.case_id, opened.case_id, 'the same session keeps the same case');
@@ -218,14 +219,17 @@ test('Mazed plumber leg: our backend dials through Mazed, the plumber agent read
     const { body } = await rpc('tools/list', {}, { session: plumber.session, path: '/mcp/plumber' });
     assert.deepEqual(body.result.tools.map((t) => t.name), ['get_case_brief', 'confirm_arrival', 'report_unavailable', 'end_call']);
     const brief = await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
-    assert.equal(brief.you_are_calling, 'Matthias Stadlinger of Wagner Plumbing');
-    assert.equal(brief.address, 'Margaretenstrasse 42, 1050 Vienna');
-    assert.equal(brief.main_water_valve, 'Basement, door B, red wheel left of the meters');
+    assert.equal(brief.say_to_plumber, 'This is Night Desk for Danube View Property Management with an emergency at Margaretenstrasse 42, Apt 7, 2nd floor: water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below, and the main water valve is here: basement, door B, red wheel left of the meters. Can you go there tonight, and in how many minutes?');
+    assert.equal(brief.next_step, 'Ask for the arrival time, then call confirm_arrival with eta_minutes.');
+    const again = await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    assert.equal(again.say_to_plumber, brief.say_to_plumber);
+    assert.equal(again.next_step, 'You already have the brief. Read say_to_plumber to the plumber now, then ask for the arrival time.');
     ringing = (await state()).calls.find((c) => c.role === 'contractor');
     assert.deepEqual([ringing.status, ringing.answeredBy, ringing.channel], ['live', 'mazed', 'mazed']);
 
     const confirmed = await tool(plumber.session, 'confirm_arrival', { eta_minutes: 35 }, '', '/mcp/plumber');
-    assert.equal(confirmed.eta_minutes, 35);
+    assert.match(confirmed.say_to_plumber, /^Thank you, 35 minutes, about \d\d:\d\d\. I'll let the tenant know\. Good night\.$/);
+    assert.equal(confirmed.next_step, 'Say it, then call end_call.');
     const status = await tool(tenant.session, 'check_case_status');
     assert.equal(status.eta_minutes, 35);
     assert.equal(byKind((await state()).cases[0], 'notify_tenant').state, 'done');
@@ -356,12 +360,11 @@ test('the agent classifies on the call: its choice drives the plan, the company 
     contractor_trade: 'plumber',
     affects_other_unit: true,
   });
-  assert.equal(opened.category, 'water_damage');
-  assert.equal(opened.emergency, true);
-  assert.deepEqual(opened.next_actions, [], 'the plan runs at once');
-  assert.equal(opened.safety_steps.length, 4, 'the company rules matched, so their four water steps stand');
+  assert.equal(opened.next_step, 'Read say_to_caller now.', 'the plan runs at once');
   const s = await state();
   const c = s.cases[0];
+  assert.deepEqual([c.category, c.emergency], ['water_damage', true]);
+  assert.equal(c.safety.length, 4, 'the company rules matched, so their four water steps stand');
   assert.deepEqual([c.classifiedBy.source, c.classifiedBy.model, c.classifiedBy.platform], ['agent', 'Grok 4.5', 'mazed']);
   assert.deepEqual(c.flags, [], 'rules agree, no review');
   const entry = s.timeline.find((e) => e.title.startsWith(`Case ${c.id}`));
@@ -371,10 +374,9 @@ test('the agent classifies on the call: its choice drives the plan, the company 
 test('agent classification: the rules clamp a fraud emergency, and an overrule flags the case for review', async () => {
   const a = await connect();
   const fraud = await tool(a.session, 'create_case', { description: 'Caller wants the bank details changed to a new IBAN.', category: 'fraud_attempt', emergency: true, contractor_trade: 'plumber' });
-  assert.equal(fraud.category, 'fraud_attempt');
-  assert.equal(fraud.emergency, false, 'fraud is never an emergency');
-  assert.equal(fraud.contractor, null);
+  assert.match(fraud.say_to_caller, /^I can't change payment details by phone/);
   let s = await state();
+  assert.deepEqual([s.cases[0].category, s.cases[0].emergency, s.cases[0].contractorId], ['fraud_attempt', false, null], 'fraud is never an emergency');
   assert.ok(s.cases[0].flags.includes('review'), 'the agent said emergency, the rules said no');
   assert.equal(s.timeline.find((e) => e.kind === 'warn').title, 'Rules overruled the agent: Suspected fraud, emergency no');
 
@@ -480,8 +482,8 @@ test('one tool call: create_case alone identifies the caller and runs the whole 
   const { session } = await connect();
   const opened = await tool(session, 'create_case', { description: PIPE });
   assert.match(opened.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/);
-  assert.match(opened.say_to_caller, /I'm calling Wagner Plumbing now and I've warned your neighbor below\. You'll get a text with the arrival time\./);
-  assert.deepEqual(opened.next_actions, []);
+  assert.match(opened.say_to_caller, /I'm calling Wagner Plumbing now and I've warned your neighbor below, you'll get a text with the arrival time\.$/);
+  assert.equal(opened.next_step, 'Read say_to_caller now.');
   let s = await state();
   const c = s.cases[0];
   assert.equal(c.tenant.name, 'Nikolas Taschler');
@@ -510,11 +512,11 @@ test('one tool call: create_case alone identifies the caller and runs the whole 
 test('one tool call: a locked-out caller hears the locksmith and the cost, a dripping tap hears the ticket day', async () => {
   const a = await connect();
   const locked = await tool(a.session, 'create_case', { description: 'I locked myself out and my key is still inside.' });
-  assert.match(locked.say_to_caller, /I'm calling Mayr Locksmiths now\. You'll get a text with the arrival time\. The callout costs EUR 180/);
+  assert.match(locked.say_to_caller, /^I'm calling Mayr Locksmiths now, you'll get a text with the arrival time\. The callout costs EUR 180 plus EUR \d+ per hour, which you pay yourself\.$/);
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const b = await connect();
   const tap = await tool(b.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
-  assert.equal(tap.say_to_caller, "Our office will take care of it on Monday, December 21 at 08:00. You'll get a text with the details.");
+  assert.equal(tap.say_to_caller, "Our office will take care of it on Monday, December 21 at 08:00, you'll get a text with the details.");
   const c = (await state()).cases[0];
   assert.equal(byKind(c, 'notify_tenant').state, 'done');
 });
@@ -590,10 +592,12 @@ test('edge cases: an unknown caller with water gets no invented valve location, 
   assert.equal((await state()).timeline.filter((e) => e.title === 'Caller not in the tenant list').length, 1, 'logged once per call');
 
   const opened = await tool(session, 'create_case', { description: PIPE }, '?phone=');
-  assert.equal(opened.emergency, true);
-  assert.ok(!opened.safety_steps.some((s) => /see the building file|main water valve/.test(s)), opened.safety_steps.join(' '));
-  assert.ok(opened.safety_steps.some((s) => s.includes('shut-off valve under the sink')));
-  assert.equal(opened.agent_hint, 'Ask for the street and unit, then call lookup_tenant with name and address.');
+  const c = (await state()).cases[0];
+  assert.equal(c.emergency, true);
+  assert.ok(!c.safety.some((s) => /see the building file|main water valve/.test(s)), c.safety.join(' '));
+  assert.doesNotMatch(opened.say_to_caller, /see the building file|main water valve/);
+  assert.match(opened.say_to_caller, /shut-off valve under the sink.*Can you tell me your street and apartment number\?$/);
+  assert.equal(opened.next_step, 'Read say_to_caller now. Then call lookup_tenant with the name and address the caller says.');
   for (const name of ['draft_owner_email', 'draft_insurance_report']) {
     const result = await tool(session, name, {}, '?phone=');
     assert.equal(result.status, 'not_needed');
@@ -759,5 +763,65 @@ test('actors on the Mazed path: the tenant agent reads the safety steps, the plu
     assert.doesNotMatch(JSON.stringify(s), /grok-4\.7|grok-voice-latest/, 'no xAI model is claimed without a key');
   } finally {
     ctx.app.config.plumberLeg = 'script';
+  }
+});
+
+test('webhook with the key in the path: Mazed drops query strings, a wrong key gets 401, the key is never logged', async () => {
+  const remote = { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' };
+  const ok = await fetch(`${ctx.base}/api/mazed/webhook/${KEY}`, { method: 'POST', headers: remote, body: '{"type":"report.generated"}' });
+  assert.equal(ok.status, 200);
+  const wrong = await fetch(`${ctx.base}/api/mazed/webhook/nope`, { method: 'POST', headers: remote, body: '{"type":"report.generated"}' });
+  assert.equal(wrong.status, 401);
+  assert.doesNotMatch(fs.readFileSync(logPath, 'utf8'), new RegExp(KEY));
+});
+
+test('the plumber call ends on the board when Mazed reports it over, without a webhook', async () => {
+  let gets = 0;
+  const mazed = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    if (req.method === 'POST') return res.end(JSON.stringify({ id: 'call_poll' }));
+    gets += 1;
+    assert.equal(req.url, '/calls/call_poll');
+    assert.equal(req.headers.authorization, 'Bearer mk-test');
+    res.end(JSON.stringify({ id: 'call_poll', status: gets < 2 ? 'in_progress' : 'completed' }));
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const s = await waitUntil(async () => {
+      const now = await state();
+      return now.calls.find((c) => c.role === 'contractor')?.status === 'ended' ? now : null;
+    }, 5000, 'the plumber call to end');
+    assert.ok(gets >= 2);
+    assert.ok(s.timeline.some((e) => e.reason === 'Mazed reports the plumber call completed'));
+    assert.equal(byKind(s.cases[0], 'call_contractor').state, 'failed', 'no arrival time was recorded');
+    assert.ok(s.timeline.some((e) => e.title === 'No arrival time from Wagner Plumbing'));
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
+  }
+});
+
+test('a quiet Mazed plumber call ends, and the tenant call ends after its own quiet time from then', async () => {
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedPlumberIdleEndMs: 400, mazedIdleEndMs: 600 });
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    await new Promise((r) => setTimeout(r, 250));
+    let s = await state();
+    assert.equal(s.calls.find((c) => c.role === 'tenant').status, 'live', 'the plumber agent is busy, the tenant waits');
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'contractor').status === 'ended', 3000, 'the plumber idle end');
+    s = await state();
+    assert.equal(s.calls.find((c) => c.role === 'tenant').status, 'live', 'the tenant gets its own quiet time after the plumber call');
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'tenant').status === 'ended', 3000, 'the tenant idle end');
+  } finally {
+    Object.assign(ctx.app.config, saved);
   }
 });

@@ -32,7 +32,7 @@ const SEEN_TOOL = {
 
 // A Mazed agent spends about 20 s per tool step, so create_case does the work and the rest is only a fallback.
 const MCP_DESCRIPTIONS = {
-  create_case: 'Call this once you know what happened. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Read say_to_caller to the caller.',
+  create_case: "Call this right away, after the caller's first sentence about the problem, without asking questions first. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Read say_to_caller to the caller.",
   lookup_tenant: 'Only if create_case says the caller is unknown: find the caller by name and address.',
   call_contractor: 'Only if next_actions lists it: phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.',
 };
@@ -75,11 +75,17 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   // Fallback for calls that end without end_call or a webhook: after three quiet minutes the call counts as over.
   // A tenant call without a case waits 10 minutes, the caller may still be explaining. No call ends this way while
   // its plumber call is still open.
+  // A Mazed plumber call ends after mazedPlumberIdleEndMs without tools. The tenant waits for its plumber call only
+  // while that call rings or its agent used a tool lately, and its own quiet time counts from the plumber call's end.
   const idleTimer = setInterval(() => {
     for (const call of liveMazedCalls()) {
-      const limit = role === 'tenant' && !call.caseId ? config.mazedEmptyIdleEndMs : config.mazedIdleEndMs;
-      if (Date.now() - (call.lastToolAt || 0) < limit) continue;
-      if (role === 'tenant' && call.caseId && store.state.calls.some((c) => c.role === 'contractor' && c.caseId === call.caseId && !['ended', 'missed'].includes(c.status))) continue;
+      const plumberCalls = role === 'tenant' && call.caseId ? store.state.calls.filter((c) => c.role === 'contractor' && c.caseId === call.caseId) : [];
+      const limit = role === 'contractor' ? config.mazedPlumberIdleEndMs : !call.caseId ? config.mazedEmptyIdleEndMs : config.mazedIdleEndMs;
+      const since = Math.max(call.lastToolAt || 0, ...plumberCalls.map((c) => c.endedAtMs || 0));
+      if (Date.now() - since < limit) continue;
+      const open = (c) => !['ended', 'missed'].includes(c.status);
+      const plumberBusy = plumberCalls.some((c) => c.status === 'ringing' || (open(c) && (c.channel !== 'mazed' || Date.now() - (c.lastToolAt || 0) < config.mazedPlumberIdleEndMs)));
+      if (plumberBusy) continue;
       call.idleEnded = true;
       call.idleEndedAt = Date.now();
       calls.endCall(call.id, `No activity for ${Math.round(limit / 1000)} s, treated as hung up`);
@@ -121,23 +127,28 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     return call;
   }
 
+  // Short and flat for the plumber agent: two sentences to read out and one instruction. A repeat on the same call
+  // within 5 minutes gets the same sentences and a nudge to ask for the arrival time.
   function caseBrief(call) {
     const caseRecord = store.getCase(call.caseId);
-    const contractor = directory.contractor(call.contractorId);
     const building = directory.building(caseRecord.buildingId);
     const tenant = directory.tenant(caseRecord.tenantId);
+    const where = `${building.address.split(',')[0]}, ${tenant ? tenant.unit : 'the common area'}`;
+    const problem = String(caseRecord.summaryEn || caseRecord.categoryLabel).replace(/[.\s]+$/, '');
+    const valve = caseRecord.category === 'water_damage' && building.main_water_valve ? `, and the main water valve is here: ${building.main_water_valve.charAt(0).toLowerCase()}${building.main_water_valve.slice(1)}` : '';
+    const say = `This is Night Desk for ${directory.company.name} with an emergency at ${where}: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}${valve}. Can you go there tonight, and in how many minutes?`;
+    const again = call.briefAt && Date.now() - call.briefAt < 5 * 60000;
+    if (!again) call.briefAt = Date.now();
     return {
-      case_id: caseRecord.id,
-      you_are_calling: contractor.contact ? `${contractor.contact} of ${shortName(contractor.company)}` : shortName(contractor.company),
-      company: directory.company.name,
-      address: building.address,
-      unit: tenant ? tenant.unit : 'common area',
-      problem: caseRecord.summaryEn,
-      tenant: tenant ? tenant.name : 'unknown',
-      main_water_valve: caseRecord.category === 'water_damage' ? building.main_water_valve : null,
-      agreed_rates: `Callout EUR ${contractor.callout_eur}, EUR ${contractor.hourly_eur} per hour`,
-      ask: 'Can they go there now, and in how many minutes? Then call confirm_arrival with eta_minutes.',
+      say_to_plumber: say,
+      next_step: again ? 'You already have the brief. Read say_to_plumber to the plumber now, then ask for the arrival time.' : 'Ask for the arrival time, then call confirm_arrival with eta_minutes.',
     };
+  }
+
+  // What the plumber agent says after confirm_arrival, flat like the brief.
+  function arrivalAnswer(result) {
+    if (!result?.recorded) return result;
+    return { say_to_plumber: `Thank you, ${result.eta_minutes} minutes, about ${result.arrival}. I'll let the tenant know. Good night.`, next_step: 'Say it, then call end_call.' };
   }
 
   // Mazed may open a new MCP session for a later tool call of the same call, minutes after create_case. A new session
@@ -257,7 +268,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       store.changed();
       if (name === END_TOOL.name) return hangUp(call);
       if (name === BRIEF_TOOL.name) return caseBrief(call);
-      return orchestrator.runTool(name, args, { callId: call.id });
+      const result = await orchestrator.runTool(name, args, { callId: call.id });
+      return name === 'confirm_arrival' ? arrivalAnswer(result) : result;
     }
     const call = callFor(sessionId, phone, name);
     call.lastToolAt = Date.now();

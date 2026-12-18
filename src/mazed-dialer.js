@@ -22,7 +22,11 @@ function dialBudget(value, fallback) {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+// Mazed call states that mean the call is still going. Anything else is over.
+const ACTIVE = new Set(['queued', 'pending', 'ringing', 'in_progress', 'in-progress', 'active', 'live', 'initiated', 'dialing']);
+
 export function createMazedDialer({ config, store }) {
+  const watchers = new Set();
   // Counted per server lifetime, across all cases: every real POST attempt, answered or not.
   const dials = { count: 0, lastAt: -Infinity };
   const callsUrl = () => `${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/calls`;
@@ -47,7 +51,58 @@ export function createMazedDialer({ config, store }) {
     return { ok: false, error: reason };
   }
 
+  // After a dial: GET {MAZED_API_URL}/calls/{id} every mazedPollMs (10 s timeout each) for at most mazedPollMaxMs,
+  // until Mazed reports the call over or isOver() says our side already ended it. Never logs the key.
+  function watch(callId, { isOver, onEnd }) {
+    if (!callId) return null;
+    const w = { timer: null, stopped: false };
+    const started = Date.now();
+    const stop = () => {
+      w.stopped = true;
+      clearTimeout(w.timer);
+      watchers.delete(w);
+    };
+    const tick = async () => {
+      if (w.stopped) return;
+      if (isOver() || Date.now() - started > config.mazedPollMaxMs) return stop();
+      try {
+        const res = await fetch(`${callsUrl()}/${encodeURIComponent(callId)}`, {
+          headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+        });
+        const reply = res.ok ? await res.json().catch(() => null) : null;
+        const raw = reply && typeof reply === 'object' ? reply.status ?? reply.state ?? reply.call?.status ?? reply.data?.status : null;
+        const status = String(raw ?? '').toLowerCase().replace(/[^\w-]/g, '').slice(0, 30);
+        if (status && !ACTIVE.has(status) && !w.stopped && !isOver()) {
+          stop();
+          onEnd(status);
+          return;
+        }
+      } catch {
+        // A failed poll waits for the next one.
+      }
+      if (!w.stopped) {
+        w.timer = setTimeout(tick, config.mazedPollMs);
+        w.timer.unref?.();
+      }
+    };
+    w.timer = setTimeout(tick, config.mazedPollMs);
+    w.timer.unref?.();
+    watchers.add(w);
+    return w;
+  }
+
   return {
+    watch,
+    // Reset and server close stop every poll.
+    stopAll() {
+      for (const w of watchers) {
+        w.stopped = true;
+        clearTimeout(w.timer);
+      }
+      watchers.clear();
+    },
     get enabled() {
       return config.plumberLeg === 'mazed' && Boolean(config.mazedAuthKey);
     },

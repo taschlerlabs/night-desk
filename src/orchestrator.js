@@ -289,6 +289,19 @@ export function createOrchestrator({ config, store, directory }) {
     const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
     const fraud = caseRecord.category === 'fraud_attempt';
     const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
+    const open = steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)).map((a) => a.kind);
+    // A Mazed agent reads short flat answers best: what to say, the case id and one instruction. The plan already runs.
+    if (mazed) {
+      const unknown = !caseRecord.buildingId && !fraud;
+      const say = fraud ? "I can't change payment details by phone. The property manager will call back on the number on file." : sayForMazed(caseRecord);
+      return {
+        say_to_caller: unknown ? `${say} Can you tell me your street and apartment number?`.trim() : say,
+        case_id: caseRecord.id,
+        next_step: unknown
+          ? 'Read say_to_caller now. Then call lookup_tenant with the name and address the caller says.'
+          : open.length ? `Read say_to_caller now. Then call ${open.join(', ')}.` : 'Read say_to_caller now.',
+      };
+    }
     return {
       // Spoken first: the voice model reads this out word for word, so the caller hears the steps from the building file.
       say_to_caller: fraud
@@ -314,20 +327,23 @@ export function createOrchestrator({ config, store, directory }) {
   }
 
   // One answer the Mazed agent reads out: the safety steps from the building file, then what is already under way.
+  // At most three short sentences: the first safety steps (112 always among them), then what is under way.
   function sayForMazed(caseRecord) {
-    const codes = caseRecord.safetyCodes.filter((code) => code !== 'take_photos');
-    const safety = safetySteps(codes, directory.building(caseRecord.buildingId)).slice(0, 3);
+    let codes = caseRecord.safetyCodes.filter((code) => !['take_photos', 'avoid_electrics'].includes(code));
+    if (codes.includes('call_112') && codes.indexOf('call_112') > 1) codes = [codes[0], 'call_112'];
     const state = (kind) => actionOf(caseRecord, kind)?.state;
-    const parts = [...safety];
     const calling = ['running', 'done'].includes(state('call_contractor'));
     const warned = state('notify_neighbor') === 'done';
+    const after = [];
     if (calling) {
-      parts.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}. You'll get a text with the arrival time.`);
-      if (caseRecord.tenantPays) parts.push(`The callout costs EUR ${caseRecord.contractor.callout} plus EUR ${caseRecord.contractor.hourly} per hour, which you pay yourself. I've sent you that by text too.`);
-    } else if (warned) parts.push("I've warned your neighbor below.");
-    if (!caseRecord.emergency && caseRecord.ticketDue) parts.push(`Our office will take care of it on ${caseRecord.ticketDue.en}. You'll get a text with the details.`);
-    else if (!calling && state('manager_alert') === 'done') parts.push("I've alerted the property manager.");
-    return parts.join(' ');
+      after.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}, you'll get a text with the arrival time.`);
+      if (caseRecord.tenantPays) after.push(`The callout costs EUR ${caseRecord.contractor.callout} plus EUR ${caseRecord.contractor.hourly} per hour, which you pay yourself.`);
+    } else if (!caseRecord.emergency && caseRecord.ticketDue) {
+      after.push(`Our office will take care of it on ${caseRecord.ticketDue.en}, you'll get a text with the details.`);
+    } else if (state('manager_alert') === 'done') after.push("I've alerted the property manager.");
+    else if (warned) after.push("I've warned your neighbor below.");
+    const safety = safetySteps(codes, directory.building(caseRecord.buildingId)).slice(0, Math.max(1, 3 - after.length));
+    return [...safety, ...after].slice(0, 3).join(' ');
   }
 
   function callContractor(args, ctx, by = 'agent') {

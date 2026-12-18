@@ -38,7 +38,7 @@ Caller ID: `?phone=+43...` in the MCP URL sets one, an empty `?phone=` means non
 
 ## 2. Webhook (the call is over)
 
-Mazed › Developers › Webhooks › Add endpoint: `<PUBLIC_URL>/api/mazed/webhook?key=<KEY>`, events `session.completed` and `transfer.requested`.
+Mazed › Developers › Webhooks › Add endpoint: `<PUBLIC_URL>/api/mazed/webhook/<KEY>`, events `session.completed` and `transfer.requested`. Mazed drops query strings, so the key goes in the path. `?key=` and the `x-nightdesk-key` header still work. A wrong key gets 401.
 
 Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events appear as "Mazed event: <type>". It always answers 200.
 
@@ -116,7 +116,7 @@ Tools: `end_call` after the goodbye, `get_case_brief` (call it as soon as the pl
 
 Who dials: our backend, through Mazed's REST API. On `call_contractor` it sends `POST {MAZED_API_URL}/calls` (default `https://api.mazed.ai/v1/calls`) with the Bearer key from `MAZED_AUTH_KEY` (Developers › Agent integrations › New connection › Auth key) and exactly the body `{"agent_id": ..., "to": ...}`: the agent from `MAZED_PLUMBER_AGENT` (or `MAZED_PLUMBER_PROJECT` when no agent id is set), and the plumber's number from `LIVE_PLUMBER_PHONE` in E.164. The plumber agent "Night Desk Plumber" then dials from its "Phone call placed" number. Mazed answers 201 with the call's id, which the board keeps on the plumber step and shows as "Mazed is dialing the plumber". `GET {MAZED_API_URL}/calls/{id}` gives the outcome. Our backend asks only once per case, because every POST places a real call. On any error (a 4xx or 5xx, no answer within 10 s, or no connection) the board shows the orange hint "Start the plumber call in Mazed" with the status, which asks the operator to press "Start outbound session" in the Mazed console, and then waits 3 minutes for that call.
 
-The webhook ends a live plumber call before the tenant's, because in the demo the plumber hangs up first.
+The webhook ends a live plumber call before the tenant's, because in the demo the plumber hangs up first. Mazed may send no webhook at all, so after a dial our backend also asks `GET {MAZED_API_URL}/calls/{id}` every 10 s for up to 15 minutes and ends the plumber call on the board when Mazed reports it over ("Mazed reports the plumber call completed"). A plumber call without tool use for 75 s (`NIGHTDESK_MAZED_PLUMBER_IDLE_END_MS`) ends too. `get_case_brief` returns only `say_to_plumber` (two sentences to read out) and `next_step`, and `confirm_arrival` returns the thank-you line and `next_step: Say it, then call end_call.`
 
 Plumber agent instructions:
 
