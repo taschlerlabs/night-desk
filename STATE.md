@@ -1,6 +1,6 @@
 # Night Desk state
 
-Last updated: 2026-12-18 12:25 by lead chat "Night Desk" (took over coordination)
+Last updated: 2026-12-18 12:35 by lead chat "Night Desk" (submission rules, new workstreams)
 
 ## Now
 - Build started 12:04. Core build works through P1 to P8 in `TASKS.md`, Matthias's laptop takes M1, M2 and P7.
@@ -9,10 +9,15 @@ Last updated: 2026-12-18 12:25 by lead chat "Night Desk" (took over coordination
 - Public HTTPS address for Mazed to reach the backend is being set up. The current URL is kept outside the repo.
 - Pitch, judge answers, submission text and rehearsal sheet are being written outside the repo.
 - Must-work path by 15:00 (a Mazed call opens the case live on the board, scripted fallback works), tag `must-work`.
+- Submission at cursoraustria.com/submit closes 18:00, editable until then. Public repo required. Judges score remotely from a video of at most 2 minutes or a live URL. Weights: agent capability 30 %, usefulness 25 %, use of Grok Build 15 %, creativity 15 %, demo and pitch 15 %. Track: Mazed challenge.
+- Plan to the deadline: 16:30 feature freeze, 16:40 record the demo video, 17:15 submit, small edits until 17:55.
+- Plumber call runs as a real Mazed phone call (no xAI credit for our own voice legs). Dashboard visuals have their own owner (only `public/style.css`), an independent tester checks every push.
 
 ## Open for Nikolas
 - Public address: the venue Wi-Fi blocks the Cloudflare tunnel. Recommended: switch the Mac to the iPhone hotspot when asked. Fallback Tailscale Funnel needs his OK.
-- Submission website: link needed, so fields and deadline can be checked.
+- Make the repo public right before submitting (about 17:00), required by the form.
+- Upload the demo video (YouTube unlisted or Loom) for field "Where can we see it?".
+- Matthias: accept both GitHub invitations (pending since 12:04).
 - Grok Build visible at the checkpoints 13:30, 15:00, 16:30: recommendation in the lead chat, needs his yes.
 
 ## Open for agents
