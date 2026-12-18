@@ -1,10 +1,33 @@
 # Night Desk
 
-**The after-hours agent for property managers.** It takes the tenant's emergency call, sees the damage on camera, gets help on the way and leaves the manager two drafts to approve in the morning.
+**An after-hours emergency agent for property managers.** A tenant video-calls at night, the agent sees the damage on camera, phones the plumber on a real phone line and leaves the manager two drafts to approve in the morning. Built by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026.
 
-Demo video (2 minutes): [VIDEO LINK]. Live board, read-only: https://nightdesk.taschler.net
+Live board, read-only: https://nightdesk.taschler.net
 
-![The plumber confirmed: Wagner Plumbing arrives at 19:20, and the arrival time is texted to the tenant](docs/img/dashboard-arrival.png)
+![Night Desk dashboard during the call: the case card is filled and the plumber's phone is ringing](docs/img/dashboard-live.png)
+
+**02:40 at night, a pipe bursts.** The property manager's office is closed. The tenant opens a video call, and Night Desk takes it from there. It sees the water on camera, talks him to the main valve named in the building file, calls the plumber, texts the tenant the arrival time, warns the neighbor below and drafts the owner email and the insurance report. In the morning the manager approves both with one click.
+
+**What runs live**
+
+- **Mazed video call with Percept 1.** The agent sees the caller's camera and logs what it sees on the board as "Seen on camera".
+- **Grok 4.5** is the reasoning model of both agents and runs the conversation.
+- **Grok Voice 3.0** phones the plumber on a real phone line through Mazed, and the arrival time he gives is written back into the case.
+- **MCP tools** connect both agents to our Node backend, which opens the case, calls the contractor, notifies and drafts.
+- **Company rules** decide: office hours, what counts as an emergency, safety steps only from the building file, the owner's cost limit and refused fraud.
+- **Live board** with the timeline, the transcript, the case card and every action with its time and reason.
+- **Approvals.** Nothing reaches the owner or the insurer without the manager's click.
+
+Texts and emails appear on the board and are not sent. The company, buildings, policies and phone numbers in the demo data are invented.
+
+**Run it** with Node 22 or newer, no key needed:
+
+```bash
+npm install
+npm test            # 117 tests, about 2 minutes
+npm run mock        # the whole story in the terminal
+npm run start:mock  # dashboard on http://localhost:3000, click "Run scripted call"
+```
 
 ## The 90-second story
 
@@ -21,11 +44,11 @@ Every hour counts. In Germany, one burst-pipe claim on a residential building co
 
 The dashboard shows all of it live, with the time and the reason for every step.
 
-![Night Desk dashboard during the call: the case card is filled and the plumber's phone is ringing](docs/img/dashboard-live.png)
+![Night Desk dashboard: the plumber confirmed, Wagner Plumbing arrives at 19:20, and the arrival time is texted to the tenant](docs/img/dashboard-arrival.png)
 
 ![Both drafts approved with one click, case closed](docs/img/dashboard-closed.png)
 
-The screenshots come from the scripted run. The case card says "Classified by the company rules", as it does on a live Mazed call without an xAI key.
+The screenshots come from the scripted run, whose clock is set to Friday 18:40. The case card says "Classified by the company rules", as it does on a live Mazed call without an xAI key.
 
 ## Who does what on the call
 
@@ -134,7 +157,7 @@ For the live setup, copy `.env.example` to `.env`, set `NIGHTDESK_KEY` and expos
 
 ## Tests
 
-`npm test` runs 97 tests in about 40 seconds, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
+`npm test` runs 117 tests in about 2 minutes, against a local server and stand-ins, with no key. They cover the MCP protocol and its key check, the Mazed webhook, the plumber dialer and its limits, office hours in Vienna time, and model output that is forced back into the company rules. A case closes in any order. The lockout cost warning, the refused scam call, the next-day ticket, the masked phone numbers and the server hardening each have their own tests.
 
 ## What we built today
 
