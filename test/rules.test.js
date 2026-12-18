@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.js';
 import { loadDemoData, normalizePhone } from '../src/data.js';
-import { buildPlan, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification } from '../src/rules.js';
+import { buildPlan, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
 
 const config = loadConfig({}, {});
 const directory = loadDemoData(config);
@@ -65,4 +65,50 @@ test('the main scenario plan has every expected action', () => {
   assert.ok(estimateCost(classification, contractor) > 500);
   const plan = buildPlan({ classification, tenant, building: directory.building('MG42'), contractor, neighbor: directory.neighborBelow(tenant), ownerLimit: 500, officeOpen: false });
   assert.deepEqual(plan.map((a) => a.kind), ['safety_steps', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report', 'manager_summary']);
+});
+
+test('safer keyword rules: each sentence gets the right category and emergency', () => {
+  const cases = [
+    ['When is my water bill due?', 'general_question', false],
+    ['There is no hot water', 'other_repair', false],
+    ['Water is dripping from the ceiling in the bathroom', 'water_damage', true],
+    ['A pipe burst in the kitchen', 'water_damage', true],
+    ['There is water on the floor under the sink', 'water_damage', true],
+    ['Can I get a second key for the mailbox?', 'other_repair', false],
+    ['I lost my key and cannot get in', 'locked_out', true],
+    ['The tenant has locked herself out, and the key is still inside.', 'locked_out', true],
+    ['My neighbor is stuck in the elevator between two floors', 'elevator_stuck', true],
+    ['Someone is trapped in the lift', 'elevator_stuck', true],
+    ['There is smoke coming from the basement', 'fire', true],
+    ['There is a fire in the bin room', 'fire', true],
+    ['The smoke detector keeps beeping, I think the battery is low', 'other_repair', false],
+    ['There is a smell of gas in the stairwell', 'gas', true],
+    ['There is water everywhere in the kitchen', 'water_damage', true],
+    ['Water is spraying from a pipe under the sink', 'water_damage', true],
+    ['The battery of my e-bike is on fire', 'fire', true],
+    ['There is smoke, and the smoke alarm is beeping', 'fire', true],
+    ['The elevator is stuck on the third floor, nobody is inside', 'other_repair', false],
+    ['Can you give me a lift to the station?', 'other_repair', false],
+  ];
+  for (const [sentence, category, emergency] of cases) {
+    const result = classifyByRules(sentence);
+    assert.deepEqual([result.category, result.emergency], [category, emergency], sentence);
+  }
+  const no = classifyByRules('There is no hot water');
+  assert.equal(no.urgency, 'next_working_day');
+  assert.deepEqual(classifyByRules('There is a smell of gas in the stairwell').safety_actions, ['leave_building', 'ventilate_no_flames', 'call_112']);
+  assert.deepEqual(classifyByRules('There is smoke coming from the basement').safety_actions, ['leave_building', 'call_112']);
+  const lift = classifyByRules('Someone is trapped in the lift');
+  assert.deepEqual([lift.contractor_trade, ...lift.safety_actions], ['none', 'call_112', 'stay_calm']);
+});
+
+test('a category with no contractor still gets its safety steps, the manager alert and the summary', () => {
+  const tenant = directory.tenant('T-MG42-07');
+  const building = directory.building('MG42');
+  const classification = classifyByRules('My neighbor is stuck in the elevator');
+  const plan = buildPlan({ classification, tenant, building, contractor: directory.contractorFor('MG42', classification.contractor_trade), neighbor: null, ownerLimit: 500, officeOpen: false });
+  assert.deepEqual(plan.map((a) => a.kind), ['safety_steps', 'manager_alert', 'manager_summary']);
+  assert.deepEqual(safetySteps(classification.safety_actions, building), ['Call the emergency number 112.', 'Stay calm and do not try to open the elevator doors yourself.']);
+  const fire = buildPlan({ classification: classifyByRules('There is smoke in the stairwell'), tenant, building, contractor: null, neighbor: null, ownerLimit: 500, officeOpen: false });
+  assert.ok(fire.some((a) => a.kind === 'insurance_report' && a.reason === 'Insured damage, the insurer wants an early report'));
 });

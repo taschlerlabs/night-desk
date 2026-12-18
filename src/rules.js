@@ -56,8 +56,8 @@ export function nextOfficeOpening(date) {
   return { en: `${label} at 08:00` };
 }
 
-export const CATEGORIES = ['water_damage', 'gas', 'heating_failure', 'break_in', 'locked_out', 'electrical', 'fraud_attempt', 'other_repair', 'general_question'];
-export const SAFETY_CODES = ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos', 'leave_building', 'call_112', 'ventilate_no_flames', 'stay_outside'];
+export const CATEGORIES = ['water_damage', 'gas', 'fire', 'elevator_stuck', 'heating_failure', 'break_in', 'locked_out', 'electrical', 'fraud_attempt', 'other_repair', 'general_question'];
+export const SAFETY_CODES = ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos', 'leave_building', 'call_112', 'ventilate_no_flames', 'stay_outside', 'stay_calm'];
 export const TRADES = ['plumber', 'electrician', 'locksmith', 'none'];
 export const URGENCIES = ['immediate', 'today', 'next_working_day'];
 
@@ -67,14 +67,14 @@ const CATEGORY_SAFETY = {
   water_damage: ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'],
   gas: ['leave_building', 'ventilate_no_flames', 'call_112'],
   fire: ['leave_building', 'call_112'],
-  elevator_stuck: ['call_112'],
+  elevator_stuck: ['call_112', 'stay_calm'],
   break_in: ['stay_outside', 'call_112', 'take_photos'],
   electrical: ['avoid_electrics'],
 };
 // Always an emergency with its safety steps, however weak the match.
 const ALWAYS_EMERGENCY = new Set(['gas', 'fire']);
 
-const EMERGENCY_CATEGORIES = new Set(['water_damage', 'gas', 'heating_failure', 'break_in', 'locked_out']);
+const EMERGENCY_CATEGORIES = new Set(['water_damage', 'gas', 'fire', 'elevator_stuck', 'heating_failure', 'break_in', 'locked_out']);
 // Damage the building insurance covers. A gas smell alone is no damage.
 const INSURED_CATEGORIES = new Set(['water_damage', 'break_in', 'fire']);
 // Danger to people: the manager hears at once, not only in the morning summary.
@@ -83,6 +83,8 @@ const ALERT_CATEGORIES = new Set(['gas', 'fire', 'elevator_stuck', 'break_in']);
 const LABELS = {
   water_damage: 'Water damage',
   gas: 'Gas smell',
+  fire: 'Fire or smoke',
+  elevator_stuck: 'Person stuck in elevator',
   heating_failure: 'Heating failure',
   break_in: 'Break-in',
   locked_out: 'Locked out',
@@ -131,12 +133,38 @@ export function classifyByRules(description, { language } = {}) {
   if (has(text, /(\bgas\b|gasgeruch|smell of gas)/)) {
     return hit({ category: 'gas', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.gas, notify: ['tenant_text', 'manager_alert'], summary_en: 'Smell of gas in the apartment', reasoning: 'Gas is always an emergency' });
   }
+  // Smoke or fire. A detector that only beeps for a new battery is not a fire, and the word battery
+  // must not hide a real one ("fire in the battery room", "smoke, and the alarm is beeping").
+  const withoutAlarm = text
+    .replace(/\b(smoke|fire)\s*(detectors?|alarms?)\b/g, ' ')
+    .replace(/\b(rauchmelder|brandmelder|feueralarm)\b/g, ' ');
+  if (has(withoutAlarm, /\b(fire|smoke|smoking|flames|burning|rauch|feuer|brennt)\b/)) {
+    return hit({ category: 'fire', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.fire, notify: ['tenant_text', 'manager_alert'], summary_en: 'Smoke or fire in the building', reasoning: 'Fire and smoke are always an emergency' });
+  }
+  // A person trapped in the cabin. "The elevator is stuck" with nobody in it, and "give me a lift", are not this.
+  const inElevator = /(elevator|aufzug|\b(in|inside) (the |a )?lift\b)/;
+  const personTrapped = /(trapped|eingeschlossen|eingesperrt)/.test(text)
+    || (/\b(stuck|stecke|stecken|steckt)\b/.test(text)
+      && /\b(someone|somebody|person|people|neighbor|neighbour|child|children|jemand|nachbar\w*|i am stuck|i'm stuck|we are stuck|we're stuck|ich stecke|wir stecken)\b/.test(text));
+  if (has(text, inElevator) && personTrapped) {
+    return hit({ category: 'elevator_stuck', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.elevator_stuck, notify: ['tenant_text', 'manager_alert'], summary_en: 'A person is stuck in the elevator', reasoning: 'A person trapped in the elevator is an emergency' });
+  }
   const tap = has(text, /(tap|faucet|wasserhahn|hahn|toilet|wc|spülung)/) && has(text, /(drip|tropf|runs|rinnt)/);
   const spreading = has(text, /(floor|boden|wall|wand|ceiling|decke|burst|geplatzt|flood|überschwemm)/) || affectsBelow;
   if (tap && !spreading) {
     return hit({ contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water is not an emergency' });
   }
-  if (has(text, /(water|wasser|leak|pipe|rohr|flood|burst|undicht)/)) {
+  // A bill or no hot water is not water damage. A floor or a wall in that sentence is a place, not a leak.
+  const activeLeak = /(\bleak|\bburst|\bflood(?:ing|ed|s)?\b|drip|\bpipe|everywhere|pouring|gushing|spraying|coming out|running out|keeps coming|tropf|geplatzt|undicht|überall|überschwemm|rohr)/;
+  const wetPlace = /(floor|boden|wall|wand|ceiling|decke)/;
+  if (has(text, /(bill|invoice|rechnung|abrechnung)/) && !has(text, activeLeak)) {
+    return hit({ category: 'general_question', summary_en: 'Question about a bill', reasoning: 'A billing question waits for the office' });
+  }
+  if (has(text, /(hot water|warm water|warmwasser|warmes wasser)/) && !has(text, activeLeak)) {
+    return hit({ contractor_trade: 'plumber', summary_en: 'No hot water', reasoning: 'No hot water is a repair for the next working day' });
+  }
+  const strongLeak = has(text, /(burst pipe|pipe (has )?burst|pipe is leaking|leaking pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|rohrbruch|undicht|geplatzt|überschwemm)/);
+  if ((has(text, /(water|wasser)/) && (has(text, activeLeak) || has(text, wetPlace))) || strongLeak) {
     return hit({
       category: 'water_damage',
       emergency: true,
@@ -152,7 +180,7 @@ export function classifyByRules(description, { language } = {}) {
   if (has(text, /(break-in|broken into|burglar|einbruch|eingebrochen)/)) {
     return hit({ category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.break_in, contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency' });
   }
-  if (has(text, /(locked out|lock myself out|locked myself|ausgesperrt|schlüssel|schluessel|key)/)) {
+  if (has(text, /(locked out|lock(ed)? (myself|herself|himself|themselves|ourselves) out|locked myself|lost my keys?|keys? (is|are) (still )?inside|ausgesperrt|schlüssel|schluessel)/)) {
     return hit({ category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Blocked access is an emergency, the tenant pays the locksmith' });
   }
   if (has(text, /(heating|heizung|radiator|heizkörper)/)) {
@@ -219,6 +247,7 @@ const SAFETY_TEXT = {
   ventilate_no_flames: () => 'Open the windows on your way out and do not use any flame.',
   call_112: () => 'Call the emergency number 112.',
   stay_outside: () => 'Wait outside until help arrives and touch nothing.',
+  stay_calm: () => 'Stay calm and do not try to open the elevator doors yourself.',
 };
 
 // Safety steps only ever come from this table and the building file, never from a model.
