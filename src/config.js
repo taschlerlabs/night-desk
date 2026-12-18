@@ -72,6 +72,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedAuthKey: env.MAZED_AUTH_KEY || '',
     mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
     mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
+    // The Mazed agent that takes the tenant's video call: a webhook without our key is checked against it.
+    mazedTenantAgent: env.MAZED_TENANT_AGENT || 'prj_aynapinikls2',
     mazedFromNumber: env.MAZED_FROM_NUMBER || '',
     // Real calls are rationed: at most one dial per gap and this many per server lifetime.
     mazedDialMinGapMs: dialNum(env.NIGHTDESK_DIAL_MIN_GAP_MS, 180000),

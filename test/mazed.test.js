@@ -200,7 +200,8 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   assert.equal(odd.status, 200);
   assert.equal((await odd.json()).call_id, null, 'no live call, nothing ended');
   const remote = await fetch(`${ctx.base}/api/mazed/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' }, body: '{"type":"session.completed"}' });
-  assert.equal(remote.status, 401, 'the webhook needs the key from outside');
+  assert.equal(remote.status, 200, 'without the key from outside the webhook is only a hint');
+  assert.equal((await remote.json()).verified, false, 'no session id, nothing ended');
   assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
 });
 
@@ -1029,5 +1030,40 @@ test('the arrival from the plumber transcript lands within 10 s of the call end,
       Object.assign(ctx.app.config, saved);
       mazed.close();
     }
+  }
+});
+
+test('a webhook without the key ends a call only after Mazed confirms the session is ours and over', async () => {
+  const lookups = [];
+  const mazed = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    lookups.push({ url: req.url, auth: req.headers.authorization });
+    const known = { '/sessions/ses_tenant000001': { id: 'ses_tenant000001', agent_id: 'prj_tenant', status: 'completed', transcript: [{ role: 'end_user', text: 'Thanks, bye.', at: new Date().toISOString() }] }, '/sessions/ses_foreign00001': { id: 'ses_foreign00001', agent_id: 'prj_someone', status: 'completed', transcript: [] }, '/sessions/ses_active000001': { id: 'ses_active000001', agent_id: 'prj_tenant', status: 'active', transcript: [] } }[req.url];
+    res.writeHead(known ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(known || { error: { message: 'Nothing in this workspace has that id.' } }));
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedTenantAgent: 'prj_tenant' });
+  const remote = (body) => fetch(`${ctx.base}/api/mazed/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.7' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const tenantStatus = async () => (await state()).calls.find((c) => c.role === 'tenant').status;
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    for (const id of ['ses_unknown0001', 'ses_foreign00001', 'ses_active000001']) {
+      const forged = await remote({ type: 'session.completed', data: { id } });
+      assert.equal(forged.status, 200);
+      assert.equal(forged.body.verified, false, id);
+      assert.equal(await tenantStatus(), 'live', `${id} ends nothing`);
+    }
+    assert.ok((await state()).timeline.some((e) => e.title === 'Mazed event ignored: could not verify'));
+    assert.deepEqual(lookups.map((l) => l.auth), ['Bearer mk-test', 'Bearer mk-test', 'Bearer mk-test']);
+    const real = await remote({ type: 'session.completed', data: { id: 'ses_tenant000001' } });
+    assert.equal(real.body.verified, true);
+    assert.equal(await tenantStatus(), 'ended');
+    assert.ok((await state()).timeline.some((e) => e.reason === 'Mazed reported the call finished'));
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
   }
 });

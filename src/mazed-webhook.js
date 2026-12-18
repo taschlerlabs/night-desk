@@ -20,8 +20,7 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     fs.appendFileSync(config.mazedLogPath, `${JSON.stringify({ receivedAt: new Date().toISOString(), contentType: headers['content-type'] || null, body: raw })}\n`);
   }
 
-  function handle(raw, headers = {}) {
-    keepRaw(raw, headers);
+  function parse(raw) {
     let body = null;
     try {
       body = raw ? JSON.parse(raw) : null;
@@ -31,6 +30,13 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     const data = body && typeof body === 'object' ? { ...body, ...(isObject(body.data) ? body.data : {}), ...(isObject(body.session) ? body.session : {}) } : {};
     const type = String(first(body?.type, body?.event, body?.event_type, body?.name, data.type) || '');
     const sessionId = first(data.session_id, data.sessionId, body?.session?.id, body?.data?.id, data.id) || null;
+    return { body, data, type, sessionId };
+  }
+
+  // A request with the key: trusted as it is.
+  function handle(raw, headers = {}) {
+    keepRaw(raw, headers);
+    const { body, data, type, sessionId } = parse(raw);
     const transcript = readTranscript(first(data.transcript, data.messages, data.conversation));
     const finished = type ? FINISHED.test(type) : Boolean(transcript.length) || !body;
 
@@ -38,8 +44,60 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
       store.log({ kind: 'call', title: `Mazed event: ${type || 'unknown'}`, reason: 'Event from Mazed' });
       return { ok: true, event: type || null, finished: false };
     }
+    return finish({ call: liveCall(sessionId), sessionId, transcript, data, type });
+  }
 
-    const call = liveCall(sessionId);
+  // Mazed's webhook form cannot hold our key. A request without it is only a hint: its session id is checked with
+  // GET {MAZED_API_URL}/sessions/{id}, and only a finished session of one of our agents ends a call. Never logs the key.
+  const verifying = new Set();
+  const recent = []; // times of verification requests in the last minute
+  const ignoredLines = [];
+  function ignored(why) {
+    // At most five lines a minute, so forged requests cannot flood the public board.
+    while (ignoredLines.length && Date.now() - ignoredLines[0] > 60000) ignoredLines.shift();
+    if (ignoredLines.length < 5) {
+      ignoredLines.push(Date.now());
+      store.log({ kind: 'warn', title: 'Mazed event ignored: could not verify', reason: why });
+    }
+    return { ok: true, verified: false };
+  }
+
+  async function handleUnverified(raw) {
+    const { sessionId } = parse(raw);
+    const id = typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId) ? sessionId : null;
+    if (!id) return ignored('The event names no session');
+    if (!config.mazedAuthKey) return ignored('No Mazed key is set to check the session');
+    while (recent.length && Date.now() - recent[0] > 60000) recent.shift();
+    if (verifying.has(id) || recent.length >= 30) return ignored('Too many unverified events');
+    verifying.add(id);
+    recent.push(Date.now());
+    let session = null;
+    try {
+      const res = await fetch(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      session = res.ok ? await res.json().catch(() => null) : null;
+    } catch {
+      session = null;
+    } finally {
+      verifying.delete(id);
+    }
+    if (!isObject(session) || session.id !== id) return ignored('Mazed does not know this session');
+    const status = String(session.status || '').toLowerCase();
+    if (!['completed', 'abandoned', 'ended'].includes(status)) return ignored(`The session is ${status.replace(/[^\w-]/g, '').slice(0, 20) || 'not over'}`);
+    const agent = session.agent_id;
+    const tenantAgent = agent && agent === config.mazedTenantAgent;
+    const plumberAgent = agent && [config.mazedPlumberAgent, config.mazedPlumberProject].includes(agent);
+    if (!tenantAgent && !plumberAgent) return ignored('The session belongs to another agent');
+    const live = tenantAgent ? mcp.liveCalls() : plumberMcp?.liveCalls() || [];
+    const call = live.find((c) => c.mazedSessionId === id) || live.filter((c) => !c.mazedSessionId).at(-1) || null;
+    const transcript = readTranscript(first(session.transcript, session.messages));
+    return { ...finish({ call, sessionId: id, transcript, data: session, type: `session.${status}` }), verified: true };
+  }
+
+  function finish({ call, sessionId, transcript, data, type }) {
     const seconds = Number(first(data.duration_seconds, data.durationSeconds, data.duration));
     if (call) {
       if (sessionId) call.mazedSessionId = sessionId;
@@ -59,7 +117,7 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
     return { ok: true, event: type || null, finished: true, call_id: call?.id || null };
   }
 
-  return { handle };
+  return { handle, handleUnverified };
 }
 
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);

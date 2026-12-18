@@ -162,6 +162,10 @@ export function createApp(config) {
         if (config.accessKey && segment !== config.accessKey) return send(res, 401, { error: 'Missing or wrong key' });
         return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
       }
+      // Without the key from outside, a Mazed webhook is only a hint that is checked with Mazed's API first.
+      if (req.method === 'POST' && url.pathname === '/api/mazed/webhook' && !mayChange(url, req)) {
+        return send(res, 200, await mazedWebhook.handleUnverified(await readRaw(req)));
+      }
       if (url.pathname.startsWith('/api/')) {
         const readOnly = req.method === 'GET' && READ_ONLY.has(url.pathname);
         if (!readOnly && !mayChange(url, req)) return send(res, 401, { error: 'Missing or wrong key' });

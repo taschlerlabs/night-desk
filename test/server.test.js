@@ -61,9 +61,11 @@ test('with a key: the board is public and read-only, every change needs the key,
   try {
     for (const path of ['/api/state', '/api/health', '/api/clock', '/api/scenarios', '/']) assert.equal((await fetch(`${locked.base}${path}`, { headers: remote })).status, 200, path);
     assert.equal((await fetch(`${locked.base}/api/health`, { headers: remote }).then((r) => r.json())).locked, true);
-    for (const path of ['/api/reset', '/api/demo/run', '/api/tools/lookup_tenant', '/api/mazed/webhook', '/api/cases/ND-1/actions/A1/approve']) {
+    for (const path of ['/api/reset', '/api/demo/run', '/api/tools/lookup_tenant', '/api/cases/ND-1/actions/A1/approve']) {
       assert.equal((await postAs(path, remote)).status, 401, `${path} refused without the key`);
     }
+    // The Mazed webhook without the key is only a hint that Mazed's API has to confirm: nothing happens here.
+    assert.equal(await postAs('/api/mazed/webhook', remote).then((r) => r.json()).then((b) => b.verified), false);
     assert.equal((await postAs('/mcp', remote)).status, 401);
     assert.equal((await postAs('/mcp')).status, 401, 'MCP always needs the key');
     assert.equal((await postAs('/api/reset?key=secret123', remote)).status, 200);
