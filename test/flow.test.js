@@ -61,7 +61,7 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
 
   // Actions and their states
   assert.equal(byKind(caseRecord, 'call_contractor').state, 'done');
-  assert.match(byKind(caseRecord, 'call_contractor').detail, /Arrives in 40 min/);
+  assert.match(byKind(caseRecord, 'call_contractor').detail, /^Arrives at about \d\d:\d\d, in 40 minutes$/);
   assert.equal(byKind(caseRecord, 'notify_tenant').state, 'done');
   assert.match(byKind(caseRecord, 'notify_tenant').message.body, /40 minutes/);
   const neighbor = byKind(caseRecord, 'notify_neighbor');
@@ -84,9 +84,14 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.ok(agentLines.some((t) => t.includes('confirmed')));
   assert.ok(tenantCall.transcript.some((l) => l.role === 'system' && l.text.includes('40 minutes')));
 
-  // The timeline logs time and reason for every step
+  // The timeline logs time and reason for every step, in plain sentences
+  assert.ok(state.timeline.some((e) => /^Matthias Stadlinger of Wagner Plumbing confirmed: \d\d:\d\d \(40 minutes\)$/.test(e.title)));
+  assert.equal(state.timeline.find((e) => e.title.startsWith('Case ND-1001')).reason, 'Running water outside office hours is an emergency under the company rules.');
+  assert.equal(caseRecord.summaryEn, 'Water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below');
+  assert.equal(state.timeline.find((e) => e.title.startsWith('Incoming call')).reason, 'After-hours line');
+  assert.doesNotMatch(JSON.stringify(state), /\d min\b/, 'always minutes, never min');
   const titles = state.timeline.map((e) => e.title);
-  for (const expected of ['Caller identified: Nikolas Taschler', 'Case ND-1001: Water damage, emergency', 'Calling Wagner Plumbing', 'Matthias Stadlinger of Wagner Plumbing confirmed: 40 min', 'Arrival time texted to Nikolas Taschler', 'Neighbor below warned: Mehmet Yilmaz, Apt 4']) {
+  for (const expected of ['Caller identified: Nikolas Taschler', 'Case ND-1001: Water damage, emergency', 'Calling Wagner Plumbing', 'Matthias Stadlinger of Wagner Plumbing confirmed: ', 'Arrival time texted to Nikolas Taschler', 'Neighbor below warned: Mehmet Yilmaz, Apt 4']) {
     assert.ok(titles.some((t) => t.startsWith(expected)), `timeline has "${expected}"`);
   }
   assert.ok(state.timeline.every((e) => e.at && e.title));

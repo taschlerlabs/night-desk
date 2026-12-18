@@ -131,7 +131,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
       // Without the live xAI voice the phone and the demo button play a script, and the board says so.
       const channel = scenario || config.mock ? 'scripted' : 'xai';
       const call = newCall({ role: 'tenant', status: 'connecting', channel, from: from || config.liveTenantPhone, scenario, language });
-      store.log({ kind: 'call', title: 'Incoming call', detail: call.from, reason: mode === 'text' ? 'Scripted demo call' : 'After-hours line', callId: call.id });
+      store.log({ kind: 'call', title: 'Incoming call', detail: call.from, reason: 'After-hours line', callId: call.id });
       // An audio call starts its voice session when the phone page connects with its sample rate.
       if (mode === 'text') startSession(call, { mode: 'text' });
       return call;

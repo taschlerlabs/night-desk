@@ -81,7 +81,7 @@ test('live text call: realtime protocol, tool batching and Grok classification',
     assert.ok(classify.body.text.format.schema.required.includes('safety_actions'));
     assert.equal(caseRecord.classifiedBy.source, 'grok');
     assert.equal(caseRecord.estimate, 900, 'Grok estimate used');
-    assert.match(caseRecord.summaryEn, /kitchen sink/, 'Grok summary used');
+    assert.equal(caseRecord.summaryEn, grokAnswer.summary_en, 'Grok summary used');
 
     // Voice: URL, auth and session.update per the docs
     const log = ctx.app.fake.log;

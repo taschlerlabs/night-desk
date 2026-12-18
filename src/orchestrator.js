@@ -3,6 +3,23 @@ import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, merge
 import * as text from './messages.js';
 import { etaSystemMessage } from './prompts.js';
 
+// Periods inside these stay put, so "Mr. Taschler, Apt. 7" is not cut into two sentences.
+const ABBREV = /\b(Mr|Mrs|Ms|Dr|Apt|St|No)\./g;
+
+// One or two clean sentences from what the caller reported, without the trailing period, for the case card.
+// Empty when the report has no words, so the caller keeps the rules sentence instead of a blank card.
+export function summaryOf(text) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  const marked = flat.replace(ABBREV, (m) => m.replaceAll('.', '\u0000'));
+  const parts = marked.match(/[^.!?]+[.!?]*/g);
+  let out = (parts || [marked]).slice(0, 2).join(' ').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  out = out.replace(/\u0000/g, '.');
+  if (out.length > 220) out = `${out.slice(0, 220).replace(/\s+\S*$/, '').replace(/[.\s]+$/, '')}…`;
+  if (!out || !/[0-9A-Za-z]/.test(out)) return '';
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
 // The backend's brain: opens cases, plans the actions from the classification and the company rules, runs them
 // when the agent asks (or on autopilot), and logs every step with its time and reason.
 export function createOrchestrator({ config, store, directory }) {
@@ -72,7 +89,7 @@ export function createOrchestrator({ config, store, directory }) {
     const kept = raw.category === result.category;
     if (kept && !rules.matched) {
       result.summary_en = String(args.description || '').trim().replace(/\.$/, '') || categoryLabel(result.category);
-      result.reasoning = 'No company rule matched, the agent judged it from the call';
+      result.reasoning = 'No company rule matched, so the agent judged it from the call.';
     }
     const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
     const said = `${CATEGORIES.includes(raw.category) ? categoryLabel(raw.category) : 'an unknown category'}, emergency ${raw.emergency === undefined ? 'not given' : raw.emergency ? 'yes' : 'no'}`;
@@ -121,6 +138,9 @@ export function createOrchestrator({ config, store, directory }) {
       : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
     const c = classified.result;
     if (language === 'de' || language === 'en') c.caller_language = language;
+    // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
+    const said = summaryOf(description);
+    if (said && (classified.source !== 'grok' || !String(c.summary_en || '').trim())) c.summary_en = said;
 
     const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
     const neighbor = tenant ? directory.neighborBelow(tenant) : null;
@@ -189,8 +209,12 @@ export function createOrchestrator({ config, store, directory }) {
           ? `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
           : classified.note === "the agent's choice was overruled"
             ? "Classified by the company rules, the agent's choice was overruled"
-            : classified.note || 'Company rules';
-    log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason: `${how}. ${c.reasoning}`, callId: ctx.callId });
+            : classified.note || '';
+    const trimmedWhy = String(c.reasoning || '').trim();
+    const why = !trimmedWhy ? '' : /[.!?]$/.test(trimmedWhy) ? trimmedWhy : `${trimmedWhy}.`;
+    const howText = String(how || '').trim().replace(/[.]+$/, '');
+    const reason = howText && why ? `${howText}. ${why}` : howText ? `${howText}.` : why;
+    log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason, callId: ctx.callId });
     if (classified.overruled) {
       caseRecord.flags.push('review');
       log(caseRecord, { kind: 'warn', title: `Rules overruled the agent: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `The agent said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
@@ -421,8 +445,8 @@ export function createOrchestrator({ config, store, directory }) {
     const arrival = clockTime(new Date(nowMs() + eta * 60000));
     caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null };
     const action = actionOf(caseRecord, 'call_contractor');
-    if (action) setAction(caseRecord, action, 'done', { detail: `Arrives in ${eta} min, about ${arrival}` });
-    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${eta} min, about ${arrival}`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
+    if (action) setAction(caseRecord, action, 'done', { detail: `Arrives at about ${arrival}, in ${eta} minutes` });
+    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${arrival} (${eta} minutes)`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
 
     notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);

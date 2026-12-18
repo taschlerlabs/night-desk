@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.js';
 import { loadDemoData, normalizePhone } from '../src/data.js';
+import { summaryOf } from '../src/orchestrator.js';
 import { buildPlan, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
 
 const config = loadConfig({}, {});
@@ -100,6 +101,13 @@ test('safer keyword rules: each sentence gets the right category and emergency',
   assert.deepEqual(classifyByRules('There is smoke coming from the basement').safety_actions, ['leave_building', 'call_112']);
   const lift = classifyByRules('Someone is trapped in the lift');
   assert.deepEqual([lift.contractor_trade, ...lift.safety_actions], ['none', 'call_112', 'stay_calm']);
+});
+
+test('the case card keeps one or two sentences and does not split names', () => {
+  assert.equal(summaryOf('Water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below.'), 'Water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below');
+  assert.equal(summaryOf('Mr. Taschler, Apt. 7. Water is on the floor. It drips into the apartment below.'), 'Mr. Taschler, Apt. 7. Water is on the floor');
+  assert.equal(summaryOf('...'), '');
+  assert.equal(summaryOf(''), '');
 });
 
 test('a category with no contractor still gets its safety steps, the manager alert and the summary', () => {

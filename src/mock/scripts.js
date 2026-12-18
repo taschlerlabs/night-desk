@@ -25,7 +25,7 @@ export const SCRIPTS = {
       say("Good. I'm calling Wagner Plumbing right now, and I've warned your neighbor below in Apartment four. You'll get a text with the arrival time."),
       say('Matthias Stadlinger from Wagner Plumbing just confirmed. He will be with you in about 40 minutes, and I have sent you a text with the time.'),
       calls(['draft_owner_email'], ['draft_insurance_report']),
-      say("You're welcome, Nikolas. I've prepared an update for the owner and the report for the insurance company, and the property manager approves both in the morning. Good night."),
+      say("You're welcome, Nikolas. I've prepared an update for the owner and the report for the insurance company, and Eva Lindner, the property manager, approves both in the morning. Good night."),
     ],
   },
 
@@ -55,8 +55,8 @@ export const SCRIPTS = {
       GREETING,
       calls(['lookup_tenant', { phone: '{caller}' }]),
       calls(['create_case', { description: 'Caller says he is from Wagner Plumbing and asks to change the bank details for all invoices to a new IBAN.', caller_language: 'en' }]),
-      say("I'm sorry, I can't change any bank details over the phone. The property manager will call Wagner Plumbing back on the number we have on file."),
-      say('I understand. The property manager will call back on the known number tomorrow morning. Goodbye.'),
+      say("I'm sorry, I can't change any bank details over the phone. Eva Lindner, the property manager, will call Wagner Plumbing back on the number we have on file."),
+      say('I understand. Eva Lindner, the property manager, will call back on the known number tomorrow morning. Goodbye.'),
     ],
   },
 
