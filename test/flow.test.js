@@ -32,7 +32,8 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(caseRecord.category, 'water_damage');
   assert.equal(caseRecord.emergency, true);
   assert.equal(caseRecord.officeOpen, false);
-  assert.equal(caseRecord.tenant.name, 'Anna Huber');
+  assert.equal(caseRecord.tenant.name, 'Nikolas Taschler');
+  assert.equal(caseRecord.contractor.contact, 'Matthias Stadlinger');
   assert.equal(caseRecord.tenant.unit, 'Apt 7, 2nd floor');
   assert.equal(caseRecord.building.address, 'Margaretenstrasse 42, 1050 Vienna');
   assert.equal(caseRecord.building.policy, 'WH-2291-0042');
@@ -57,7 +58,7 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(neighbor.message.to, '+43 660 0000004');
   assert.match(neighbor.message.body, /Mr\. Yilmaz\. Water is leaking in the apartment above you, Apt 7\./);
   assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
-  assert.match(byKind(caseRecord, 'owner_email').message.body, /^Dear Dr\. Berger,\n\nOn December 18 at \d\d:\d\d, our tenant Anna Huber called us from Apt 7\./);
+  assert.match(byKind(caseRecord, 'owner_email').message.body, /^Dear Dr\. Berger,\n\nOn December 18 at \d\d:\d\d, our tenant Nikolas Taschler called us from Apt 7\./);
   assert.equal(byKind(caseRecord, 'insurance_report').state, 'waiting_approval');
   assert.match(byKind(caseRecord, 'insurance_report').message.body, /Policy number: WH-2291-0042/);
   assert.equal(byKind(caseRecord, 'manager_summary').state, 'done');
@@ -74,7 +75,7 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
 
   // The timeline logs time and reason for every step
   const titles = state.timeline.map((e) => e.title);
-  for (const expected of ['Caller identified: Anna Huber', 'Case ND-1001: Water damage, emergency', 'Calling Wagner Plumbing', 'Wagner Plumbing confirmed: 40 min', 'Arrival time texted to Anna Huber', 'Neighbor below warned: Mehmet Yilmaz, Apt 4']) {
+  for (const expected of ['Caller identified: Nikolas Taschler', 'Case ND-1001: Water damage, emergency', 'Calling Wagner Plumbing', 'Matthias Stadlinger of Wagner Plumbing confirmed: 40 min', 'Arrival time texted to Nikolas Taschler', 'Neighbor below warned: Mehmet Yilmaz, Apt 4']) {
     assert.ok(titles.some((t) => t.startsWith(expected)), `timeline has "${expected}"`);
   }
   assert.ok(state.timeline.every((e) => e.at && e.title));
@@ -137,7 +138,7 @@ test('voice platform webhook: phone number plus transcript runs the whole case',
   assert.equal(status, 200);
   assert.equal(body.category, 'water_damage');
   assert.ok(body.safety_steps.length >= 3);
-  assert.equal(body.tenant.name, 'Anna Huber');
+  assert.equal(body.tenant.name, 'Nikolas Taschler');
   const state = await waitUntil(async () => {
     const { body: s } = await get(ctx.base, '/api/state');
     return s.cases[0]?.eta ? s : null;

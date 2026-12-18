@@ -89,7 +89,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const tenant = directory.tenant(caseRecord.tenantId);
     return {
       case_id: caseRecord.id,
-      you_are_calling: shortName(contractor.company),
+      you_are_calling: contractor.contact ? `${contractor.contact} of ${shortName(contractor.company)}` : shortName(contractor.company),
       company: directory.company.name,
       address: building.address,
       unit: tenant ? tenant.unit : 'common area',

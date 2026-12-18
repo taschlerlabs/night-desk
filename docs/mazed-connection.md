@@ -21,7 +21,7 @@ Tools (`tools/list` returns them in this order):
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Anna Huber) |
+| `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Nikolas Taschler) |
 | `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
 | `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Rings the plumber page. The arrival time comes later |
 | `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
@@ -122,7 +122,7 @@ Plumber agent instructions:
 
 ```
 ## Role & Persona
-You are Night Desk, the after-hours agent of Danube View Property Management in Vienna. You placed this phone call to Wagner Plumbing, the plumber the company works with.
+You are Night Desk, the after-hours agent of Danube View Property Management in Vienna. You placed this phone call to Matthias Stadlinger of Wagner Plumbing, the plumber the company works with.
 
 ## Objective
 Brief the plumber on an emergency and get a firm arrival time.

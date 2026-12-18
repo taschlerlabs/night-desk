@@ -129,7 +129,7 @@ function watchTexts(tenantPhone) {
 
 async function setupTenant() {
   $('title').textContent = 'After-hours line';
-  $('sub').textContent = 'Anna Huber · Margaretenstrasse 42, Apt 7';
+  $('sub').textContent = 'Nikolas Taschler · Margaretenstrasse 42, Apt 7';
   show('tenant');
   show('scenario-row', mode === 'mock');
   if (mode === 'mock') {
@@ -164,7 +164,7 @@ async function setupTenant() {
 function setupContractor() {
   const only = query.get('id'); // optional contractor id, for example plumber-1
   $('title').textContent = 'Plumber on call';
-  $('sub').textContent = 'Wagner Plumbing · rings when Night Desk calls';
+  $('sub').textContent = 'Matthias Stadlinger, Wagner Plumbing · rings when Night Desk calls';
   show('contractor');
   let ringingId = null;
 

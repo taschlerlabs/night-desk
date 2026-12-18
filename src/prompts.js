@@ -56,7 +56,7 @@ export function contractorInstructions({ company, contractor, caseRecord, buildi
   const startLanguage = contractor.languages.includes('en') ? 'English' : 'German';
   const valve = caseRecord.category === 'water_damage' ? `\n- Main water valve: ${building.main_water_valve}` : '';
   return `## Role & Persona
-You are Night Desk, the after-hours agent of ${company.name}. You placed this phone call to ${shortName(contractor.company)}, a ${contractor.trade} the company works with.
+You are Night Desk, the after-hours agent of ${company.name}. You placed this phone call to ${contractor.contact ? `${contractor.contact} of ` : ''}${shortName(contractor.company)}, a ${contractor.trade} the company works with.
 
 ## Objective
 Brief the ${contractor.trade} on an emergency and get a firm arrival time.

@@ -17,6 +17,8 @@ export function createOrchestrator({ config, store, directory }) {
   };
   const actionOf = (caseRecord, kind) => caseRecord?.actions.find((a) => a.kind === kind) || null;
   const log = (caseRecord, entry) => store.log({ caseId: caseRecord?.id, ...entry });
+  // The person on the phone, as the board names them: "Matthias Stadlinger of Wagner Plumbing".
+  const who = (caseRecord) => (caseRecord.contractor.contact ? `${caseRecord.contractor.contact} of ${caseRecord.contractor.company}` : caseRecord.contractor.company);
 
   function setAction(caseRecord, action, state, fields = {}) {
     Object.assign(action, fields, { state, updatedAt: demoNow().toISOString() });
@@ -106,7 +108,7 @@ export function createOrchestrator({ config, store, directory }) {
       safety: safetySteps(c.safety_actions, building),
       safetyCodes: c.safety_actions,
       contractorId: contractor && plan.some((a) => a.kind === 'call_contractor') ? contractor.id : null,
-      contractor: contractor ? { company: shortName(contractor.company), trade: contractor.trade, phone: contractor.phone, callout: contractor.callout_eur, hourly: contractor.hourly_eur } : null,
+      contractor: contractor ? { company: shortName(contractor.company), contact: contractor.contact || null, trade: contractor.trade, phone: contractor.phone, callout: contractor.callout_eur, hourly: contractor.hourly_eur } : null,
       estimate: estimateCost(c, contractor),
       ownerLimit,
       tenantPays: c.tenant_pays,
@@ -308,7 +310,7 @@ export function createOrchestrator({ config, store, directory }) {
     caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null };
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'done', { detail: `Arrives in ${eta} min, about ${arrival}` });
-    log(caseRecord, { kind: 'action', title: `${caseRecord.contractor.company} confirmed: ${eta} min, about ${arrival}`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
+    log(caseRecord, { kind: 'action', title: `${who(caseRecord)} confirmed: ${eta} min, about ${arrival}`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
 
     notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
@@ -404,7 +406,7 @@ export function createOrchestrator({ config, store, directory }) {
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) delete action.hint;
     if (action?.state === 'running') setAction(caseRecord, action, 'running', { detail: `On the phone with ${caseRecord.contractor.company}` });
-    log(caseRecord, { kind: 'call', title: `${caseRecord.contractor.company} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the plumber line', callId: call.id });
+    log(caseRecord, { kind: 'call', title: `${who(caseRecord)} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the plumber line', callId: call.id });
   }
 
   function onContractorMissed(call) {

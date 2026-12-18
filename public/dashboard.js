@@ -170,7 +170,7 @@ function renderCalls(calls, names, c) {
           seenLines.add(id);
           const speaker =
             l.role === 'contractor' && names[call.contractorId] ? names[call.contractorId] : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
-          return `<p class="line ${esc(l.role)} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
+          return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span>${esc(l.text)}</p>`;
         })
         .join('');
       return `<div class="callbox ${call.status === 'live' ? 'live' : ''}"><h3>${who}${status}</h3>${lines}</div>`;
@@ -181,7 +181,7 @@ function renderCalls(calls, names, c) {
 function render(state) {
   const c = state.cases.at(-1) || null;
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
-  const names = Object.fromEntries(state.cases.filter((x) => x.contractor).map((x) => [x.contractorId, x.contractor.company]));
+  const names = Object.fromEntries(state.cases.filter((x) => x.contractor).map((x) => [x.contractorId, x.contractor.contact ? `${x.contractor.contact}, ${x.contractor.company}` : x.contractor.company]));
   $('case').innerHTML = renderCase(c, state);
   $('actions').innerHTML = c ? c.actions.map((a) => renderAction(c, a)).join('') : '';
   $('actions-title').classList.toggle('hidden', !c);

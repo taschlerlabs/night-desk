@@ -5,7 +5,7 @@ import { categoryLabel, clockTime, shortName, viennaParts } from './rules.js';
 const SENDER = 'Danube View Property Management';
 
 // The demo data has no gender field, so titles come from the invented first names.
-const TITLES = { anna: 'Ms.', lena: 'Ms.', eva: 'Ms.', mehmet: 'Mr.', thomas: 'Mr.' };
+const TITLES = { nikolas: 'Mr.', matthias: 'Mr.', lena: 'Ms.', eva: 'Ms.', mehmet: 'Mr.', thomas: 'Mr.' };
 const surname = (person) => person.name.split(' ').slice(-1)[0];
 const formal = (person) => {
   if (person.name.startsWith('Dr.')) return `Dr. ${surname(person)}`;

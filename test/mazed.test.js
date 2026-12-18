@@ -93,7 +93,7 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
 
   const who = await tool(session, 'lookup_tenant', {});
   assert.equal(who.found, true);
-  assert.equal(who.name, 'Anna Huber');
+  assert.equal(who.name, 'Nikolas Taschler');
 
   const opened = await tool(session, 'create_case', { description: PIPE });
   assert.equal(opened.category, 'water_damage');
@@ -238,7 +238,7 @@ test('Mazed plumber leg: our backend dials through Mazed, the plumber agent read
     const { body } = await rpc('tools/list', {}, { session: plumber.session, path: '/mcp/plumber' });
     assert.deepEqual(body.result.tools.map((t) => t.name), ['get_case_brief', 'confirm_arrival', 'report_unavailable']);
     const brief = await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
-    assert.equal(brief.you_are_calling, 'Wagner Plumbing');
+    assert.equal(brief.you_are_calling, 'Matthias Stadlinger of Wagner Plumbing');
     assert.equal(brief.address, 'Margaretenstrasse 42, 1050 Vienna');
     assert.equal(brief.main_water_valve, 'Basement, door B, red wheel left of the meters');
     ringing = (await state()).calls.find((c) => c.role === 'contractor');

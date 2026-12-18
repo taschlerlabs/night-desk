@@ -11,7 +11,7 @@ export const SCRIPTS = {
     language: 'en',
     from: 'LIVE_TENANT_PHONE',
     caller: [
-      "Hi, this is Anna Huber from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
+      "Hi, this is Nikolas Taschler from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
       "Okay, I closed the valve under the sink. It's only dripping now.",
       { waitFor: 'eta' },
       'Thank you so much.',
@@ -20,12 +20,12 @@ export const SCRIPTS = {
       GREETING,
       calls(['lookup_tenant', { phone: '{caller}' }]),
       calls(['create_case', { description: 'Water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below.', caller_language: 'en' }]),
-      say('Thank you, Anna. I have you at Margaretenstrasse 42, Apartment seven. First, close the shut-off valve under the sink if you can reach it safely. If the water keeps coming, the main valve is in the basement, behind door B, the red wheel left of the meters. Stay away from outlets near the water, and take a few photos for the insurance claim.'),
+      say('Thank you, Nikolas. I have you at Margaretenstrasse 42, Apartment seven. First, close the shut-off valve under the sink if you can reach it safely. If the water keeps coming, the main valve is in the basement, behind door B, the red wheel left of the meters. Stay away from outlets near the water, and take a few photos for the insurance claim.'),
       calls(['call_contractor', { trade: 'plumber' }], ['notify_neighbor']),
       say("Good. I'm calling Wagner Plumbing right now, and I've warned your neighbor below in Apartment four. You'll get a text with the arrival time."),
-      say('Mr. Wagner just confirmed. He will be with you in about 40 minutes, and I have sent you a text with the time.'),
+      say('Matthias Stadlinger from Wagner Plumbing just confirmed. He will be with you in about 40 minutes, and I have sent you a text with the time.'),
       calls(['draft_owner_email'], ['draft_insurance_report']),
-      say("You're welcome, Anna. I've prepared an update for the owner and the report for the insurance company, and the property manager approves both in the morning. Good night."),
+      say("You're welcome, Nikolas. I've prepared an update for the owner and the report for the insurance company, and the property manager approves both in the morning. Good night."),
     ],
   },
 
@@ -79,11 +79,11 @@ export const SCRIPTS = {
 // The contractor's side of the outbound call, and the agent's turns for it.
 const CONTRACTOR = {
   plumber: {
-    caller: ["Yes, Wagner here. I can do it, I'll be there in 40 minutes."],
+    caller: ["Yes, Matthias Stadlinger, Wagner Plumbing. I can do it, I'll be there in 40 minutes."],
     agent: [
-      say('Hello, this is Night Desk calling for Danube View Property Management. Water is coming out of a wall at Margaretenstrasse 42, Apartment seven, and it is dripping into the apartment below. The main valve is in the basement, behind door B. Can you go there tonight, and how soon can you be there?'),
+      say('Hello Mr. Stadlinger, this is Night Desk calling for Danube View Property Management. Water is coming out of a wall at Margaretenstrasse 42, Apartment seven, and it is dripping into the apartment below. The main valve is in the basement, behind door B. Can you go there tonight, and how soon can you be there?'),
       calls(['confirm_arrival', { eta_minutes: 40 }]),
-      say("Perfect, 40 minutes. I'll let Anna Huber know right away. Thank you, and good night."),
+      say("Perfect, 40 minutes. I'll let Nikolas Taschler know right away. Thank you, and good night."),
     ],
   },
   locksmith: {

@@ -28,12 +28,12 @@
     }
   ],
   "tenants": [
-    {"id": "T-MG42-07", "name": "Anna Huber", "building": "MG42", "unit": "Apt 7, 2nd floor", "phone": "LIVE_TENANT_PHONE", "language": "en", "note": "Unit directly above Apt 4"},
+    {"id": "T-MG42-07", "name": "Nikolas Taschler", "building": "MG42", "unit": "Apt 7, 2nd floor", "phone": "LIVE_TENANT_PHONE", "language": "en", "note": "Unit directly above Apt 4"},
     {"id": "T-MG42-04", "name": "Mehmet Yilmaz", "building": "MG42", "unit": "Apt 4, 1st floor", "phone": "+43 660 0000004", "language": "en", "note": "Below Apt 7"},
     {"id": "T-WH7-12", "name": "Lena Novak", "building": "WH7", "unit": "Apt 12, 3rd floor", "phone": "+43 660 0000012", "language": "en", "note": ""}
   ],
   "contractors": [
-    {"id": "plumber-1", "trade": "plumber", "company": "Wagner Plumbing (invented)", "phone": "LIVE_PLUMBER_PHONE", "emergency": true, "callout_eur": 120, "hourly_eur": 85, "languages": ["en", "de"]},
+    {"id": "plumber-1", "trade": "plumber", "company": "Wagner Plumbing (invented)", "contact": "Matthias Stadlinger", "phone": "LIVE_PLUMBER_PHONE", "emergency": true, "callout_eur": 120, "hourly_eur": 85, "languages": ["en", "de"]},
     {"id": "plumber-2", "trade": "plumber", "company": "Gruber Pipe Express (invented)", "phone": "+43 660 0000202", "emergency": true, "callout_eur": 150, "hourly_eur": 90, "languages": ["en", "de"]},
     {"id": "electrician-1", "trade": "electrician", "company": "Pichler Electric (invented)", "phone": "+43 660 0000301", "emergency": false, "callout_eur": 90, "hourly_eur": 80, "languages": ["en", "de"]},
     {"id": "locksmith-1", "trade": "locksmith", "company": "Mayr Locksmiths (invented)", "phone": "+43 660 0000401", "emergency": true, "callout_eur": 180, "hourly_eur": 95, "languages": ["en", "de"]}
@@ -42,7 +42,7 @@
     "main_demo": {
       "title": "Burst pipe, Friday 18:40, office closed",
       "caller": "T-MG42-07",
-      "spoken_by_tenant": "Hi, this is Anna Huber from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
+      "spoken_by_tenant": "Hi, this is Nikolas Taschler from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
       "expected_agent_actions": [
         "Identify tenant, building and unit from the caller and confirm",
         "Classify: water damage, emergency, outside office hours",

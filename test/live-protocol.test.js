@@ -101,7 +101,7 @@ test('live text call: realtime protocol, tool batching and Grok classification',
     assert.match(tenantUpdate.instructions, /^## Role & Persona/);
     assert.match(tenantUpdate.instructions, /caller ID is \+43 660 0000007/);
     assert.deepEqual(tenantUpdate.tools.map((t) => t.name), TENANT_TOOLS.map((t) => t.name));
-    assert.ok(tenantUpdate.audio.input.transcription.keyterms.includes('Anna Huber'));
+    assert.ok(tenantUpdate.audio.input.transcription.keyterms.includes('Nikolas Taschler'));
     assert.equal(tenantUpdate.audio.input.transcription.model, undefined, 'the transcription model stays opt-in');
     for (const tool of tenantUpdate.tools) {
       assert.equal(tool.type, 'function');

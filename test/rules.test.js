@@ -11,8 +11,8 @@ test('phone numbers match across formats', () => {
   assert.equal(normalizePhone('+43 660 0000004'), normalizePhone('0660 0000004'));
   assert.equal(normalizePhone('0043 660 0000004'), '436600000004');
   assert.equal(directory.findTenantByPhone('0660/0000004').name, 'Mehmet Yilmaz');
-  assert.equal(directory.findTenantByPhone(config.liveTenantPhone).name, 'Anna Huber');
-  assert.equal(directory.findTenantByName('Anna Huber', 'Margaretenstraße 42').id, 'T-MG42-07');
+  assert.equal(directory.findTenantByPhone(config.liveTenantPhone).name, 'Nikolas Taschler');
+  assert.equal(directory.findTenantByName('Nikolas Taschler', 'Margaretenstraße 42').id, 'T-MG42-07');
 });
 
 test('office hours and the next opening, in Vienna time', () => {
