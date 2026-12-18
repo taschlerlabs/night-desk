@@ -1,6 +1,6 @@
 # Night Desk state
 
-Last updated: 2026-12-18 12:35 by lead chat "Night Desk" (submission rules, new workstreams)
+Last updated: 2026-12-18 12:35 by lead chat "Night Desk" (full permission, plumber test line, fixed address)
 
 ## Now
 - Build started 12:04. Core build works through P1 to P8 in `TASKS.md`, Matthias's laptop takes M1, M2 and P7.
@@ -14,11 +14,8 @@ Last updated: 2026-12-18 12:35 by lead chat "Night Desk" (submission rules, new 
 - Plumber call runs as a real Mazed phone call (no xAI credit for our own voice legs). Dashboard visuals have their own owner (only `public/style.css`), an independent tester checks every push.
 
 ## Open for Nikolas
-- Public address: the venue Wi-Fi blocks the Cloudflare tunnel. Recommended: switch the Mac to the iPhone hotspot when asked. Fallback Tailscale Funnel needs his OK.
-- Make the repo public right before submitting (about 17:00), required by the form.
-- Upload the demo video (YouTube unlisted or Loom) for field "Where can we see it?".
 - Matthias: accept both GitHub invitations (pending since 12:04).
-- Grok Build visible at the checkpoints 13:30, 15:00, 16:30: recommendation in the lead chat, needs his yes.
+- Before submitting: final look at the form text and the Grok Build answers.
 
 ## Open for agents
 - Core build: message the Mazed setup with the `/mcp` tool list and the webhook path as soon as they exist.
@@ -29,6 +26,11 @@ Last updated: 2026-12-18 12:35 by lead chat "Night Desk" (submission rules, new 
 - Grok Build event credit ($29.57) stays reserved for Path 2 (Nikolas).
 - Mazed test calls and deploys up to EUR 10 of the EUR 50 credit (Nikolas).
 - 12:25 One owner per area so no two writers touch the same files: core build owns the code and rows P1 to P8, Matthias's worker owns M1, M2 and P7, the lead owns `STATE.md`, the tunnel runs outside the repo.
+
+- 12:40 Nikolas gave full permission for everything the project needs. So the repo goes public right before submitting, the video goes up unlisted, and the fixed address nightdesk.taschler.net gets its own Cloudflare tunnel.
+- 12:40 No extra Grok Build runs at checkpoints (Nikolas). Path 1 stays, every commit carries the Grok Build line.
+- 12:40 Plumber test calls ring Nikolas's business line. For the stage the plumber phone must not be the phone that provides the hotspot.
+- 12:35 Our backend starts the plumber call through Mazed, the Mazed console button is the fallback.
 
 ## Done
 - 12:04 Repository created, first commit with only the Grok Build line.
