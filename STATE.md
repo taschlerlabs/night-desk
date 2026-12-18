@@ -28,4 +28,4 @@ Last updated: 2026-12-18 by Grok (plumber dial over the Mazed REST API)
 - 12:23 MCP endpoint and webhook for Mazed.
 - 12:41 Access key for every change, public read-only board.
 - 12:43 Main tenant renamed to Nikolas Taschler, plumber contact Matthias Stadlinger.
-- 13:40 Plumber dial over Mazed's REST API. Checked with `npm test` (47 passed), including one POST per case, a 422, a missing agent, a key echoed in an error, and an unreachable Mazed. No real Mazed call was placed.
+- 13:40 Plumber dial over Mazed's REST API, commit 7802c33. Checked with `npm test` (49 passed after the rebase onto the 3-minute idle end), including one POST per case, a 422, a missing agent, a key echoed in an error, and an unreachable Mazed. No real Mazed call was placed.
