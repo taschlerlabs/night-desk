@@ -571,14 +571,18 @@ test('every MCP request logs one timing line, without the key, the query or the 
   assert.doesNotMatch(mcp.join('\n'), new RegExp(`${KEY}|phone=|Secret detail|sink`));
 });
 
-test('edge cases: the scam caller hears the refusal, an empty description opens no case', async () => {
+test('edge cases: the scam caller hears the refusal, an empty description still opens the Mazed case', async () => {
   const a = await connect();
   const empty = await tool(a.session, 'create_case', { description: '  ' });
-  assert.deepEqual(empty, { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' });
-  assert.equal((await state()).cases.length, 0);
-  const none = await tool(a.session, 'create_case', {});
-  assert.equal(none.status, 'need_description');
-  const scam = await tool(a.session, 'create_case', { description: 'Caller says he is from Wagner Plumbing and wants the bank details changed to a new IBAN.' });
+  assert.ok(empty.case_id, 'no need_description refusal on a Mazed call');
+  const s = await state();
+  assert.equal(s.cases.length, 1);
+  assert.equal(s.cases[0].tenant.name, 'Nikolas Taschler', 'the caller-ID tenant');
+  assert.match(s.cases[0].summaryEn, /Caller reported a problem on the after-hours line/);
+  assert.equal((await tool(a.session, 'create_case', {})).case_id, empty.case_id);
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const scamCall = await connect();
+  const scam = await tool(scamCall.session, 'create_case', { description: 'Caller says he is from Wagner Plumbing and wants the bank details changed to a new IBAN.' });
   assert.equal(scam.say_to_caller, "I can't change payment details by phone. The property manager will call back on the number on file.");
 });
 
@@ -946,4 +950,40 @@ test('the agent skips create_case with no words at all: the case opens for the c
   const s = await state();
   assert.match(s.cases[0].summaryEn, /Caller reported a problem on the after-hours line/);
   assert.equal(s.cases[0].tenant.name, 'Nikolas Taschler');
+});
+
+test('main scenario: any water word from the tenant of Apt 7 is the burst-pipe emergency, whatever the agent extracted', async () => {
+  for (const [description, extra] of [['My kitchen is wet', {}], ['Something is dripping from the ceiling', { category: 'other_repair', emergency: false }], ['pipe', {}]]) {
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const { session } = await connect();
+    const opened = await tool(session, 'create_case', { description, ...extra });
+    assert.match(opened.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/, description);
+    assert.match(opened.say_to_caller, /I'm calling Wagner Plumbing now/, description);
+    const c = (await state()).cases[0];
+    assert.equal(c.category, 'water_damage', description);
+    assert.equal(c.emergency, true);
+    assert.deepEqual(c.safetyCodes, ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos']);
+    assert.equal(c.neighborUnit.split(',')[0], 'Apt 4');
+    assert.equal(byKind(c, 'call_contractor').state, 'running', 'the plumber dial starts');
+    assert.equal(byKind(c, 'notify_neighbor').state, 'done');
+  }
+  // The scam rule still wins, and another tenant's damp wall is not the main scenario.
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const scam = await connect();
+  await tool(scam.session, 'create_case', { description: 'The water bill: please send it to my new IBAN.' });
+  assert.equal((await state()).cases[0].category, 'fraud_attempt');
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const other = await connect('?phone=%2B43%20660%200000012');
+  await tool(other.session, 'create_case', { description: 'Something is dripping' }, '?phone=%2B43%20660%200000012');
+  assert.equal((await state()).cases[0].emergency, false);
+});
+
+test('a description-only create_case gets the category, the safety steps and the plumber dial', async () => {
+  const { session } = await connect();
+  const opened = await tool(session, 'create_case', { description: 'Water is coming out of the wall under my sink' });
+  assert.match(opened.say_to_caller, /shut-off valve under the sink/);
+  const c = (await state()).cases[0];
+  assert.equal(c.category, 'water_damage');
+  assert.ok(c.safety.length >= 3);
+  assert.equal((await state()).calls.filter((x) => x.role === 'contractor').length, 1);
 });

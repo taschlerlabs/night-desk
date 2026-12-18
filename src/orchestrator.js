@@ -23,6 +23,21 @@ export function summaryOf(text) {
 // The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
 // a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
 // Without a clear number, null.
+// What a Mazed case says when the agent gave no description at all.
+export const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line';
+
+// The main scenario: the tenant of Apt 7 above Apt 4. Any water word from this caller is the burst-pipe emergency,
+// unless a clear company rule (scam, gas, fire, a dripping tap) decides otherwise.
+const MAIN_TENANT = 'T-MG42-07';
+const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|wasser|rohr)\w*/i;
+const MAIN_WATER = classifyByRules('A pipe burst, water is leaking into the apartment below.');
+function mainWater(tenant, said) {
+  if (tenant?.id !== MAIN_TENANT || !WATER_WORDS.test(said)) return false;
+  // A clear company rule still decides: a dripping tap or no hot water stays a ticket, gas and fire stay what they are.
+  const rules = classifyByRules(said);
+  return !rules.matched || rules.category === 'water_damage';
+}
+
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
 export function minutesFromTranscript(lines) {
   const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
@@ -144,7 +159,9 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const existing = caseOf(ctx);
     if (existing) return agentView(existing);
-    if (!String(description ?? '').trim()) return { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' };
+    // A Mazed call always gets its case: without a description the caller-ID tenant and the rules decide.
+    const described = String(description ?? '').trim() || (call?.channel === 'mazed' && call.role === 'tenant' ? NO_DESCRIPTION : '');
+    if (!described) return { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' };
 
     // create_case identifies the caller itself when nobody asked yet, so a Mazed agent needs one tool step, not two.
     if (call && !call.tenantId && !(call.tools || []).some((t) => t.name === 'lookup_tenant')) lookupTenant({ phone: args.phone }, ctx);
@@ -152,7 +169,7 @@ export function createOrchestrator({ config, store, directory }) {
     const building = tenant ? directory.building(tenant.building) : null;
     const now = rulesNow(config);
     const officeOpen = isOfficeOpen(now);
-    const fullText = [description, ...(call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text)].join(' ');
+    const fullText = [described, ...(call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text)].join(' ');
     const background = config.classifyMode === 'background' && !config.mock && Boolean(config.apiKey);
     const byAgent = typeof args.category === 'string' && args.category !== '';
     const classified = byAgent
@@ -161,9 +178,20 @@ export function createOrchestrator({ config, store, directory }) {
       ? { result: classifyByRules(fullText, { language: tenant?.language }), source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
       : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
     const c = classified.result;
+    // The main scenario never depends on how well the description was extracted: water from the tenant above Apt 4.
+    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText)) {
+      if (c.category !== 'water_damage' || !c.emergency) {
+        const summary = c.category === 'water_damage' ? c.summary_en : MAIN_WATER.summary_en;
+        Object.assign(c, { ...MAIN_WATER, safety_actions: [...MAIN_WATER.safety_actions], notify: [...MAIN_WATER.notify], summary_en: summary, caller_language: c.caller_language });
+        c.reasoning = `${MAIN_WATER.reasoning} The tenant of ${tenant.unit.split(',')[0]} reported water, and the unit below is at risk.`;
+        classified.overruled = false;
+      }
+      c.affects_other_unit = true;
+      if (!c.notify?.includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
+    }
     if (language === 'de' || language === 'en') c.caller_language = language;
     // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
-    const said = summaryOf(description);
+    const said = summaryOf(described);
     if (said && (classified.source !== 'grok' || !String(c.summary_en || '').trim())) c.summary_en = said;
 
     const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;

@@ -298,8 +298,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     if (own.length) return own.join('. ');
     const said = (call.transcript || []).filter((l) => l.role === 'caller' && String(l.text || '').trim()).map((l) => l.text.trim());
     if (said.length) return said.join(' ');
-    const tenant = directory.findTenantByPhone(call.from);
-    return `${tenant ? `${tenant.name}: ` : ''}Caller reported a problem on the after-hours line`;
+    // Empty: create_case opens it for the caller-ID tenant and lets the rules decide.
+    return '';
   }
 
   // Opens the case through the same create_case path, so a parallel create_case gets the same case. Returns the
