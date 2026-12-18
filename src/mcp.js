@@ -267,6 +267,9 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       return json(res, 400, rpcErrorBody(null, -32700, 'Parse error'));
     }
     const messages = Array.isArray(body) ? body : [body];
+    // For the timing line in the server console: the method, and the tool name for tools/call. Nothing else.
+    const clean = (value) => String(value ?? '').replace(/[^\w./-]/g, '').slice(0, 60);
+    res.mcpLabel = messages.map((m) => (m?.method === 'tools/call' ? `tools/call ${clean(m.params?.name)}` : clean(m?.method) || 'invalid')).join(', ');
     const isInit = messages.some((m) => m?.method === 'initialize');
     // Clients without sessions share one context. An unknown id (after a restart) is adopted, not refused.
     const sessionId = isInit ? randomUUID() : sessionHeader || 'default';

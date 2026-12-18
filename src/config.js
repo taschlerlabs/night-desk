@@ -60,6 +60,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
     mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
     mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),
+    // One console line per MCP request: time, path, method or tool, status and server time. 0 turns it off.
+    mcpLog: env.NIGHTDESK_MCP_LOG !== '0',
     ...overrides,
   };
 }

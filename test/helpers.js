@@ -3,7 +3,7 @@ import { createApp } from '../src/app.js';
 
 // Starts the app on a free localhost port, without a snapshot file and without the shell's env.
 export async function startApp(overrides = {}) {
-  const config = loadConfig({ snapshotPath: '', port: 0, host: '127.0.0.1', ...overrides }, {});
+  const config = loadConfig({ snapshotPath: '', port: 0, host: '127.0.0.1', mcpLog: false, ...overrides }, {});
   const app = createApp(config);
   const port = await app.listen(0, '127.0.0.1');
   return { app, base: `http://127.0.0.1:${port}`, port, config };

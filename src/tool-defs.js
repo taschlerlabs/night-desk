@@ -13,7 +13,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 export const TENANT_TOOLS = [
   fn(
     'lookup_tenant',
-    'Find the caller in the tenant list by caller ID. If not found, call again with the name and address the caller says.',
+    'Call first, without arguments: identifies the caller by caller ID. If not found, call again with the name and address the caller says.',
     {
       phone: { type: 'string', description: 'Caller phone number' },
       name: { type: 'string', description: 'Name the caller gave, if any' },

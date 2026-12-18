@@ -92,8 +92,9 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
   const { session } = await connect();
 
   const who = await tool(session, 'lookup_tenant', {});
-  assert.equal(who.found, true);
+  assert.equal(who.found, true, 'no arguments: the caller ID from LIVE_TENANT_PHONE identifies the caller');
   assert.equal(who.name, 'Nikolas Taschler');
+  assert.equal(who.tenant_id, 'T-MG42-07');
 
   const opened = await tool(session, 'create_case', { description: PIPE });
   assert.equal(opened.category, 'water_damage');
@@ -528,4 +529,34 @@ test('one tool call: two create_case requests in the same moment open one case a
   assert.equal(both[0].case_id, both[1].case_id);
   assert.equal(ctx.app.store.state.cases.length, 1);
   assert.equal(ctx.app.store.state.calls.filter((c) => c.role === 'contractor').length, 1);
+});
+
+test('lookup_tenant needs no arguments: ?phone= sets the caller ID', async () => {
+  const { session } = await connect('?phone=%2B43%20660%200000004');
+  const { body } = await rpc('tools/list', {}, { session, query: '?phone=%2B43%20660%200000004' });
+  const lookup = body.result.tools.find((t) => t.name === 'lookup_tenant');
+  assert.deepEqual(lookup.inputSchema.required, []);
+  assert.match(lookup.description, /^Only if create_case says the caller is unknown/);
+  const who = await tool(session, 'lookup_tenant', {}, '?phone=%2B43%20660%200000004');
+  assert.equal(who.name, 'Mehmet Yilmaz');
+});
+
+test('every MCP request logs one timing line, without the key, the query or the body', async () => {
+  const lines = [];
+  const original = console.log;
+  ctx.app.config.mcpLog = true;
+  console.log = (...args) => lines.push(args.join(' '));
+  try {
+    const { session } = await connect(`?key=${KEY}&phone=%2B43%20660%200000007`);
+    await tool(session, 'create_case', { description: 'Secret detail: water under the sink.' });
+    await new Promise((r) => setTimeout(r, 50));
+  } finally {
+    console.log = original;
+    ctx.app.config.mcpLog = false;
+  }
+  const mcp = lines.filter((l) => l.startsWith('[mcp] '));
+  assert.ok(mcp.some((l) => / \/mcp initialize 200 \d+\.\d ms$/.test(l)), mcp.join('\n'));
+  assert.ok(mcp.some((l) => / \/mcp tools\/call create_case 200 \d+\.\d ms$/.test(l)), mcp.join('\n'));
+  assert.ok(mcp.every((l) => /^\[mcp\] \d\d:\d\d:\d\d \/mcp /.test(l)));
+  assert.doesNotMatch(mcp.join('\n'), new RegExp(`${KEY}|phone=|Secret detail|sink`));
 });

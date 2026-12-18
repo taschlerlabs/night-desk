@@ -107,6 +107,7 @@ export function createApp(config) {
     try {
       // MCP endpoint for Mazed. The key also works as ?key=, for forms that only take a URL.
       if (url.pathname === '/mcp' || url.pathname === '/mcp/plumber') {
+        if (config.mcpLog) logMcpTiming(req, res, url.pathname);
         if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
         return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
@@ -169,6 +170,17 @@ export function createApp(config) {
       await new Promise((resolve) => server.close(resolve));
     },
   };
+}
+
+// How long each Mazed tool call takes on our side, from the request arriving to the response finishing.
+// Never the key, the query string or a body: only the path, the JSON-RPC method and the tool name.
+function logMcpTiming(req, res, pathname) {
+  const started = process.hrtime.bigint();
+  res.on('finish', () => {
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    const at = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    console.log(`[mcp] ${at} ${pathname} ${res.mcpLabel || req.method} ${res.statusCode} ${ms.toFixed(1)} ms`);
+  });
 }
 
 export function send(res, status, body) {
