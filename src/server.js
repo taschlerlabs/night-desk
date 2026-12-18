@@ -7,7 +7,12 @@ const port = await app.listen();
 const key = config.accessKey ? `key=${config.accessKey}` : '';
 const url = (path, query = '') => `http://localhost:${port}${path}${[query, key].filter(Boolean).length ? `?${[query, key].filter(Boolean).join('&')}` : ''}`;
 
-console.log(`Night Desk running in ${config.mock ? 'MOCK mode (no xAI calls)' : 'LIVE mode (xAI API)'}`);
+const MODE_LINE = {
+  mazed: `MAZED mode: no xAI key, ${config.tenantModel} and ${config.plumberModel} on Mazed carry the calls, ${config.reasoningModel} reasons, demo buttons play scripted replays`,
+  xai: 'XAI mode: live xAI voice and text API',
+  scripted: 'SCRIPTED mode: NIGHTDESK_MOCK=1, scripted replays only, no xAI calls',
+};
+console.log(`Night Desk running in ${MODE_LINE[config.runMode]}`);
 console.log(`  Dashboard        ${url('/')}`);
 console.log(`  Tenant phone     ${url('/phone')}`);
 console.log(`  Plumber phone    ${url('/plumber', 'role=contractor&id=plumber-1')}`);

@@ -12,7 +12,20 @@ after(async () => {
 
 test('health, empty state and the demo clock at Friday 18:40 with the office closed', async () => {
   const { body: health } = await get(ctx.base, '/api/health');
-  assert.equal(health.mode, 'mock');
+  assert.equal(health.mode, 'mock', 'the pages still read mode');
+  assert.equal(health.runMode, 'mazed');
+  assert.deepEqual(health.models, { tenant: 'Percept 1 on Mazed', plumber: 'Grok Voice 3.0 on Mazed', reasoning: 'Grok 4.5' });
+  assert.equal(health.room, 'night-desk-vision');
+  assert.doesNotMatch(JSON.stringify(health), /grok-4\.7|grok-voice-latest/, 'no model that does not run');
+  assert.equal(health.reasoningModel, 'Grok 4.5');
+  assert.equal(health.plumberModel, 'Grok Voice 3.0');
+  assert.deepEqual(health.onCall, [
+    { trade: 'plumber', company: 'Wagner Plumbing', contact: 'Matthias Stadlinger' },
+    { trade: 'plumber', company: 'Gruber Pipe Express', contact: null },
+    { trade: 'locksmith', company: 'Mayr Locksmiths', contact: null },
+  ]);
+  assert.deepEqual(health.directory, { buildings: 2, tenants: 3, contractors: 4 });
+  assert.doesNotMatch(JSON.stringify(health), /\+43|\d{6}/, 'no phone numbers');
   assert.equal(health.company, 'Danube View Property Management');
   assert.equal(health.voiceLabel, 'Percept 1 on Mazed', 'without an xAI key the tenant call runs on Mazed');
   const { body: state } = await get(ctx.base, '/api/state');
@@ -59,4 +72,11 @@ test('with a key: the board is public and read-only, every change needs the key,
   } finally {
     await locked.app.close();
   }
+});
+
+test('runMode: mazed without a key, scripted when forced with a key, xai live with a key', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  assert.equal(loadConfig({}, {}).runMode, 'mazed');
+  assert.equal(loadConfig({}, { XAI_API_KEY: 'k', NIGHTDESK_MOCK: '1' }).runMode, 'scripted');
+  assert.equal(loadConfig({}, { XAI_API_KEY: 'k' }).runMode, 'xai');
 });

@@ -23,6 +23,8 @@ export function loadConfig(overrides = {}, env = process.env) {
   const mock = mockFlag === '1' ? true : mockFlag === '0' ? false : !apiKey;
 
   return {
+    // How the voice legs run: mazed (no xAI key, Mazed carries the calls), xai (live with a key), scripted (forced replay).
+    runMode: !mock ? 'xai' : apiKey ? 'scripted' : 'mazed',
     port: num(env.PORT, 3000),
     host: env.HOST || '127.0.0.1',
     mock,
@@ -47,6 +49,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
     // The live model that takes the tenant's video call in Mazed, as the board names it.
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
+    // The voice model of the Mazed agent that phones the plumber, as the board names it.
+    plumberModel: env.NIGHTDESK_PLUMBER_MODEL || 'Grok Voice 3.0',
     // The Mazed room the tenant's video call runs in, as the board names it.
     mazedRoom: env.NIGHTDESK_MAZED_ROOM || 'night-desk-vision',
     // The reasoning model behind the Mazed agent, which classifies the case on the call.

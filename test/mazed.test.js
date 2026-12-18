@@ -737,3 +737,27 @@ test('news for the caller: a contractor who cannot come is said once', async () 
     ctx.app.config.plumberLeg = 'script';
   }
 });
+
+test('actors on the Mazed path: the tenant agent reads the safety steps, the plumber agent takes the call, the server does the rest', async () => {
+  ctx.app.config.plumberLeg = 'mazed';
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE, category: 'water_damage', emergency: true });
+    await tool(session, 'log_observation', { observation: 'Water under the sink.' });
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    await tool(plumber.session, 'confirm_arrival', { eta_minutes: 30 }, '', '/mcp/plumber');
+    const s = await state();
+    const c = s.cases[0];
+    assert.equal(byKind(c, 'safety_steps').actor, 'Percept 1 on Mazed');
+    assert.equal(byKind(c, 'call_contractor').actor, 'Grok Voice 3.0 on Mazed');
+    for (const kind of ['notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report']) assert.equal(byKind(c, kind).actor, 'Night Desk server', kind);
+    assert.deepEqual([c.classifiedBy.source, c.classifiedBy.model], ['agent', 'Grok 4.5']);
+    assert.equal(s.timeline.find((e) => e.title.startsWith(`Case ${c.id}`)).actor, 'Grok 4.5 on Mazed');
+    assert.equal(s.timeline.find((e) => e.kind === 'seen').actor, 'Percept 1 on Mazed');
+    assert.equal(s.timeline.find((e) => / confirmed: /.test(e.title)).actor, 'Grok Voice 3.0 on Mazed');
+    assert.doesNotMatch(JSON.stringify(s), /grok-4\.7|grok-voice-latest/, 'no xAI model is claimed without a key');
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});

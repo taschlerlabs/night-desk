@@ -128,7 +128,9 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     endCall,
 
     startTenantCall({ from, mode = 'audio', scenario, language = 'en' }) {
-      const call = newCall({ role: 'tenant', status: 'connecting', from: from || config.liveTenantPhone, scenario, language });
+      // Without the live xAI voice the phone and the demo button play a script, and the board says so.
+      const channel = scenario || config.mock ? 'scripted' : 'xai';
+      const call = newCall({ role: 'tenant', status: 'connecting', channel, from: from || config.liveTenantPhone, scenario, language });
       store.log({ kind: 'call', title: 'Incoming call', detail: call.from, reason: mode === 'text' ? 'Scripted demo call' : 'After-hours line', callId: call.id });
       // An audio call starts its voice session when the phone page connects with its sample rate.
       if (mode === 'text') startSession(call, { mode: 'text' });
@@ -182,9 +184,12 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     // The outbound leg: the plumber page rings. A scripted plumber answers if nobody does in time.
     ringContractor({ caseId, contractorId, scenario, scripted = false }) {
       const contractor = directory.contractor(contractorId);
-      const call = newCall({ role: 'contractor', status: 'ringing', to: contractor.phone, caseId, contractorId, scenario });
       // With the Mazed plumber leg, a real phone call is placed and the Mazed agent reports back. Scripted demo calls keep their script.
       const viaMazed = config.plumberLeg === 'mazed' && !scripted;
+      // A Mazed plumber call gets its channel when the Mazed agent picks it up (src/mcp.js), so the idle end never
+      // counts the ringing time as silence.
+      const channel = viaMazed ? undefined : scripted || config.mock ? 'scripted' : 'xai';
+      const call = newCall({ role: 'contractor', status: 'ringing', ...(channel ? { channel } : {}), to: contractor.phone, caseId, contractorId, scenario });
       store.log({ kind: 'call', title: `Calling ${shortName(contractor.company)}`, detail: contractor.phone, reason: viaMazed ? 'Outbound phone call by the Mazed agent' : 'Outbound call by the agent', caseId, callId: call.id });
       const autoMs = viaMazed ? 0 : config.autoAnswerMs > 0 ? config.autoAnswerMs : scripted ? 8000 : 0;
       if (autoMs > 0) timers.set(`auto-${call.id}`, setTimeout(() => manager.answer(call.id, { auto: true }), scaled(autoMs)));

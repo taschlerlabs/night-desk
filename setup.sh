@@ -38,7 +38,7 @@ else
 fi
 
 if [ ! -f .env ]; then
-  printf 'XAI_API_KEY=\nXAI_MODEL=grok-4.7\nPORT=3000\n' > .env
+  printf 'XAI_API_KEY=\nXAI_TEXT_MODEL=grok-4.7\nPORT=3000\n' > .env
   echo "  note  .env created: put your own xAI API key after XAI_API_KEY= (console.x.ai, from your hackathon credit)"
 else
   ok ".env exists"

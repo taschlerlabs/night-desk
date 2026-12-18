@@ -244,7 +244,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     if (!text) return { ok: false, logged: false, message: 'Say in one sentence what you see.' };
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
     if (caseRecord) (caseRecord.observations ||= []).push({ text, at: demoNow().toISOString() });
-    store.log({ kind: 'seen', title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
+    store.log({ kind: 'seen', actor: `${config.tenantModel} on Mazed`, title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
     return { ok: true, logged: true };
   }
 

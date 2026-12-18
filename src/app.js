@@ -14,7 +14,7 @@ import { createMazedDialer } from './mazed-dialer.js';
 import { createFakeRealtime } from './mock/fake-realtime.js';
 import { SCRIPTS, scenarioNames } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
-import { demoNow, isOfficeOpen, nowMs, startDemoClock } from './rules.js';
+import { demoNow, isOfficeOpen, nowMs, shortName, startDemoClock } from './rules.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const TYPES = {
@@ -28,7 +28,7 @@ const TYPES = {
 export function createApp(config) {
   startDemoClock(config);
   const directory = loadDemoData(config);
-  const store = createStore({ snapshotPath: config.snapshotPath });
+  const store = createStore({ snapshotPath: config.snapshotPath, meta: { tenantModel: config.tenantModel, reasoningModel: config.reasoningModel, plumberModel: config.plumberModel } });
   const orchestrator = createOrchestrator({ config, store, directory });
   const calls = createCallManager({ config, store, directory, orchestrator, dialer: createMazedDialer({ config, store }) });
   orchestrator.attachCalls(calls);
@@ -53,8 +53,33 @@ export function createApp(config) {
     return call;
   }
 
+  // mode stays 'mock' or 'live' for the pages. runMode and models say honestly what carries the calls.
+  function health() {
+    const xai = config.runMode === 'xai';
+    return {
+      ok: true,
+      locked: Boolean(config.accessKey),
+      tenantModel: config.tenantModel,
+      reasoningModel: config.reasoningModel,
+      plumberModel: config.plumberModel,
+      room: config.mazedRoom,
+      mode: config.mock ? 'mock' : 'live',
+      runMode: config.runMode,
+      voiceLabel: voiceLabel(config),
+      models: xai
+        ? { tenant: config.voiceModel, plumber: config.voiceModel, reasoning: config.textModel }
+        : { tenant: `${config.tenantModel} on Mazed`, plumber: `${config.plumberModel} on Mazed`, reasoning: config.reasoningModel },
+      ...(xai ? { voiceModel: config.voiceModel, textModel: config.textModel } : {}),
+      company: directory.company.name,
+      manager: directory.company.manager,
+      // Who is on call tonight and how much the directory holds. Never a phone number.
+      onCall: directory.data.contractors.filter((c) => c.emergency).map((c) => ({ trade: c.trade, company: shortName(c.company), contact: c.contact || null })),
+      directory: { buildings: directory.data.buildings.length, tenants: directory.data.tenants.length, contractors: directory.data.contractors.length },
+    };
+  }
+
   const routes = [
-    ['GET', /^\/api\/health$/, () => ({ ok: true, locked: Boolean(config.accessKey), tenantModel: config.tenantModel, room: config.mazedRoom, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
+    ['GET', /^\/api\/health$/, () => health()],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],

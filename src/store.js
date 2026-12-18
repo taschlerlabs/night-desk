@@ -6,16 +6,17 @@ import { maskPhones } from './privacy.js';
 const empty = () => ({ counters: {}, cases: [], calls: [], timeline: [] });
 
 // In-memory state with a debounced JSON snapshot, so a restart in the middle of the demo keeps the board.
-export function createStore({ snapshotPath }) {
-  let state = empty();
+// meta: fixed facts every reader of the state gets, such as the model names. They survive snapshots and resets.
+export function createStore({ snapshotPath, meta = {} }) {
+  let state = { ...empty(), ...meta };
   const listeners = new Set();
   let saveTimer = null;
 
   if (snapshotPath && fs.existsSync(snapshotPath)) {
     try {
-      state = { ...empty(), ...JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) };
+      state = { ...empty(), ...JSON.parse(fs.readFileSync(snapshotPath, 'utf8')), ...meta };
     } catch {
-      state = empty();
+      state = { ...empty(), ...meta };
     }
   }
 
@@ -65,7 +66,7 @@ export function createStore({ snapshotPath }) {
     },
     reset() {
       // Ids keep counting, so a timer or script left over from before the reset can never touch a new call.
-      state = { ...empty(), counters: state.counters };
+      state = { ...empty(), ...meta, counters: state.counters };
       changed();
     },
     flush() {

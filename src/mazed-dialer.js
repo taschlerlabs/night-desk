@@ -114,8 +114,10 @@ export function createMazedDialer({ config, store }) {
 // The fallback: an orange hint on the plumber action until the Mazed plumber agent picks the call up.
 export function operatorHint(store, caseRecord, reason) {
   const action = caseRecord?.actions?.find((a) => a.kind === 'call_contractor');
+  // Named by the case's trade: "Start the locksmith call in Mazed", or "contractor" when the trade is unknown.
+  const hint = `Start the ${caseRecord?.contractor?.trade || 'contractor'} call in Mazed`;
   if (action) {
-    action.hint = 'Start the plumber call in Mazed';
+    action.hint = hint;
     action.detail = 'Not dialed, start it in Mazed';
   }
   // The timeline renders reason, not detail, so the status has to be in the line the room can read.
@@ -123,7 +125,7 @@ export function operatorHint(store, caseRecord, reason) {
   store.log({
     kind: 'warn',
     caseId: caseRecord?.id,
-    title: 'Start the plumber call in Mazed',
+    title: hint,
     detail: status,
     reason: status ? `${status}. Press "Start outbound session" in the Mazed console` : 'Mazed did not place the call, press "Start outbound session" in the Mazed console',
   });

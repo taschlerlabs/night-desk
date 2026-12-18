@@ -16,7 +16,13 @@ export function createOrchestrator({ config, store, directory }) {
     return call?.caseId ? store.getCase(call.caseId) : null;
   };
   const actionOf = (caseRecord, kind) => caseRecord?.actions.find((a) => a.kind === kind) || null;
-  const log = (caseRecord, entry) => store.log({ caseId: caseRecord?.id, ...entry });
+  // Who did a step, as the board names it: the voice agent on the call, the scripted replay, our server or the manager.
+  const SERVER = 'Night Desk server';
+  const tenantCallOf = (caseRecord) => caseRecord.callIds.map((id) => store.getCall(id)).find((c) => c?.role === 'tenant') || null;
+  const voiceActor = (channel) => ({ mazed: `${config.tenantModel} on Mazed`, scripted: 'Scripted replay', xai: config.voiceModel })[channel] || SERVER;
+  const contractorActor = (call) => (call.answeredBy === 'mazed' ? `${config.plumberModel} on Mazed` : call.channel === 'xai' && call.answeredBy === 'phone' ? config.voiceModel : 'Scripted replay');
+  // Timeline entries of our server carry its name. Calls and observations name their actor where they are logged.
+  const log = (caseRecord, entry) => store.log({ caseId: caseRecord?.id, ...(entry.kind === 'call' ? {} : { actor: SERVER }), ...entry });
   // The person on the phone, as the board names them: "Matthias Stadlinger of Wagner Plumbing".
   const who = (caseRecord) => (caseRecord.contractor.contact ? `${caseRecord.contractor.contact} of ${caseRecord.contractor.company}` : caseRecord.contractor.company);
 
@@ -170,7 +176,7 @@ export function createOrchestrator({ config, store, directory }) {
       eta: null,
       flags: c.category === 'fraud_attempt' ? ['fraud'] : [],
       callIds: call ? [call.id] : [],
-      actions: plan.map((a) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, ...a, updatedAt: demoNow().toISOString() })),
+      actions: plan.map((a) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() })),
     };
     store.state.cases.push(caseRecord);
     if (call) call.caseId = caseRecord.id;
@@ -184,7 +190,7 @@ export function createOrchestrator({ config, store, directory }) {
           : classified.note === "the agent's choice was overruled"
             ? "Classified by the company rules, the agent's choice was overruled"
             : classified.note || 'Company rules';
-    log(caseRecord, { kind: 'case', title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason: `${how}. ${c.reasoning}`, callId: ctx.callId });
+    log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason: `${how}. ${c.reasoning}`, callId: ctx.callId });
     if (classified.overruled) {
       caseRecord.flags.push('review');
       log(caseRecord, { kind: 'warn', title: `Rules overruled the agent: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `The agent said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
@@ -256,7 +262,7 @@ export function createOrchestrator({ config, store, directory }) {
   // What the voice agent hears back from create_case.
   function agentView(caseRecord) {
     const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'manager_summary'];
-    const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed');
+    const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
     const fraud = caseRecord.category === 'fraud_attempt';
     const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
     return {
@@ -416,7 +422,7 @@ export function createOrchestrator({ config, store, directory }) {
     caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null };
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'done', { detail: `Arrives in ${eta} min, about ${arrival}` });
-    log(caseRecord, { kind: 'action', title: `${who(caseRecord)} confirmed: ${eta} min, about ${arrival}`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
+    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${eta} min, about ${arrival}`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
 
     notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
@@ -516,7 +522,9 @@ export function createOrchestrator({ config, store, directory }) {
     // A script speaks the contractor's lines on auto-answer, and always without an xAI key: the board says so.
     const scripted = call.answeredBy === 'script' || (config.mock && call.answeredBy !== 'mazed');
     const reason = scripted ? `Scripted ${caseRecord.contractor.trade || 'contractor'} (replay)` : { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the contractor line';
-    log(caseRecord, { kind: 'call', title: `${who(caseRecord)} picked up`, reason, callId: call.id });
+    const actor = contractorActor(call);
+    if (action) action.actor = actor;
+    log(caseRecord, { kind: 'call', actor, title: `${who(caseRecord)} picked up`, reason, callId: call.id });
   }
 
   function onContractorMissed(call) {
@@ -531,8 +539,8 @@ export function createOrchestrator({ config, store, directory }) {
     const action = caseRecord?.actions.find((a) => a.id === actionId);
     if (!action || action.state !== 'waiting_approval') return null;
     // Logged before the check, so "Approved" comes before "Case closed" on the timeline.
-    Object.assign(action, { state: 'done', approvedAt: demoNow().toISOString(), detail: `Approved, sent to ${action.message.to} (simulated)`, updatedAt: demoNow().toISOString() });
-    log(caseRecord, { kind: 'approval', title: `Approved: ${action.label}`, reason: 'One click by the manager' });
+    Object.assign(action, { state: 'done', actor: directory.company.manager, approvedAt: demoNow().toISOString(), detail: `Approved, sent to ${action.message.to} (simulated)`, updatedAt: demoNow().toISOString() });
+    log(caseRecord, { kind: 'approval', actor: directory.company.manager, title: `Approved: ${action.label}`, reason: 'One click by the manager' });
     closeIfDone(caseRecord);
     store.changed();
     return action;

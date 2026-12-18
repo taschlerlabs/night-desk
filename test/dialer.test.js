@@ -160,7 +160,7 @@ test('a missing plumber agent never places a call', async () => {
   assert.equal(result.ok, false);
   assert.equal(mazed.seen.length, 0);
   assert.equal(caseRecord.actions[0].mazedDial, 'failed');
-  assert.equal(caseRecord.actions[0].hint, 'Start the plumber call in Mazed');
+  assert.equal(caseRecord.actions[0].hint, 'Start the contractor call in Mazed');
   assert.match(log[0].detail, /No Mazed plumber agent is set/);
   assert.match(log[0].reason, /No Mazed plumber agent is set/);
 });
@@ -215,7 +215,7 @@ test('a locksmith case never dials the invented locksmith number', async () => {
   }, 5000, 'the operator hint');
   assert.equal(s.cases[0].category, 'locked_out');
   assert.equal(mazed.seen.length, 0, 'no request reaches Mazed');
-  const warn = s.timeline.find((e) => e.kind === 'warn' && e.title === 'Start the plumber call in Mazed');
+  const warn = s.timeline.find((e) => e.kind === 'warn' && e.title === 'Start the locksmith call in Mazed');
   assert.equal(warn.detail, ONLY_TEAM_PHONE);
   assert.match(warn.reason, new RegExp(ONLY_TEAM_PHONE));
 });
@@ -239,7 +239,7 @@ test('two plumber cases within the gap place one call, the second gets the dial 
   assert.equal((await dialer.dial({ caseRecord: first, contractor: TEAM })).ok, true);
   assert.deepEqual(await dialer.dial({ caseRecord: second, contractor: TEAM }), { ok: false, error: DIAL_LIMIT });
   assert.equal(mazed.seen.length, 1);
-  assert.equal(second.actions[0].hint, 'Start the plumber call in Mazed');
+  assert.equal(second.actions[0].hint, 'Start the contractor call in Mazed');
   assert.equal(log.at(-1).detail, DIAL_LIMIT);
 });
 
