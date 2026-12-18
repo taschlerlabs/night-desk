@@ -1,6 +1,6 @@
 # Connecting Mazed to Night Desk
 
-Mazed carries the tenant's call (Percept 1, which sees the caller's camera and speaks, in the Mazed Video room `night-desk`) and the plumber's call (Grok Voice 3.0). Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
+Mazed carries the tenant's call (Percept 1, which sees the caller's camera and speaks, in the Mazed Video room `night-desk`) and the plumber's call (Grok Voice 3.0). Grok 4.5 is the reasoning model on Mazed: it picks the tools and fills their arguments. Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
 
 `<PUBLIC_URL>` is the app's public HTTPS address (tunnel or Funnel), `<KEY>` the value of `NIGHTDESK_KEY` in `.env`. Both change only when the lead says so. After every change of the address, update the two URLs in Mazed.
 
@@ -23,7 +23,7 @@ Tools (`tools/list` returns them in this order. A Mazed call that has no tool ca
 |---|---|---|
 | `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Nikolas Taschler) |
 | `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
-| `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Rings the plumber page. The arrival time comes later |
+| `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Calls the plumber, through Mazed or on our plumber page (section 5). The arrival time comes later |
 | `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
 | `notify_neighbor` | none | Warns the tenant below by text |
 | `draft_owner_email` | none | Drafts the owner email, waits for the manager's Approve |
@@ -44,7 +44,7 @@ Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed eve
 
 ## 3. Agent
 
-Canvas: start block **Video call started** → **Agent** (Live model Percept 1, decided 18 Dec; the plumber agent uses Grok Voice 3.0) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
+Canvas: start block **Video call started** → **Agent** (Live model Percept 1, reasoning model Grok 4.5, decided 18 Dec. The plumber agent uses Grok Voice 3.0) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
 
 Agent instructions, paste as they are:
 
