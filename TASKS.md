@@ -15,7 +15,7 @@ The shared board for both laptops and every agent on them. Rules in `AGENTS.md`,
 | P4 | 13:45 | Tools in the call | Nikolas | open | |
 | P5 | 14:30 | Orchestrator and texts | Nikolas | done with P2 | 2235505 |
 | C2 | 15:00 | Checkpoint 15:00: must-work path three times in a row, tag `must-work` | both | open | |
-| N1 | 12:20 | Mazed connection: `/mcp` endpoint and `/api/mazed/webhook`, `docs/mazed-connection.md` | Nikolas | claimed by Nikolas 12:20 | |
+| N1 | 12:20 | Mazed connection: `/mcp` endpoint and `/api/mazed/webhook`, `docs/mazed-connection.md` | Nikolas | done | 384d570 |
 | P6 | 15:00 | Outbound plumber call, wired to Matthias's `/plumber` page | Nikolas | open | |
 | P7 | 16:00 | Demo polish: reset button, empty states, error messages on the dashboard | Matthias | open | |
 | T | 12:30 | Test call from Matthias's phone every 30 minutes, timekeeper | Matthias (phone) | open | |
