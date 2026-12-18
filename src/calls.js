@@ -182,25 +182,28 @@ export function createCallManager({ config, store, directory, orchestrator }) {
     ringContractor({ caseId, contractorId, scenario, scripted = false }) {
       const contractor = directory.contractor(contractorId);
       const call = newCall({ role: 'contractor', status: 'ringing', to: contractor.phone, caseId, contractorId, scenario });
-      store.log({ kind: 'call', title: `Calling ${shortName(contractor.company)}`, detail: contractor.phone, reason: 'Outbound call by the agent', caseId, callId: call.id });
-      const autoMs = config.autoAnswerMs > 0 ? config.autoAnswerMs : scripted ? 8000 : 0;
+      // With the Mazed plumber leg, a real phone call is placed and the Mazed agent reports back. Scripted demo calls keep their script.
+      const viaMazed = config.plumberLeg === 'mazed' && !scripted;
+      store.log({ kind: 'call', title: `Calling ${shortName(contractor.company)}`, detail: contractor.phone, reason: viaMazed ? 'Outbound phone call by the Mazed agent' : 'Outbound call by the agent', caseId, callId: call.id });
+      const autoMs = viaMazed ? 0 : config.autoAnswerMs > 0 ? config.autoAnswerMs : scripted ? 8000 : 0;
       if (autoMs > 0) timers.set(`auto-${call.id}`, setTimeout(() => manager.answer(call.id, { auto: true }), scaled(autoMs)));
       timers.set(`ring-${call.id}`, setTimeout(() => {
         if (call.status !== 'ringing') return;
         setStatus(call, 'missed');
         orchestrator.onContractorMissed(call);
-      }, config.ringTimeoutMs));
+      }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
       return call;
     },
 
-    answer(callId, { auto = false } = {}) {
+    answer(callId, { auto = false, by } = {}) {
       const call = store.getCall(callId);
       if (!call || call.status !== 'ringing') return null;
       clearTimeout(timers.get(`auto-${callId}`));
       clearTimeout(timers.get(`ring-${callId}`));
-      call.answeredBy = auto ? 'script' : 'phone';
-      setStatus(call, 'answered');
+      call.answeredBy = by || (auto ? 'script' : 'phone');
+      setStatus(call, by === 'mazed' ? 'live' : 'answered');
       orchestrator.onContractorAnswered(call);
+      if (by === 'mazed') return call; // the Mazed agent talks to the plumber, nothing runs here
       // In mock mode and on auto-answer, the plumber's lines are scripted text turns. A person on the page speaks instead.
       if (auto || config.mock) {
         startSession(call, { mode: 'text' });

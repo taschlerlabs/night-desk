@@ -7,7 +7,13 @@ import { demoNow } from './rules.js';
 
 const FINISHED = /complet|finish|ended|end$|hangup|hung_up/i;
 
-export function createMazedWebhook({ config, store, calls, mcp }) {
+export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
+  // A finished plumber call ends before the tenant's: the demo plays it that way, so it is matched first.
+  function liveCall(sessionId) {
+    const live = [...(plumberMcp?.liveCalls() || []), ...mcp.liveCalls()];
+    return live.find((c) => sessionId && c.mazedSessionId === sessionId) || plumberMcp?.liveCalls().at(-1) || mcp.liveCalls().at(-1) || null;
+  }
+
   function keepRaw(raw, headers) {
     if (!config.mazedLogPath) return;
     fs.mkdirSync(path.dirname(config.mazedLogPath), { recursive: true });
@@ -33,7 +39,7 @@ export function createMazedWebhook({ config, store, calls, mcp }) {
       return { ok: true, event: type || null, finished: false };
     }
 
-    const call = mcp.liveCall(sessionId);
+    const call = liveCall(sessionId);
     const seconds = Number(first(data.duration_seconds, data.durationSeconds, data.duration));
     if (call) {
       if (sessionId) call.mazedSessionId = sessionId;

@@ -102,4 +102,41 @@ The answer lists the eight tools. `npm test` runs the same handshake, the burst 
 
 ## 5. The plumber leg
 
-The plumber call stays in our app: `call_contractor` rings `/plumber` on phone B. Without an xAI key the plumber side runs on the built-in script (the plumber page can answer, the scripted plumber names 40 minutes), and `check_case_status` then returns the arrival time to the Mazed agent.
+Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
+
+- **`script` (default):** `call_contractor` rings `/plumber` on phone B. Without an xAI key the plumber side runs on the built-in script (answer on phone B, or the scripted plumber answers after `NIGHTDESK_AUTO_ANSWER_MS`) and names 40 minutes.
+- **`mazed`:** a real Mazed phone call to the plumber. `call_contractor` puts "Calling Wagner Plumbing" on the board and waits up to 3 minutes, with no scripted answer. A second Mazed agent ("Night Desk Plumber", start block "Phone call placed", outbound from +43 1 4340043) uses a second custom MCP integration:
+
+| Field | Value |
+|---|---|
+| Name | `Night Desk Plumber` |
+| URL | `<PUBLIC_URL>/mcp/plumber?key=<KEY>` |
+
+Tools: `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
+
+The webhook ends a live plumber call before the tenant's, because in the demo the plumber hangs up first.
+
+Plumber agent instructions:
+
+```
+## Role & Persona
+You are Night Desk, the after-hours agent of Danube View Property Management in Vienna. You placed this phone call to Wagner Plumbing, the plumber the company works with.
+
+## Objective
+Brief the plumber on an emergency and get a firm arrival time.
+
+## Conversation Flow
+- As soon as the plumber picks up, call get_case_brief.
+- Say who you are and give the facts from the brief in two or three short sentences: address, unit, what happened, and where the main water valve is.
+- Ask if they can go there now and how many minutes they need.
+- As soon as they name a time, call confirm_arrival with eta_minutes, then repeat the time back.
+- If they cannot come, call report_unavailable with the reason.
+- Thank them and say goodbye.
+
+## Guardrails & Escalation
+- Use only the facts from get_case_brief. NEVER promise extra money or anything else.
+- If they ask something you do not know, say the manager Eva Lindner will follow up in the morning.
+
+## Voice & Communication Style
+- Spoken words only, short sentences, friendly and businesslike. Speak English.
+```

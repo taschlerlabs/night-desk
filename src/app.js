@@ -31,8 +31,9 @@ export function createApp(config) {
   const calls = createCallManager({ config, store, directory, orchestrator });
   orchestrator.attachCalls(calls);
   const events = createEventStream(store);
-  const mcp = createMcpServer({ config, store, orchestrator, calls });
-  const mazedWebhook = createMazedWebhook({ config, store, calls, mcp });
+  const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
+  const plumberMcp = createMcpServer({ config, store, orchestrator, calls, directory, role: 'contractor' });
+  const mazedWebhook = createMazedWebhook({ config, store, calls, mcp, plumberMcp });
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
@@ -82,6 +83,7 @@ export function createApp(config) {
       calls.closeAll();
       orchestrator.clearTimers();
       mcp.reset();
+      plumberMcp.reset();
       store.reset();
       startDemoClock(config);
       return { ok: true };
@@ -97,9 +99,9 @@ export function createApp(config) {
     const url = new URL(req.url, 'http://localhost');
     try {
       // MCP endpoint for Mazed. The key also works as ?key=, for forms that only take a URL.
-      if (url.pathname === '/mcp') {
+      if (url.pathname === '/mcp' || url.pathname === '/mcp/plumber') {
         if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
-        return mcp.handle(req, res, url, readBody);
+        return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
       if (url.pathname.startsWith('/api/')) {
         if (!authorized(url, req)) return send(res, 401, { error: 'Missing or wrong key' });

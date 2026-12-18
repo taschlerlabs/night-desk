@@ -391,7 +391,7 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = store.getCase(call.caseId);
     const action = actionOf(caseRecord, 'call_contractor');
     if (action?.state === 'running') setAction(caseRecord, action, 'running', { detail: `On the phone with ${caseRecord.contractor.company}` });
-    log(caseRecord, { kind: 'call', title: `${caseRecord.contractor.company} picked up`, reason: call.answeredBy === 'phone' ? 'Answered on the phone' : 'Scripted answer in the demo', callId: call.id });
+    log(caseRecord, { kind: 'call', title: `${caseRecord.contractor.company} picked up`, reason: { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Scripted answer in the demo', callId: call.id });
   }
 
   function onContractorMissed(call) {

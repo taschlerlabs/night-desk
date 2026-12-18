@@ -33,6 +33,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     // The plumber leg is answered on the phone page, or by the scripted plumber after this delay.
     autoAnswerMs: num(env.NIGHTDESK_AUTO_ANSWER_MS, mock ? 4000 : 0),
     ringTimeoutMs: num(env.NIGHTDESK_RING_TIMEOUT_MS, 60000),
+    // script: our page and the scripted plumber. mazed: a Mazed agent phones the plumber and reports over /mcp/plumber.
+    plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
     // Safety net: planned steps the agent did not trigger run this long after the case opened.
     autopilotMs: num(env.NIGHTDESK_AUTOPILOT_MS, mock ? 0 : 30000),
     maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),

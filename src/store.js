@@ -63,7 +63,8 @@ export function createStore({ snapshotPath }) {
       return () => listeners.delete(listener);
     },
     reset() {
-      state = empty();
+      // Ids keep counting, so a timer or script left over from before the reset can never touch a new call.
+      state = { ...empty(), counters: state.counters };
       changed();
     },
     flush() {

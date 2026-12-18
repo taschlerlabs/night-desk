@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { TENANT_TOOLS } from './tool-defs.js';
+import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
+import { shortName } from './rules.js';
 import { demoNow } from './rules.js';
 
 // MCP server over streamable HTTP (spec 2025-06-18), so a voice platform such as Mazed can use the tenant tools
@@ -28,10 +29,25 @@ export function mcpTools() {
 
 const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Order: lookup_tenant, create_case, then the steps in next_actions. Read safety steps, prices and arrival times only from tool results.';
 
-export function createMcpServer({ config, store, orchestrator, calls }) {
+// The plumber's side, for a Mazed agent that phones the contractor: read the brief, write back the arrival time.
+const BRIEF_TOOL = {
+  name: 'get_case_brief',
+  description: 'Call this first, as soon as the contractor picks up. Returns the emergency to brief them on: address, unit, problem, tenant, main valve and the agreed rates.',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+};
+
+export function plumberMcpTools() {
+  return [BRIEF_TOOL, ...CONTRACTOR_TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters }))];
+}
+
+const PLUMBER_INSTRUCTIONS = 'Night Desk tools for the outbound call to the contractor. Order: get_case_brief, brief the contractor, then confirm_arrival with the minutes they name, or report_unavailable.';
+
+export function createMcpServer({ config, store, orchestrator, calls, directory, role = 'tenant' }) {
+  const plumber = role === 'contractor';
   const sessions = new Map(); // MCP session id -> { callId, lastAt }
-  const toolNames = new Set(mcpTools().map((t) => t.name));
-  const liveMazedCalls = () => store.state.calls.filter((c) => c.channel === 'mazed' && c.status !== 'ended');
+  const tools = plumber ? plumberMcpTools() : mcpTools();
+  const toolNames = new Set(tools.map((t) => t.name));
+  const liveMazedCalls = () => store.state.calls.filter((c) => c.channel === 'mazed' && c.role === role && !['ended', 'missed'].includes(c.status));
 
   function newCall(sessionId, phone) {
     const call = { id: store.nextId('C'), role: 'tenant', status: 'live', channel: 'mazed', mcpSession: sessionId, from: phone || null, startedAt: demoNow().toISOString(), endedAt: null, transcript: [], tools: [], lastToolAt: Date.now() };
@@ -42,6 +58,49 @@ export function createMcpServer({ config, store, orchestrator, calls }) {
 
   // The tenant call behind an MCP session. A new session while another Mazed call was busy a moment ago takes that
   // call over, so a reconnect in the middle of a call keeps its case.
+  // The contractor call behind a plumber session: the one ringing now, or the one a case still has planned.
+  function contractorCallFor(sessionId) {
+    const entry = sessions.get(sessionId) || { callId: null };
+    sessions.set(sessionId, entry);
+    let call = entry.callId ? store.getCall(entry.callId) : null;
+    if (!call || ['ended', 'missed'].includes(call.status)) {
+      call = liveMazedCalls().at(-1) || [...store.state.calls].reverse().find((c) => c.role === 'contractor' && c.status === 'ringing') || null;
+      if (!call) {
+        const waiting = [...store.state.cases].reverse().find((c) => c.actions.some((a) => a.kind === 'call_contractor' && a.state === 'planned'));
+        if (waiting) {
+          orchestrator.runTool('call_contractor', {}, { caseId: waiting.id });
+          call = [...store.state.calls].reverse().find((c) => c.role === 'contractor' && c.caseId === waiting.id && c.status === 'ringing') || null;
+        }
+      }
+      if (!call) return null;
+      if (call.status === 'ringing') calls.answer(call.id, { by: 'mazed' });
+      call.channel = 'mazed';
+      call.mcpSession = sessionId;
+      entry.callId = call.id;
+    }
+    entry.lastAt = Date.now();
+    return call;
+  }
+
+  function caseBrief(call) {
+    const caseRecord = store.getCase(call.caseId);
+    const contractor = directory.contractor(call.contractorId);
+    const building = directory.building(caseRecord.buildingId);
+    const tenant = directory.tenant(caseRecord.tenantId);
+    return {
+      case_id: caseRecord.id,
+      you_are_calling: shortName(contractor.company),
+      company: directory.company.name,
+      address: building.address,
+      unit: tenant ? tenant.unit : 'common area',
+      problem: caseRecord.summaryEn,
+      tenant: tenant ? `${tenant.name}, phone ${tenant.phone}` : 'unknown',
+      main_water_valve: caseRecord.category === 'water_damage' ? building.main_water_valve : null,
+      agreed_rates: `Callout EUR ${contractor.callout_eur}, EUR ${contractor.hourly_eur} per hour`,
+      ask: 'Can they go there now, and in how many minutes? Then call confirm_arrival with eta_minutes.',
+    };
+  }
+
   function callFor(sessionId, phone) {
     const entry = sessions.get(sessionId) || { callId: null };
     sessions.set(sessionId, entry);
@@ -71,6 +130,14 @@ export function createMcpServer({ config, store, orchestrator, calls }) {
   }
 
   async function callTool(name, args, sessionId, phone) {
+    if (plumber) {
+      const call = contractorCallFor(sessionId);
+      if (!call) return { error: 'No emergency is waiting for a contractor right now.' };
+      call.tools.push({ name, args, at: demoNow().toISOString() });
+      store.changed();
+      if (name === BRIEF_TOOL.name) return caseBrief(call);
+      return orchestrator.runTool(name, args, { callId: call.id });
+    }
     const call = callFor(sessionId, phone);
     call.lastToolAt = Date.now();
     call.tools.push({ name, args, at: demoNow().toISOString() });
@@ -87,13 +154,13 @@ export function createMcpServer({ config, store, orchestrator, calls }) {
         return {
           protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'night-desk', title: 'Night Desk', version: '0.1.0' },
-          instructions: INSTRUCTIONS,
+          serverInfo: { name: plumber ? 'night-desk-plumber' : 'night-desk', title: plumber ? 'Night Desk, plumber call' : 'Night Desk', version: '0.1.0' },
+          instructions: plumber ? PLUMBER_INSTRUCTIONS : INSTRUCTIONS,
         };
       case 'ping':
         return {};
       case 'tools/list':
-        return { tools: mcpTools() };
+        return { tools };
       case 'tools/call': {
         if (!toolNames.has(params.name)) throw rpcError(-32602, `Unknown tool: ${params.name}`);
         try {
@@ -160,11 +227,8 @@ export function createMcpServer({ config, store, orchestrator, calls }) {
 
   return {
     handle,
-    // The newest Mazed call that is not over, for the webhook.
-    liveCall: (mazedSessionId) => {
-      const live = liveMazedCalls();
-      return live.find((c) => mazedSessionId && c.mazedSessionId === mazedSessionId) || live.at(-1) || null;
-    },
+    // The Mazed calls of this side that are not over, newest last, for the webhook.
+    liveCalls: liveMazedCalls,
     reset: () => sessions.clear(),
   };
 }

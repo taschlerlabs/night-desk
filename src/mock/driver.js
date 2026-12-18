@@ -24,6 +24,7 @@ export async function runCallerScript(calls, call, lines, { config, store }) {
   if (gone()) return;
   if (session()) await session().waitIdle(settle, 90000);
   await pause(800);
+  if (gone()) return;
   calls.endCall(call.id, call.role === 'tenant' ? 'Caller hung up' : 'Contractor hung up');
 }
 

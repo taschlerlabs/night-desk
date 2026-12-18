@@ -22,8 +22,8 @@ beforeEach(async () => {
 });
 
 // A minimal MCP client over streamable HTTP.
-async function rpc(method, params, { session, id = 1, key = KEY, query = '', headers = {} } = {}) {
-  const res = await fetch(`${ctx.base}/mcp${query}`, {
+async function rpc(method, params, { session, id = 1, key = KEY, query = '', headers = {}, path = '/mcp' } = {}) {
+  const res = await fetch(`${ctx.base}${path}${query}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -38,16 +38,16 @@ async function rpc(method, params, { session, id = 1, key = KEY, query = '', hea
   return { status: res.status, session: res.headers.get('mcp-session-id'), body: text ? JSON.parse(text) : null };
 }
 
-async function connect(query = '') {
-  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, { query });
+async function connect(query = '', path = '/mcp') {
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, { query, path });
   assert.equal(init.status, 200);
   assert.ok(init.session, 'session id header');
-  assert.equal((await rpc('notifications/initialized', undefined, { session: init.session, id: null, query })).status, 202);
+  assert.equal((await rpc('notifications/initialized', undefined, { session: init.session, id: null, query, path })).status, 202);
   return init;
 }
 
-async function tool(session, name, args = {}, query = '') {
-  const { body } = await rpc('tools/call', { name, arguments: args }, { session, query });
+async function tool(session, name, args = {}, query = '', path = '/mcp') {
+  const { body } = await rpc('tools/call', { name, arguments: args }, { session, query, path });
   assert.equal(body.result.isError, false, `${name} failed: ${body.result.content[0].text}`);
   return body.result.structuredContent;
 }
@@ -193,4 +193,51 @@ test('the webhook is tolerant: other events, unknown shapes and bad JSON never f
   assert.equal((await odd.json()).call_id, null, 'no live call, nothing ended');
   assert.equal((await post(ctx.base, '/api/mazed/webhook', { type: 'session.completed' })).status, 401);
   assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
+});
+
+test('Mazed plumber leg: the plumber agent reads the brief over /mcp/plumber and writes the arrival time back', async () => {
+  ctx.app.config.plumberLeg = 'mazed';
+  try {
+    const tenant = await connect();
+    await tool(tenant.session, 'lookup_tenant', {});
+    await tool(tenant.session, 'create_case', { description: PIPE });
+    await tool(tenant.session, 'call_contractor', { trade: 'plumber' });
+    await new Promise((r) => setTimeout(r, 400));
+    let ringing = (await state()).calls.find((c) => c.role === 'contractor');
+    assert.equal(ringing.status, 'ringing', 'no scripted plumber answers on the Mazed leg');
+
+    const plumber = await connect('', '/mcp/plumber');
+    const { body } = await rpc('tools/list', {}, { session: plumber.session, path: '/mcp/plumber' });
+    assert.deepEqual(body.result.tools.map((t) => t.name), ['get_case_brief', 'confirm_arrival', 'report_unavailable']);
+    const brief = await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    assert.equal(brief.you_are_calling, 'Wagner Plumbing');
+    assert.equal(brief.address, 'Margaretenstrasse 42, 1050 Vienna');
+    assert.equal(brief.main_water_valve, 'Basement, door B, red wheel left of the meters');
+    ringing = (await state()).calls.find((c) => c.role === 'contractor');
+    assert.deepEqual([ringing.status, ringing.answeredBy, ringing.channel], ['live', 'mazed', 'mazed']);
+
+    const confirmed = await tool(plumber.session, 'confirm_arrival', { eta_minutes: 35 }, '', '/mcp/plumber');
+    assert.equal(confirmed.eta_minutes, 35);
+    const status = await tool(tenant.session, 'check_case_status');
+    assert.equal(status.arrival.eta_minutes, 35);
+    assert.equal(status.steps.notify_tenant, 'done');
+
+    // The plumber hangs up first: that webhook ends the plumber call, the next one the tenant's.
+    await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { type: 'session.completed' });
+    let s = await state();
+    assert.deepEqual(s.calls.map((c) => [c.role, c.status]), [['tenant', 'live'], ['contractor', 'ended']]);
+    await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { type: 'session.completed' });
+    s = await state();
+    assert.equal(s.calls.find((c) => c.role === 'tenant').status, 'ended');
+    assert.ok(s.timeline.some((e) => e.reason === 'Mazed phone call, Grok Voice briefs the plumber'));
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});
+
+test('the plumber endpoint without a waiting emergency says so', async () => {
+  const plumber = await connect('', '/mcp/plumber');
+  const { body } = await rpc('tools/call', { name: 'get_case_brief', arguments: {} }, { session: plumber.session, path: '/mcp/plumber' });
+  assert.equal(body.result.isError, true);
+  assert.match(body.result.content[0].text, /No emergency is waiting/);
 });
