@@ -55,7 +55,7 @@ export function createMazedDialer({ config, store }) {
 
   // After a dial: GET {MAZED_API_URL}/calls/{id} every mazedPollMs (5 s timeout each) for at most mazedPollMaxMs,
   // until Mazed reports the call over or isOver() says our side already ended it. Never logs the key.
-  function watch(callId, { isOver, onEnd, onPickedUp }) {
+  function watch(callId, { isOver, onEnd, onPickedUp, onTranscript }) {
     if (!callId) return null;
     const w = { timer: null, stopped: false };
     const started = Date.now();
@@ -64,36 +64,40 @@ export function createMazedDialer({ config, store }) {
       clearTimeout(w.timer);
       watchers.delete(w);
     };
+    const get = async (url) => {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => null);
+      return res?.ok ? res.json().catch(() => null) : null;
+    };
+    // The call record carries only the session id: the words are in GET /sessions/{id}.
+    const sessionOf = (reply) => {
+      const id = reply && typeof reply === 'object' ? reply.session_id ?? reply.call?.session_id ?? reply.data?.session_id : null;
+      return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null;
+    };
+    const readSession = async (sessionId) => (sessionId ? get(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(sessionId)}`) : null);
     const tick = async () => {
       if (w.stopped) return;
       if (isOver() || Date.now() - started > config.mazedPollMaxMs) return stop();
       try {
-        const res = await fetch(`${callsUrl()}/${encodeURIComponent(callId)}`, {
-          headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-          redirect: 'error',
-          signal: AbortSignal.timeout(5000),
-        });
-        const reply = res.ok ? await res.json().catch(() => null) : null;
+        const reply = await get(`${callsUrl()}/${encodeURIComponent(callId)}`);
         const raw = reply && typeof reply === 'object' ? reply.status ?? reply.state ?? reply.call?.status ?? reply.data?.status : null;
         const status = String(raw ?? '').toLowerCase().replace(/[^\w-]/g, '').slice(0, 30);
+        const sessionId = sessionOf(reply);
+        const wantSession = sessionId && (onTranscript || (!w.pickedUp && onPickedUp && !PICKED_UP.has(status)));
+        const session = wantSession ? await readSession(sessionId) : null;
+        const transcript = Array.isArray(session?.transcript) ? session.transcript : null;
+        if (transcript && onTranscript && !w.stopped) onTranscript(transcript);
         if (status && !ACTIVE.has(status) && !w.stopped && !isOver()) {
           stop();
-          onEnd(status, reply);
+          onEnd(status, transcript && !reply.transcript ? { ...reply, transcript } : reply);
           return;
         }
         if (!w.stopped && !w.pickedUp && onPickedUp) {
           // Picked up: the call state says so, or the plumber agent's session already has a transcript line.
-          let picked = PICKED_UP.has(status);
-          const sessionId = reply && typeof reply === 'object' ? reply.session_id ?? reply.call?.session_id ?? reply.data?.session_id : null;
-          if (!picked && typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId)) {
-            const sres = await fetch(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(sessionId)}`, {
-              headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-              redirect: 'error',
-              signal: AbortSignal.timeout(5000),
-            }).catch(() => null);
-            const session = sres?.ok ? await sres.json().catch(() => null) : null;
-            picked = Array.isArray(session?.transcript) && session.transcript.length > 0;
-          }
+          const picked = PICKED_UP.has(status) || Boolean(transcript?.length);
           if (picked && !w.stopped) {
             w.pickedUp = true;
             onPickedUp();

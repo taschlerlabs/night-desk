@@ -41,13 +41,27 @@ export function mainWater(tenant, said, { anyProblem = false } = {}) {
   return anyProblem || WATER_WORDS.test(said);
 }
 
+const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+const TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+// "twenty five minutes" -> "25 minutes". Only a spelled number right before "minutes" changes.
+export function spelledMinutes(text) {
+  const unit = Object.keys(UNITS).join('|');
+  const word = `(?:(${Object.keys(TENS).join('|')})(?:[\\s-]+(${unit}))?|(${Object.keys(TEENS).join('|')})|(${unit}))`;
+  return String(text).replace(new RegExp(`\\b${word}(?=\\s*(?:minutes?|mins?|min\\b))`, 'g'), (m, tens, tensUnit, teen, single) => {
+    if (tens) return String(TENS[tens] + (tensUnit ? UNITS[tensUnit] : 0));
+    return String(teen ? TEENS[teen] : UNITS[single]);
+  });
+}
+
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
 export function minutesFromTranscript(lines) {
   const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
   for (const line of [...said].reverse()) {
     const text = line.text.toLowerCase();
     let minutes = null;
-    const counted = /(\d{1,3})\s*(?:minutes?|mins?|min\b)/.exec(text);
+    // Speech recognition writes "twenty minutes" as words: those count too, only right before "minutes".
+    const counted = /(\d{1,3})\s*(?:minutes?|mins?|min\b)/.exec(spelledMinutes(text));
     if (counted) minutes = Number(counted[1]);
     else if (/\b(an hour and a half|one and a half hours?|hour and a half)\b/.test(text)) minutes = 90;
     else if (/\bhalf an hour\b/.test(text)) minutes = 30;

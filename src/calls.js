@@ -233,6 +233,19 @@ export function createCallManager({ config, store, directory, orchestrator, dial
               call.lastToolAt = Date.now();
               store.changed();
             },
+            // The plumber's words stream onto the board, and the minutes they name count at once, mid-call.
+            onTranscript: (transcript) => {
+              if (store.getCall(call.id) !== call) return;
+              let added = false;
+              for (const line of readTranscript(transcript)) {
+                if (line.role === 'system' || call.transcript.some((l) => l.role === line.role && l.text === line.text)) continue;
+                call.transcript.push({ ...line, source: 'mazed' });
+                added = true;
+              }
+              if (!added) return;
+              store.changed();
+              orchestrator.arrivalFromTranscript(call);
+            },
             onEnd: (status, reply) => {
               // The ended call's transcript, so the arrival minutes the plumber said can still be read.
               const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);

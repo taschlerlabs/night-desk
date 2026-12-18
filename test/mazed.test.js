@@ -1383,3 +1383,46 @@ test('the Apt 7 caller on a Mazed call after hours: an unclear problem is the ma
     else assert.notEqual(c.category, 'water_damage', description);
   }
 });
+
+test('the plumber minutes in the Mazed session count mid-call, spelled out, with no tool call (real call 6 shape)', async () => {
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  // As in call 6: GET /calls/{id} carries only status and session_id, the words are in GET /sessions/{id}.
+  let status = 'in_progress';
+  const transcript = [
+    { role: 'system', text: 'call started via trigger.outbound', at: new Date().toISOString() },
+    { role: 'agent', text: 'Hi Mr. Stadlinger, this is Night Desk for Danube View Property Management, calling about an emergency.', at: new Date().toISOString() },
+    { role: 'tool', text: 'mcp_1 -> get_case_brief (ok)', at: new Date().toISOString() },
+  ];
+  const mazed = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    if (req.method === 'POST') return res.end(JSON.stringify({ id: 'call_six' }));
+    if (req.url === '/sessions/ses_six000000001') return res.end(JSON.stringify({ id: 'ses_six000000001', status: status === 'in_progress' ? 'active' : 'abandoned', transcript }));
+    res.end(JSON.stringify({ id: 'call_six', object: 'call', agent_id: 'prj_plumber', status, session_id: 'ses_six000000001' }));
+  });
+  await new Promise((r) => mazed.listen(0, '127.0.0.1', r));
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'contractor')?.transcript.some((l) => /Mr\. Stadlinger/.test(l.text)), 3000, 'the agent line on the board');
+    transcript.push({ role: 'end_user', text: 'Yeah, I can be there in twenty five minutes.', at: new Date().toISOString() });
+    const s = await waitUntil(async () => {
+      const now = await state();
+      return now.cases[0]?.eta ? now : null;
+    }, 3000, 'the arrival while the call still runs');
+    assert.equal(s.cases[0].eta.minutes, 25);
+    assert.equal(byKind(s.cases[0], 'call_contractor').state, 'done');
+    const plumber = s.calls.find((c) => c.role === 'contractor');
+    assert.equal(plumber.status, 'live', 'counted mid-call');
+    assert.ok(!plumber.transcript.some((l) => /trigger\.outbound|get_case_brief/.test(l.text)), 'no system or tool lines on the board');
+    assert.equal(plumber.transcript.filter((l) => /twenty five/.test(l.text)).length, 1, 'each line once');
+    status = 'failed';
+    await waitUntil(async () => (await state()).calls.find((c) => c.role === 'contractor').status === 'ended', 3000, 'the end from Mazed');
+    assert.equal((await state()).cases[0].eta.minutes, 25, 'the first arrival stays');
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
+  }
+});
