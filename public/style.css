@@ -704,3 +704,103 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 /* The newest step leads the timeline. */
 .entry:first-child:not(.compact) .title { font-size: 1.05rem; }
 .entry.compact.kind-approval .title, .entry.compact.kind-closed .title { color: var(--ok); font-family: var(--sans); font-size: 0.8rem; }
+
+/* ---------- Critic round 2 ---------- */
+
+/* Live calls: one call in focus scrolls inside its card under a pinned header, the others are one-line summaries. */
+.col-transcript { overflow: hidden; display: flex; flex-direction: column; }
+.col-transcript > .section-title { flex: none; }
+#transcript { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+#transcript .callbox { flex: none; }
+#transcript .callbox.focus { flex: 0 1 auto; min-height: 0; }
+.callbox .lines {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0 -0.2rem;
+  padding: 0.5rem 0.2rem 0.2rem;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.8rem);
+  mask-image: linear-gradient(to bottom, transparent, #000 0.8rem);
+}
+.callbox .lines::-webkit-scrollbar { display: none; }
+.callbox.summary { padding: 0.8rem 1rem; box-shadow: none; }
+.callbox.summary.ended { background: var(--panel-2); }
+.callbox.summary h3 { margin: 0; }
+.line { font-size: 1.05rem; }
+.line .speaker { font-size: 0.74rem; }
+/* The title keeps its place whether or not a call is live. */
+.col-transcript .section-title::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--line-strong); }
+.col-transcript:has(.callbox.live) .section-title::before { background: var(--brand); }
+
+/* Timeline: one row format, a fixed time column, the newest row marked. */
+.entry { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr); column-gap: 0.7rem; align-items: baseline; padding: 0.5rem 0.6rem 0.55rem 1.3rem; }
+.entry .time { font-size: 0.74rem; line-height: 1.3; }
+.entry .since { display: block; margin: 0; font-size: 0.7rem; }
+.entry .title, .entry:first-child:not(.compact) .title { font-size: 1.14rem; font-weight: 600; line-height: 1.25; text-wrap: pretty; }
+.entry .reason { font-size: 0.84rem; margin-top: 0.1rem; text-wrap: pretty; }
+.entry.quiet .title { font-size: 0.95rem; font-weight: 500; color: var(--muted); }
+.entry.newest { background: var(--brand-soft); }
+.entry.newest::before { border-color: var(--brand); background: var(--brand); }
+.entry.kind-closed .title { font-size: 1.3rem; }
+.entry.folded .title { font-size: 0.86rem; font-weight: 500; color: var(--muted); }
+.entry.folded::before { background: var(--bg); border-style: dashed; }
+.timeline-empty .hint, #transcript .empty .hint { display: block; margin-top: 1.1rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.oncall { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+.oncall li { font-size: 0.98rem; color: var(--text); }
+.oncall li b { font-weight: 600; }
+.oncall li span { display: block; font-size: 0.8rem; color: var(--muted); }
+
+/* Type floor for a phone-sized video. */
+.action .label { font-size: 1.14rem; text-wrap: pretty; }
+.case-title, .briefing-title { text-wrap: balance; }
+.eta { font-size: 2.4rem; letter-spacing: -0.02em; }
+.eta.calling { font-size: 1.8rem; }
+.eta small { letter-spacing: 0; color: color-mix(in srgb, var(--text) 74%, transparent); font-weight: 550; }
+
+/* Actions: the plan's order, a progress strip, done steps as green one-liners. */
+.progress { display: flex; align-items: center; gap: 0.8rem; margin: 0 0 0.75rem; }
+.progress .segments { display: flex; gap: 0.25rem; flex: 1; }
+.progress .seg { height: 0.42rem; flex: 1; border-radius: 0.25rem; background: var(--line); transition: background 0.4s var(--ease); }
+.progress .seg.done { background: var(--ok); }
+.progress .seg.running { background: var(--brand); }
+.progress .seg.waiting_approval { background: var(--signal); }
+.progress .seg.failed { background: var(--line-strong); }
+.progress .count { font-size: 0.82rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.action.done { grid-template-columns: 1.3rem minmax(0, 1fr) auto; gap: 0.2rem 0.75rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.action.done .state { font-size: 0; padding: 0; width: 1.3rem; height: 1.3rem; border-radius: 50%; border: 0; margin-top: 0.05rem; justify-content: center; }
+.action.done .state::before { width: 0.3rem; height: 0.6rem; border-width: 0 0.14rem 0.14rem 0; transform: rotate(45deg) translate(-0.05rem, -0.06rem); }
+.action.done .label { font-size: 0.98rem; }
+/* Waiting for approval: the orange frame and the button say it, no pill. */
+.action.waiting_approval .state { display: none; }
+.action.waiting_approval .label { grid-column: 1 / 3; }
+.action.waiting_approval .why, .action.waiting_approval details { grid-column: 1 / -1; }
+.message.preview { -webkit-line-clamp: 3; }
+.action summary { list-style: none; display: inline-flex; align-items: center; gap: 0.5rem; }
+.action summary::-webkit-details-marker { display: none; }
+.action summary::before { content: ""; width: 0.36rem; height: 0.36rem; border: solid var(--muted); border-width: 0 0.12rem 0.12rem 0; transform: rotate(-45deg); transition: transform 0.25s var(--ease); }
+.action details[open] > summary::before { transform: rotate(45deg) translate(-0.08rem, -0.08rem); }
+
+/* Waiting board: a confident "Listening", the moon resting on the horizon, a footer line. */
+#case > .empty strong::before { display: none; }
+#case > .empty p { margin: 0; max-width: 24rem; }
+.listening { display: inline-flex; align-items: center; gap: 0.6rem; align-self: flex-start; margin-bottom: 1.4rem; padding: 0.35rem 0.9rem 0.35rem 0.75rem; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 0.86rem; font-weight: 650; }
+.listening .pulse { position: relative; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: currentColor; }
+.listening .pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; animation: ring 1.8s var(--ease) infinite; }
+#case > .empty::after { width: 12rem; height: 12rem; right: 2.2rem; bottom: 3.4rem; }
+.idle-foot { position: absolute; z-index: 2; left: 2.6rem; bottom: 1.05rem; font-size: 0.82rem; font-weight: 550; color: var(--muted); }
+
+/* The story's next morning. */
+body.morning #office { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+
+/* Done steps as one green line; the names follow, cut to one line. */
+.action.done-group .why { display: block; grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; }
+.action.done-group { grid-template-columns: 1.3rem minmax(0, 1fr); }
+.action .policy { grid-column: 1 / -1; font-size: 0.84rem; font-weight: 600; color: var(--text); }
+.case.awaiting .facts { display: none; }
+.action.done-group { grid-template-columns: 1.3rem auto minmax(0, 1fr); align-items: center; }
+.action.done-group .why { grid-column: 3; grid-row: 1; }
+.action.done-group .label { grid-column: 2; white-space: nowrap; }
