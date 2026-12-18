@@ -1,0 +1,19 @@
+{
+  "name": "night-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Night Desk: the after-hours emergency line for property managers, on Grok Voice",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "start:mock": "NIGHTDESK_MOCK=1 node --env-file-if-exists=.env src/server.js",
+    "mock": "NIGHTDESK_MOCK=1 node scripts/mock-demo.js",
+    "test": "node --test --test-concurrency=1 test/"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

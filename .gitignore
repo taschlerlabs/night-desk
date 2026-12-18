@@ -8,3 +8,5 @@ secrets/
 records/private/
 .hub-brain-noted
 node_modules/
+data/snapshot.json
+data/mazed-webhooks.jsonl

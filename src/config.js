@@ -1,0 +1,51 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const num = (value, fallback) => (value === undefined || value === '' ? fallback : Number(value));
+
+// Every setting in one place. Tests pass overrides and an empty env instead of touching process.env.
+export function loadConfig(overrides = {}, env = process.env) {
+  const apiKey = env.XAI_API_KEY || '';
+  const mockFlag = env.NIGHTDESK_MOCK;
+  // Without an xAI key nothing calls the API: the voice legs run against the local stand-in.
+  const mock = mockFlag === '1' ? true : mockFlag === '0' ? false : !apiKey;
+
+  return {
+    port: num(env.PORT, 3000),
+    host: env.HOST || '127.0.0.1',
+    mock,
+    apiKey,
+    accessKey: env.NIGHTDESK_KEY || '',
+    baseUrl: (env.XAI_BASE_URL || 'https://api.x.ai/v1').replace(/\/$/, ''),
+    realtimeUrl: env.XAI_REALTIME_URL || 'wss://api.x.ai/v1/realtime',
+    voiceModel: env.XAI_VOICE_MODEL || 'grok-voice-latest',
+    voice: env.XAI_VOICE || 'eve',
+    textModel: env.XAI_TEXT_MODEL || 'grok-4.7',
+    textApi: env.XAI_TEXT_API || 'responses',
+    classifyTimeoutMs: num(env.NIGHTDESK_CLASSIFY_TIMEOUT_MS, 5000),
+    // wait: Grok decides before the agent goes on. background: the building rules answer at once, Grok reviews.
+    classifyMode: env.NIGHTDESK_CLASSIFY === 'background' ? 'background' : 'wait',
+    inputTranscriptionModel: env.XAI_INPUT_TRANSCRIPTION || '',
+    clock: env.NIGHTDESK_CLOCK ?? '2026-12-18T18:40:00+01:00',
+    mockSpeed: num(env.NIGHTDESK_MOCK_SPEED, 1),
+    // The plumber leg is answered on the phone page, or by the scripted plumber after this delay.
+    autoAnswerMs: num(env.NIGHTDESK_AUTO_ANSWER_MS, mock ? 4000 : 0),
+    ringTimeoutMs: num(env.NIGHTDESK_RING_TIMEOUT_MS, 60000),
+    // Safety net: planned steps the agent did not trigger run this long after the case opened.
+    autopilotMs: num(env.NIGHTDESK_AUTOPILOT_MS, mock ? 0 : 30000),
+    maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),
+    dataPath: env.NIGHTDESK_DATA || path.join(ROOT, 'demo-data.json'),
+    snapshotPath: env.NIGHTDESK_SNAPSHOT ?? path.join(ROOT, 'data', 'snapshot.json'),
+    liveTenantPhone: env.LIVE_TENANT_PHONE || '+43 660 0000007',
+    livePlumberPhone: env.LIVE_PLUMBER_PHONE || '+43 660 0000201',
+    // Mazed: caller ID for video room calls (empty: none, the agent asks; unset: LIVE_TENANT_PHONE),
+    // the raw webhook log, and when an MCP session counts as a new call.
+    mazedCallerPhone: env.NIGHTDESK_MAZED_CALLER,
+    mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
+    mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
+    mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),
+    ...overrides,
+  };
+}
