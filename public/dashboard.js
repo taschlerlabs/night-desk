@@ -14,6 +14,7 @@ let room = 'night-desk-vision';
 let morning = false;
 // The plumber call is under way (ringing or talking): it leads the board until the arrival is confirmed.
 let plumberLive = false;
+let plumberChannel = '';
 let onCall = [];
 let directory = null;
 let wasClosed = false;
@@ -140,11 +141,11 @@ function briefing(c, fresh) {
     c.eta && `${esc(c.contractor.company)} confirmed for ${esc(c.eta.arrival)}`,
     done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
     done('notify_neighbor') && esc(done('notify_neighbor').label.replace(/^Warn the neighbor below: (.*)$/, 'Neighbor below warned, $1')),
-    approved.length > 1 ? 'Owner email and insurance report approved' : `${esc(approved[0].label)} approved`,
+    approved.length > 1 ? 'You approved the owner email and the insurance report' : `You approved: ${esc(approved[0].label)}`,
   ].filter(Boolean);
   const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
   return `<section class="briefing ${fresh}" aria-label="Morning briefing">
-    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · 07:30</div>
+    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · 07:25</div>
     <h2 class="briefing-title">Good morning, ${esc(first)}.</h2>
     <p class="briefing-lede">${lede}</p>
     <ul class="briefing-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>
@@ -178,7 +179,7 @@ function renderAction(c, a) {
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
     <span class="label">${esc(a.label)}</span>
     ${approve}
-    <span class="why">${esc(a.reason)}${a.hint && a.state === 'running' ? ` <span class="badge">${esc(a.hint)}</span>` : ''}</span>
+    <span class="why">${a.kind === 'call_contractor' && plumberChannel === 'mazed' ? `Outbound call · ${esc(models.plumber)}` : esc(a.reason)}${a.hint && a.state === 'running' ? ` <span class="badge">${esc(a.hint)}</span>` : ''}</span>
     ${a.detail && a.kind !== 'safety_steps' && a.detail !== 'Ringing' ? `<span class="detail">${esc(a.detail)}</span>` : ''}
     ${waiting ? '<span class="by">Drafted by Night Desk</span>' : ''}
     ${waiting && a.kind === 'insurance_report' && c.building ? `<span class="policy">${esc(c.building.insurer)}, policy ${esc(c.building.policy)}, EUR ${esc(c.building.deductible)} deductible</span>` : ''}
@@ -206,7 +207,7 @@ function shortTitle(title) {
     [/^Approved: Email to owner/, () => 'Approved: owner email'],
     [/^Approved: Damage report/, () => 'Approved: insurance report'],
     [/^Arrival time texted to /, () => 'Arrival time texted'],
-    [/^Morning summary written/, () => 'Morning briefing ready'],
+    [/^Morning summary written/, () => `Briefing for ${manager.split(' ')[0]} drafted`],
   ];
   for (const [re, make, detail] of rules) if (re.test(title)) return { title: make(), detail: detail ? detail() : title };
   return { title, detail: null };
@@ -258,9 +259,9 @@ function renderTimeline(entries, caseId) {
   }
   const start = new Date(scoped[0].at);
   // The story's morning: the briefing at 07:25, then the approvals, then the case closes (display only).
-  const morningEvents = scoped.filter((e) => ['approval', 'closed'].includes(e.kind) || /^Morning summary written/.test(e.title));
-  const ordered = [...morningEvents.filter((e) => /^Morning summary/.test(e.title)), ...morningEvents.filter((e) => !/^Morning summary/.test(e.title))];
-  const morningTimes = new Map(ordered.map((e, i) => [e.id, `07:${String(25 + i).padStart(2, '0')}`]));
+  // The briefing is drafted in the evening and read at 07:25; the approvals follow (display only).
+  const morningEvents = scoped.filter((e) => ['approval', 'closed'].includes(e.kind));
+  const morningTimes = new Map(morningEvents.map((e, i) => [e.id, `07:${String(26 + i).padStart(2, '0')}`]));
   const shown = relevant.slice(0, 5);
   const folded = relevant.length - shown.length;
   const rows = shown
@@ -314,10 +315,11 @@ function renderCallsAndMessages(calls, c) {
   const settled = c && !open.length;
   const needsYou = settled && waiting.length ? `<h3 class="group-title attention">Waiting for you</h3><ol class="actions in-calls">${waiting.map((a) => renderAction(c, a)).join('')}</ol>` : '';
   // Messages sent show once nothing waits any more: first what needs a click, then what went out.
-  const sent = settled && !waiting.length
+  const sent = c && !waiting.length
     ? c.actions
-        .filter((a) => ['notify_tenant', 'notify_neighbor'].includes(a.kind) && a.state === 'done' && a.message?.body)
-        .map((a) => `<div class="sent"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : ''} · simulated</span></div><p class="message sms">${esc(a.message.body)}</p></div>`)
+        // While calls are live, only the tenant's arrival text shows, cut to three lines; the rest once the calls end.
+        .filter((a) => (open.length ? ['notify_tenant'] : ['notify_tenant', 'notify_neighbor']).includes(a.kind) && a.state === 'done' && a.message?.body)
+        .map((a) => `<div class="sent ${open.length ? 'brief' : ''}"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : 'Text'}</span></div><p class="message sms ${open.length ? 'preview' : ''}">${esc(a.message.body)}</p></div>`)
         .join('')
     : '';
   const callsHtml = renderCalls(calls, c);
@@ -340,20 +342,22 @@ function renderCalls(calls, c) {
     .map((call) => {
       const tenantName = c?.tenant && call.caseId === c.id ? c.tenant.name : null;
       const scripted = call.channel === 'scripted';
-      const via = scripted ? CHANNEL.scripted : call.channel === 'mazed' ? (call.role === 'tenant' ? models.tenant : models.plumber) : '';
       const contractor = c?.contractor;
       const name = call.role === 'tenant' ? tenantName || call.from || 'Unknown caller' : contractor?.contact || contractor?.company || call.to || 'Contractor';
-      const dir = call.role === 'tenant' ? 'calls Night Desk' : `${contractor?.contact ? `${contractor.company} · ` : ''}Night Desk calls`;
+      const voice = call.channel === 'mazed' ? (call.role === 'tenant' ? models.tenant : models.plumber).replace(/ on Mazed$/, '') : '';
+      const dir = call.role === 'tenant'
+        ? `Tenant · incoming call${voice ? ` · ${voice}` : ''}`
+        : `Plumber${contractor?.contact ? `, ${contractor.company}` : ''} · Night Desk calling${voice ? ` on ${voice}` : ''}`;
       const isOpen = open.includes(call);
       const ended = ['ended', 'missed'].includes(call.status);
       // A scripted plumber stays "answered" for the whole replay. It is the same replay as a live scripted call.
       const talking = call.status === 'live' || call.status === 'answered';
-      const label = scripted && talking ? 'Replay' : CALL_STATUS[call.status] || call.status;
+      const label = talking ? 'Live' : CALL_STATUS[call.status] || call.status;
       const status =
         call.status === 'ringing'
           ? '<span class="ringing">Ringing</span>'
           : `<span class="badge outline">${esc(label)}${talking || ended ? ` · ${duration(call)}` : ''}</span>`;
-      const head = `<h3><span class="who">${esc(name)}</span><span class="dir">${esc(dir)}${via ? ` · ${esc(via)}` : ''}</span>${status}</h3>`;
+      const head = `<h3><span class="who">${esc(name)}</span><span class="dir">${esc(dir)}</span>${status}</h3>`;
       if (!isOpen) return `<div class="callbox summary ended">${head}</div>`;
       // Ringing and connecting have no conversation yet. A scripted or phone-page plumber stays "answered"
       // for the whole call, and that call still has lines to show.
@@ -369,7 +373,8 @@ function renderCalls(calls, c) {
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
       const all = [...spoken, ...roomNote, ...steps];
       const side = plumberOpen && call !== plumberOpen;
-      const shown = side ? all.slice(-2) : all;
+      // The tenant's call keeps two lines while the plumber rings, one while the plumber talks.
+      const shown = side ? all.slice(plumberOpen.status === 'ringing' ? -2 : -1) : all;
       const offset = all.length - shown.length;
       const lines = shown
         .map((l, j) => {
@@ -410,6 +415,10 @@ function render(state) {
   const c = state.cases.at(-1) || null;
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
   morning = Boolean(c && c.status === 'closed' && c.actions.some((a) => a.approvedAt));
+  const scriptedRun = state.calls.some((call) => call.channel === 'scripted');
+  $('sim').textContent = scriptedRun ? 'Scripted replay · texts simulated' : 'Texts simulated';
+  $('sim').classList.toggle('hidden', !state.calls.length);
+  plumberChannel = calls.find((call) => call.role === 'contractor')?.channel || '';
   plumberLive = calls.some((call) => call.role === 'contractor' && ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   document.body.classList.toggle('morning', morning);
   $('office').textContent = morning ? 'Next morning · Office open' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;

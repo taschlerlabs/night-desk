@@ -903,3 +903,8 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .action.held { padding-top: 0.55rem; padding-bottom: 0.55rem; box-shadow: none; }
 .action.held .why, .action.held .by, .action.held .policy, .action.held > .message, .action.held details { display: none; }
 .action.held .label { font-size: 1rem; }
+#transcript .callbox.focus { min-height: 9rem; }
+.sent.brief .message.sms { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#sim { font-weight: 600; }
+#transcript .callbox.focus { min-height: 12rem; }
+.sent.brief .message.preview { -webkit-line-clamp: 3; cursor: default; }
