@@ -182,8 +182,9 @@ function renderTimeline(entries, caseId) {
   const relevant = groupPlans(scoped).reverse();
   if (!relevant.length) return '<li class="timeline-empty">Every step Night Desk takes appears here, with its time and the reason.</li>';
   const start = new Date(scoped[0].at);
+  // The newest three steps keep their reason; older ones fold into one quiet line each.
   return relevant
-    .map((e) => {
+    .map((e, index) => {
       const fresh = !firstRender && !seenEntries.has(e.id);
       seenEntries.add(e.id);
       const when = `<div class="time">${time(e.at)}<span class="since">${since(e.at, start)}</span></div>`;
@@ -191,7 +192,7 @@ function renderTimeline(entries, caseId) {
         return `<li class="entry kind-plan-group compact ${fresh ? 'fresh' : ''}">${when}<div class="title">Plan: ${e.steps.length} steps <span class="reason">from the company rules and the building file</span></div></li>`;
       }
       const title = e.steps ? `Planned: ${e.steps[0]}` : e.title;
-      if (HOUSEKEEPING.test(title)) return `<li class="entry kind-${esc(e.kind)} compact ${fresh ? 'fresh' : ''}">${when}<div class="title">${esc(title)}</div></li>`;
+      if (HOUSEKEEPING.test(title) || index >= 3) return `<li class="entry kind-${esc(e.kind)} compact ${fresh ? 'fresh' : ''}">${when}<div class="title">${esc(title)}</div></li>`;
       return `<li class="entry kind-${esc(e.kind)} ${fresh ? 'fresh' : ''}">${when}
         <div class="title">${esc(title)}</div>
         ${e.reason ? `<div class="reason">${esc(e.reason)}</div>` : ''}

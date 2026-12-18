@@ -700,3 +700,6 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .briefing.fresh .briefing-list li { animation: rise 0.38s var(--ease) both; animation-delay: calc(0.26s + var(--i, 0) * 70ms); }
 .briefing-list li:nth-child(2) { --i: 1; } .briefing-list li:nth-child(3) { --i: 2; } .briefing-list li:nth-child(4) { --i: 3; }
 .briefing-list li:nth-child(5) { --i: 4; } .briefing-list li:nth-child(n + 6) { --i: 5; }
+/* The newest step leads the timeline. */
+.entry:first-child:not(.compact) .title { font-size: 1.05rem; }
+.entry.compact.kind-approval .title, .entry.compact.kind-closed .title { color: var(--ok); font-family: var(--sans); font-size: 0.8rem; }
