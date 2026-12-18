@@ -6,7 +6,7 @@ The shared board for both laptops and every agent on them. Rules in `AGENTS.md`,
 
 | Step | From | What | Owner | Status | Commit |
 |---|---|---|---|---|---|
-| P1 | 12:00 | Skeleton and live dashboard | Nikolas | open | |
+| P1 | 12:00 | Skeleton and live dashboard | Nikolas | claimed by Nikolas 12:24 | |
 | P2 | 12:45 | Grok triage and drafts | Nikolas | open | |
 | P3 | 13:00 | Voice relay and tenant phone page | Nikolas | open | |
 | M1 | 12:00 | Plumber phone page `/plumber` (page only, from 12:00 in his own worktree) | Matthias | open | |
