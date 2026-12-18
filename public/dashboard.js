@@ -104,8 +104,10 @@ function renderCase(c, state) {
     const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
     news = `<div class="eta calling ${etaFresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? `Waiting for ${esc(c.contractor.contact || 'the plumber')} to pick up` : 'Waiting for an arrival time'}${hint}</small></div>`;
   }
+  // Once the plumber is booked and only drafts wait, orange belongs to the drafts: the emergency steps back to ink.
+  const calm = !closedNow && c.eta && draftsWaiting ? 'calm' : '';
   const badge = c.emergency
-    ? closedNow ? '<span class="badge outline handled">Emergency handled</span>' : '<span class="badge">Emergency</span>'
+    ? closedNow ? '<span class="badge outline handled">Emergency handled</span>' : `<span class="badge${calm ? ' outline' : ''}">Emergency</span>`
     : c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : '<span class="badge outline">Not urgent</span>';
   const caseFresh = !firstRender && c.id !== lastCaseId ? 'fresh' : '';
   lastCaseId = c.id;
@@ -113,7 +115,7 @@ function renderCase(c, state) {
   const settled = c.eta || closedNow || ['running', 'done', 'failed'].includes(contractorCall?.state) ? 'settled' : '';
   // Under the morning briefing the case shrinks to its headline.
   const brief = closedNow && c.actions.some((a) => a.approvedAt) ? 'brief' : '';
-  return `${closedNow ? briefing(c, etaFresh) : ''}<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${closedNow ? 'closed' : ''} ${settled} ${brief} ${caseFresh}">
+  return `${closedNow ? briefing(c, etaFresh) : ''}<article class="case ${c.emergency || c.flags.length ? 'emergency' : ''} ${calm} ${closedNow ? 'closed' : ''} ${settled} ${brief} ${caseFresh}">
     <div class="case-id">Case ${esc(c.id)} · opened ${time(c.createdAt, false)}</div>
     <div class="case-head">
       <h1 class="case-title">${esc(c.categoryLabel)}</h1>
@@ -154,6 +156,21 @@ function briefing(c, fresh) {
 
 // A waiting draft's preview starts with what it says, not with its greeting.
 const lead = (body) => String(body).replace(/^(Dear|Hello|Hi|Good (morning|evening))[^\n]*\n+/i, '').trim();
+// The preview of a waiting draft starts where the news starts. The report's insurer, policy and sender lines
+// repeat the card's title and reason, so its preview starts at the property.
+const previewOf = (a) => a.kind === 'insurance_report'
+  ? String(a.message.body).split('\n').filter((l) => !/^(Insurer|Policy number|Reported by):/.test(l)).join('\n').trim()
+  : lead(a.message.body);
+// Card titles say who gets it: "Email to Dr. Thomas Berger", the owner role is in the reason.
+const cardLabel = (a) => (a.kind === 'owner_email' ? a.label.replace(/^Email to owner /, 'Email to ') : a.label);
+const cardWhy = (c, a) => {
+  if (a.kind === 'call_contractor' && plumberChannel === 'mazed') return `Outbound call · ${models.plumber}`;
+  if (a.kind === 'insurance_report' && c.building?.policy) return `Policy ${c.building.policy}, EUR ${c.building.deductible} deductible`;
+  if (a.kind === 'owner_email') return estimateWords(a.reason);
+  return a.reason;
+};
+// "Estimate EUR 690 is above the owner's limit of EUR 500" in fewer words.
+const estimateWords = (text) => String(text || '').replace(/Estimate EUR (\d+) is above the owner's limit of EUR (\d+)\.?/, "Estimate EUR $1, above the owner's EUR $2 limit");
 
 const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
 
@@ -164,7 +181,7 @@ function renderAction(c, a) {
   const preview = waiting && !fullMessages.has(a.id) ? 'preview' : '';
   // A waiting draft shows its preview directly: the title already names it.
   const message = a.message && waiting
-    ? `<div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" data-full="${esc(a.message.body)}" ${preview ? 'title="Click to read all"' : ''}>${esc(preview ? lead(a.message.body) : a.message.body)}</div>`
+    ? `<div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" data-full="${esc(a.message.body)}" ${preview ? 'title="Click to read all"' : ''}>${esc(preview ? previewOf(a) : a.message.body)}</div>`
     : a.message
     ? `<details data-key="${esc(key)}" ${open ? 'open' : ''}><summary>${a.message.subject ? esc(a.message.subject) : 'Text message'}</summary>
         <div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" data-full="${esc(a.message.body)}" ${preview ? 'title="Click to read all"' : ''}>${esc(preview ? lead(a.message.body) : a.message.body)}</div></details>`
@@ -177,12 +194,11 @@ function renderAction(c, a) {
   const held = waiting && plumberLive && !c.eta ? 'held' : '';
   return `<li class="action ${esc(a.state)} ${changed} ${held}">
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
-    <span class="label">${esc(a.label)}</span>
+    <span class="label">${esc(cardLabel(a))}</span>
     ${approve}
-    <span class="why">${a.kind === 'call_contractor' && plumberChannel === 'mazed' ? `Outbound call · ${esc(models.plumber)}` : esc(a.reason)}${a.hint && a.state === 'running' ? ` <span class="badge">${esc(a.hint)}</span>` : ''}</span>
+    <span class="why">${esc(cardWhy(c, a))}${a.hint && a.state === 'running' ? ` <span class="badge">${esc(a.hint)}</span>` : ''}</span>
     ${a.detail && a.kind !== 'safety_steps' && a.detail !== 'Ringing' ? `<span class="detail">${esc(a.detail)}</span>` : ''}
     ${waiting ? '<span class="by">Drafted by Night Desk</span>' : ''}
-    ${waiting && a.kind === 'insurance_report' && c.building ? `<span class="policy">${esc(c.building.insurer)}, policy ${esc(c.building.policy)}, EUR ${esc(c.building.deductible)} deductible</span>` : ''}
     ${a.kind === 'safety_steps' ? steps : message}
   </li>`;
 }
@@ -191,27 +207,33 @@ function renderAction(c, a) {
 // action list on the left already shows every step with its state.
 // The plan in words a judge understands: "call plumber, warn neighbor, text tenant, 2 drafts, briefing".
 // Short timeline titles; the long version moves to the subline.
-function shortTitle(title) {
+function shortTitle(title, { reason, actor, policy } = {}) {
   title = String(title || '');
   const time = title.match(/\b(\d{1,2}:\d{2})\b/)?.[1];
   const rules = [
     // Only the contractor's arrival line. "Grok confirmed: …" is the triage check and must stay as written.
-    [/ of .+ confirmed: /, () => `Plumber confirmed${time ? `: about ${time}` : ''}`],
-    [/ picked up$/, () => 'Plumber picked up'],
+    [/ of .+ confirmed: /, () => `Plumber confirmed${time ? `: about ${time}` : ''}`, () => {
+      const [, who, company] = title.match(/^(.+?) of (.+?) confirmed: /) || [];
+      const mins = title.match(/\((\d+) minutes?\)/)?.[1];
+      return [who && `${who}, ${company}`, mins && `on site in ${mins} minutes`].filter(Boolean).join(', ') || null;
+    }],
+    [/ picked up$/, () => 'Plumber picked up', () => title.replace(/ picked up$/, '').replace(/ of /, ', ')],
     [/^Mazed is dialing the plumber/, () => 'Night Desk phones the plumber', () => models.plumber],
-    [/^Calling /, () => 'Night Desk phones the plumber'],
-    [/^Neighbor below warned: /, () => 'Neighbor warned'],
+    [/^Calling /, () => 'Night Desk phones the plumber', () => title.replace(/^Calling /, '')],
+    [/^Neighbor below warned: /, () => 'Neighbor warned', () => title.replace(/^Neighbor below warned: /, '')],
     [/^Case ND-\d+: /, () => `Case opened: ${title.replace(/^Case ND-\d+: /, '').toLowerCase()}`],
-    [/^Draft ready: Email to owner/, () => 'Draft ready: owner email'],
-    [/^Draft ready: Damage report/, () => 'Draft ready: insurance report'],
-    [/^Approved: Email to owner/, () => 'Approved: owner email'],
-    [/^Approved: Damage report/, () => 'Approved: insurance report'],
-    [/^Arrival time texted to /, () => 'Arrival time texted'],
+    [/^Draft ready: Email to owner/, () => 'Draft ready: owner email', () => estimateWords(clean(reason))],
+    [/^Draft ready: Damage report/, () => 'Draft ready: insurance report', () => (policy ? `Policy ${policy}` : null)],
+    [/^Approved: Email to owner/, () => 'Approved: owner email', () => `Approved by ${actor || manager}`],
+    [/^Approved: Damage report/, () => 'Approved: insurance report', () => `Approved by ${actor || manager}`],
+    [/^Arrival time texted to /, () => 'Arrival time texted', () => `To ${title.replace(/^Arrival time texted to /, '')}`],
     [/^Morning summary written/, () => `Briefing for ${manager.split(' ')[0]} drafted`],
   ];
-  for (const [re, make, detail] of rules) if (re.test(title)) return { title: make(), detail: detail ? detail() : title };
+  for (const [re, make, detail] of rules) if (re.test(title)) return { title: make(), detail: detail ? detail() : clean(reason) };
   return { title, detail: null };
 }
+// A subline drops the approval note the band already says.
+const clean = (text) => String(text || '').replace(/\.? ?Waits for the manager's approval\.?$/, '').trim() || null;
 
 function planWords(steps) {
   const words = [];
@@ -249,7 +271,8 @@ const since = (at, start) => {
   return s < 60 ? `+${s} s` : `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-function renderTimeline(entries, caseId) {
+function renderTimeline(entries, c) {
+  const caseId = c?.id;
   const scoped = entries.filter((e) => !caseId || !e.caseId || e.caseId === caseId).slice(-80);
   const relevant = groupPlans(scoped).reverse();
   if (!relevant.length) {
@@ -274,7 +297,7 @@ function renderTimeline(entries, caseId) {
         ? `<div class="time">${morningAt}<span class="since">next morning</span></div>`
         : `<div class="time">${time(e.at)}<span class="since">${since(e.at, start)}</span></div>`;
       const plan = e.steps?.length > 1;
-      const short = plan ? null : shortTitle(e.steps ? `Planned: ${e.steps[0]}` : e.title);
+      const short = plan ? null : shortTitle(e.steps ? `Planned: ${e.steps[0]}` : e.title, { reason: e.reason, actor: e.actor, policy: c?.building?.policy });
       const title = plan ? `Plan ready: ${e.steps.length} steps` : short.title;
       const reason = plan ? planWords(e.steps) : short.detail || e.reason;
       const isPlan = plan ? 'plan' : '';
@@ -290,10 +313,16 @@ function renderTimeline(entries, caseId) {
 
 const CHANNEL = { scripted: 'Scripted replay' };
 
-const duration = (call) => {
-  const ms = new Date(call.endedAt || Date.now() + clockOffset) - new Date(call.startedAt || Date.now());
-  const sec = Math.max(0, Math.round(ms / 1000));
+const mmss = (ms) => {
+  const sec = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+};
+// A call still running gets data-start, so the 1 s tick below counts it up between server pushes.
+const duration = (call) => {
+  const start = new Date(call.startedAt || Date.now() + clockOffset).getTime();
+  if (call.endedAt) return mmss(new Date(call.endedAt) - start);
+  const live = call.startedAt ? ` data-start="${start}"` : '';
+  return `<span class="elapsed"${live}>${mmss(Date.now() + clockOffset - start)}</span>`;
 };
 
 // A phone number as the public board shows it. Same rule as src/privacy.js: prefix and the last two digits.
@@ -438,12 +467,8 @@ function render(state) {
     : '';
   const callsOpen = calls.some((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
   const moved = (a) => a.state === 'waiting_approval' && !callsOpen;
-  const waitingHere = ordered.filter(moved);
-  const pointer = waitingHere.length
-    ? `<li class="action pointer"><span class="label">${waitingHere.length === 1 ? '1 draft waits for you in the right column' : `${waitingHere.length} drafts wait for you in the right column`}</span></li>`
-    : '';
   $('actions').innerHTML = c
-    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a) && !moved(a)).map((a) => renderAction(c, a)).join('') + pointer + plannedRow
+    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a) && !moved(a)).map((a) => renderAction(c, a)).join('') + plannedRow
     : '';
   $('actions-title').classList.toggle('hidden', !c);
   // The plan's progress at a glance: one segment per step.
@@ -456,7 +481,7 @@ function render(state) {
   const closed = c?.status === 'closed';
   if (closed && !wasClosed && !firstRender) $('case').parentElement.scrollTo({ top: 0, behavior: 'smooth' });
   wasClosed = closed;
-  $('timeline').innerHTML = renderTimeline(state.timeline, c?.id);
+  $('timeline').innerHTML = renderTimeline(state.timeline, c);
   $('transcript').innerHTML = renderCallsAndMessages(calls, c);
   document.querySelectorAll('#transcript .lines').forEach(fitLines);
   firstRender = false;
@@ -557,7 +582,10 @@ async function init() {
 
 // The clock follows the server's demo clock (the story's evening), not the real time on stage.
 let clockOffset = 0;
-const tick = () => ($('clock').textContent = morning ? '07:30' : new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' }));
+const tick = () => {
+  $('clock').textContent = morning ? '07:30' : new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });
+  for (const el of document.querySelectorAll('.elapsed[data-start]')) el.textContent = mmss(Date.now() + clockOffset - Number(el.dataset.start));
+};
 const syncClock = () =>
   api('/api/clock')
     .then((c) => {
