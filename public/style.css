@@ -899,3 +899,7 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .action.done-group .label { margin-top: 0.05rem; }
 /* Call events in ink. */
 .entry.quiet .title { color: var(--text); }
+/* While the plumber call leads, drafts that already wait stay one row each. */
+.action.held { padding-top: 0.55rem; padding-bottom: 0.55rem; box-shadow: none; }
+.action.held .why, .action.held .by, .action.held .policy, .action.held > .message, .action.held details { display: none; }
+.action.held .label { font-size: 1rem; }

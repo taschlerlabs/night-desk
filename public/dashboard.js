@@ -12,6 +12,8 @@ let models = { tenant: 'Percept 1 on Mazed', plumber: 'Grok Voice on Mazed', rea
 let room = 'night-desk-vision';
 // The story's morning: once the manager has approved, the board reads as the next morning (display only).
 let morning = false;
+// The plumber call is under way (ringing or talking): it leads the board until the arrival is confirmed.
+let plumberLive = false;
 let onCall = [];
 let directory = null;
 let wasClosed = false;
@@ -75,7 +77,7 @@ function renderCase(c, state) {
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
   const closedNow = c.status === 'closed';
   // The news of the moment sits right under the headline: calling, arrival, or closed.
-  const draftsWaiting = c.actions.some((a) => a.state === 'waiting_approval');
+  const draftsWaiting = c.actions.some((a) => a.state === 'waiting_approval') && !(plumberLive && !c.eta);
   const etaKind = closedNow ? 'closed' : draftsWaiting ? 'waiting' : c.eta ? 'arrived' : contractorCall?.state === 'running' ? 'calling' : '';
   const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
   lastEta = etaKind;
@@ -89,7 +91,7 @@ function renderCase(c, state) {
   }
   const waitingDrafts = c.actions.filter((a) => a.state === 'waiting_approval');
   let arrivalLine = '';
-  if (!closedNow && waitingDrafts.length) {
+  if (!closedNow && waitingDrafts.length && !(plumberLive && !c.eta)) {
     const names = waitingDrafts.map((a) => (a.kind === 'owner_email' ? 'Owner email' : a.kind === 'insurance_report' ? 'insurance report' : a.label));
     news = `<div class="eta waiting ${etaFresh}">${waitingDrafts.length === 1 ? '1 draft waits' : `${waitingDrafts.length} drafts wait`} for your approval<small>${esc(names.join(' and '))}. Nothing is sent without a click.</small></div>`;
     if (c.eta) arrivalLine = `<div class="arrival-line">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}</div>`;
@@ -171,7 +173,8 @@ function renderAction(c, a) {
   const before = lastActionState.get(a.id);
   lastActionState.set(a.id, a.state);
   const changed = !firstRender && before !== undefined && before !== a.state ? 'changed' : '';
-  return `<li class="action ${esc(a.state)} ${changed}">
+  const held = waiting && plumberLive && !c.eta ? 'held' : '';
+  return `<li class="action ${esc(a.state)} ${changed} ${held}">
     <span class="state">${STATE_LABEL[a.state] || esc(a.state)}</span>
     <span class="label">${esc(a.label)}</span>
     ${approve}
@@ -194,6 +197,8 @@ function shortTitle(title) {
     // Only the contractor's arrival line. "Grok confirmed: …" is the triage check and must stay as written.
     [/ of .+ confirmed: /, () => `Plumber confirmed${time ? `: about ${time}` : ''}`],
     [/ picked up$/, () => 'Plumber picked up'],
+    [/^Mazed is dialing the plumber/, () => 'Night Desk phones the plumber', () => models.plumber],
+    [/^Calling /, () => 'Night Desk phones the plumber'],
     [/^Neighbor below warned: /, () => 'Neighbor warned'],
     [/^Case ND-\d+: /, () => `Case opened: ${title.replace(/^Case ND-\d+: /, '').toLowerCase()}`],
     [/^Draft ready: Email to owner/, () => 'Draft ready: owner email'],
@@ -203,7 +208,7 @@ function shortTitle(title) {
     [/^Arrival time texted to /, () => 'Arrival time texted'],
     [/^Morning summary written/, () => 'Morning briefing ready'],
   ];
-  for (const [re, make] of rules) if (re.test(title)) return { title: make(), detail: title };
+  for (const [re, make, detail] of rules) if (re.test(title)) return { title: make(), detail: detail ? detail() : title };
   return { title, detail: null };
 }
 
@@ -405,6 +410,7 @@ function render(state) {
   const c = state.cases.at(-1) || null;
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
   morning = Boolean(c && c.status === 'closed' && c.actions.some((a) => a.approvedAt));
+  plumberLive = calls.some((call) => call.role === 'contractor' && ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   document.body.classList.toggle('morning', morning);
   $('office').textContent = morning ? 'Next morning · Office open' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;
   tick();
@@ -524,7 +530,7 @@ async function init() {
     health.runMode === 'scripted'
       ? 'Scripted replay'
       : health.models?.reasoning
-        ? `${models.tenant.replace(/ on Mazed$/, '')} + ${models.reasoning} on Mazed`
+        ? `${models.reasoning} + ${models.tenant.replace(/ on Mazed$/, '')} on Mazed`
         : health.voiceLabel || models.tenant;
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
