@@ -353,7 +353,7 @@ test('the agent classifies on the call: its choice drives the plan, the company 
   assert.equal(opened.emergency, true);
   assert.ok(opened.next_actions.includes('call_contractor'));
   assert.ok(opened.next_actions.includes('notify_neighbor'));
-  assert.equal(opened.safety_steps.length, 2, 'only the safety steps the agent chose');
+  assert.equal(opened.safety_steps.length, 4, 'the company rules matched, so their four water steps stand');
   const s = await state();
   const c = s.cases[0];
   assert.deepEqual([c.classifiedBy.source, c.classifiedBy.model, c.classifiedBy.platform], ['agent', 'Grok 4.5', 'mazed']);
@@ -362,23 +362,85 @@ test('the agent classifies on the call: its choice drives the plan, the company 
   assert.match(entry.reason, /^Classified on the call by the agent \(Grok 4\.5 reasoning on Mazed\), checked against company rules\./);
 });
 
-test('agent classification: the rules clamp a fraud emergency, and a disagreement flags the case for review', async () => {
+test('agent classification: the rules clamp a fraud emergency, and an overrule flags the case for review', async () => {
   const a = await connect();
   const fraud = await tool(a.session, 'create_case', { description: 'Caller wants the bank details changed to a new IBAN.', category: 'fraud_attempt', emergency: true, contractor_trade: 'plumber' });
   assert.equal(fraud.category, 'fraud_attempt');
   assert.equal(fraud.emergency, false, 'fraud is never an emergency');
   assert.equal(fraud.contractor, null);
+  let s = await state();
+  assert.ok(s.cases[0].flags.includes('review'), 'the agent said emergency, the rules said no');
+  assert.equal(s.timeline.find((e) => e.kind === 'warn').title, 'Rules overruled the agent: Suspected fraud, emergency no');
 
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const b = await connect();
   await tool(b.session, 'lookup_tenant', {});
-  const opened = await tool(b.session, 'create_case', { description: 'The tap in the bathroom drips a little.', category: 'water_damage', emergency: true, contractor_trade: 'plumber' });
-  assert.equal(opened.emergency, true, 'the agent decides, within the company rules');
+  await tool(b.session, 'create_case', { description: 'Something is wrong with the door frame, it is crooked.', category: 'other_repair', emergency: false, contractor_trade: 'none' });
+  s = await state();
+  assert.deepEqual(s.cases[0].flags, [], 'no rule matched and nothing was overruled');
+  assert.equal(s.cases[0].classifiedBy.source, 'agent');
+  assert.equal(s.cases[0].summaryEn, 'Something is wrong with the door frame, it is crooked', 'the agent\'s own description');
+});
+
+// The company rules always win over the agent where they matched (AGENTS.md, rules for the agent's decisions).
+async function agentCase(description, agentArgs) {
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', { description, ...agentArgs });
   const s = await state();
-  assert.ok(s.cases[0].flags.includes('review'));
-  const warn = s.timeline.find((e) => e.kind === 'warn' && e.title.startsWith('Rules disagree'));
-  assert.equal(warn.title, 'Rules disagree: Repair, emergency no');
-  assert.equal(warn.reason, 'The manager should review the plan');
+  return { opened, c: s.cases[0], s };
+}
+
+test('rules win: gas text with an agent saying other_repair is a gas emergency, people leave, the manager is alerted', async () => {
+  const { opened, c, s } = await agentCase('There is a smell of gas in the stairwell.', { category: 'other_repair', emergency: false });
+  assert.deepEqual([c.category, c.emergency], ['gas', true]);
+  assert.ok(c.safetyCodes.includes('leave_building'));
+  assert.match(opened.say_to_caller, /Leave the apartment now/);
+  assert.equal(byKind(c, 'manager_alert').state, 'done');
+  assert.match(byKind(c, 'manager_alert').detail, /Margaretenstrasse 42/);
+  assert.equal(byKind(c, 'insurance_report'), undefined, 'a gas smell is no insured damage');
+  assert.ok(c.flags.includes('review'));
+  assert.deepEqual([c.classifiedBy.source, c.classifiedBy.overruled], ['rules', true]);
+  assert.ok(s.timeline.some((e) => e.title === 'Rules overruled the agent: Gas smell, emergency yes'));
+  assert.match(s.timeline.find((e) => e.title.startsWith(`Case ${c.id}`)).reason, /^Classified by the company rules, the agent's choice was overruled\./);
+});
+
+test('rules win: a scam call with an agent saying other_repair is flagged as fraud, the manager is alerted, no ticket', async () => {
+  const { c } = await agentCase('Caller says he is from Wagner Plumbing and asks to change the bank details to a new IBAN.', { category: 'other_repair', emergency: false });
+  assert.equal(c.category, 'fraud_attempt');
+  assert.ok(c.flags.includes('fraud'));
+  assert.equal(byKind(c, 'manager_alert').state, 'done');
+  assert.equal(byKind(c, 'ticket'), undefined);
+  assert.equal(byKind(c, 'call_contractor'), undefined);
+});
+
+test('rules win: a dripping tap with an agent saying water emergency stays a ticket, no plumber tonight, no main valve step', async () => {
+  const { c } = await agentCase('The tap in the bathroom has been dripping since yesterday.', { category: 'water_damage', emergency: true, safety_actions: ['close_main_valve'] });
+  assert.equal(c.emergency, false);
+  assert.equal(byKind(c, 'ticket').state, 'done');
+  assert.equal(byKind(c, 'call_contractor'), undefined);
+  assert.ok(!c.safetyCodes.includes('close_main_valve'));
+  assert.ok(c.flags.includes('review'));
+});
+
+test('rules win: a burst pipe with an agent asking for a locksmith gets Wagner Plumbing', async () => {
+  const { c } = await agentCase(PIPE, { category: 'water_damage', emergency: true, contractor_trade: 'locksmith' });
+  assert.equal(c.contractorId, 'plumber-1');
+  assert.equal(c.contractor.company, 'Wagner Plumbing');
+});
+
+test('rules win: invented safety steps fall back to the four water steps, and the caller hears them', async () => {
+  const { opened, c } = await agentCase(PIPE, { category: 'water_damage', emergency: true, safety_actions: ['call_ghostbusters'] });
+  assert.deepEqual(c.safetyCodes, ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos']);
+  assert.ok(opened.say_to_caller.length > 0);
+});
+
+test('an agreeing agent keeps the main scenario plan unchanged, credited to the agent', async () => {
+  const { c } = await agentCase(PIPE, { category: 'water_damage', emergency: true, urgency: 'immediate', safety_actions: ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'], contractor_trade: 'plumber', affects_other_unit: true });
+  assert.deepEqual([c.classifiedBy.source, c.classifiedBy.overruled], ['agent', false]);
+  assert.deepEqual(c.flags, []);
+  assert.deepEqual(c.actions.map((a) => a.kind), ['safety_steps', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report', 'manager_summary']);
 });
 
 test('create_case offers the classification fields with the company enums', async () => {

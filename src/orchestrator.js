@@ -1,5 +1,5 @@
 import { classifyCase } from './classify.js';
-import { buildPlan, categoryLabel, classifyByRules, clockTime, normalizeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
+import { buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
 import * as text from './messages.js';
 import { etaSystemMessage } from './prompts.js';
 
@@ -54,17 +54,20 @@ export function createOrchestrator({ config, store, directory }) {
     return { found: true, tenant_id: tenant.id, name: tenant.name, unit: tenant.unit, address: building.address, language: tenant.language };
   }
 
-  // The agent's own classification from the call, clamped by the company rules. Disagreement goes to the manager.
+  // The agent's own classification from the call. The company rules win where they matched, every overrule goes
+  // to the manager for review.
   const AGENT_FIELDS = ['category', 'emergency', 'urgency', 'safety_actions', 'contractor_trade', 'affects_other_unit'];
   function classifyByAgent(args, rules) {
     const raw = Object.fromEntries(AGENT_FIELDS.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
-    const result = normalizeClassification(raw, rules);
-    if (result.affects_other_unit && result.category === 'water_damage' && !result.notify.includes('neighbor_below')) result.notify = [...result.notify, 'neighbor_below'];
-    if (result.category !== rules.category) {
+    const result = mergeClassification(raw, rules);
+    const kept = raw.category === result.category;
+    if (kept && !rules.matched) {
       result.summary_en = String(args.description || '').trim().replace(/\.$/, '') || categoryLabel(result.category);
-      result.reasoning = 'The agent judged it from the call';
+      result.reasoning = 'No company rule matched, the agent judged it from the call';
     }
-    return { result, rules, source: 'agent', ms: 0, note: null, disagrees: result.category !== rules.category || result.emergency !== rules.emergency };
+    const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
+    const said = `${categoryLabel(raw.category)}, emergency ${raw.emergency === undefined ? 'not given' : raw.emergency ? 'yes' : 'no'}`;
+    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : "the agent's choice was overruled", overruled, said };
   }
 
   async function createCase(args, ctx) {
@@ -126,6 +129,7 @@ export function createOrchestrator({ config, store, directory }) {
         note: classified.note || null,
         model: classified.source === 'grok' ? config.textModel : classified.source === 'agent' ? config.reasoningModel : null,
         platform: classified.source === 'agent' && call?.channel === 'mazed' ? 'mazed' : null,
+        overruled: Boolean(classified.overruled),
       },
       officeOpen,
       safety: safetySteps(c.safety_actions, building),
@@ -152,12 +156,13 @@ export function createOrchestrator({ config, store, directory }) {
         ? `Grok (${config.textModel}) classified it in ${(classified.ms / 1000).toFixed(1)} s`
         : classified.source === 'agent'
           ? `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
-          : classified.note || 'Company rules';
+          : classified.note === "the agent's choice was overruled"
+            ? "Classified by the company rules, the agent's choice was overruled"
+            : classified.note || 'Company rules';
     log(caseRecord, { kind: 'case', title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason: `${how}. ${c.reasoning}`, callId: ctx.callId });
-    if (classified.disagrees) {
-      const { rules } = classified;
+    if (classified.overruled) {
       caseRecord.flags.push('review');
-      log(caseRecord, { kind: 'warn', title: `Rules disagree: ${categoryLabel(rules.category)}, emergency ${rules.emergency ? 'yes' : 'no'}`, reason: 'The manager should review the plan', callId: ctx.callId });
+      log(caseRecord, { kind: 'warn', title: `Rules overruled the agent: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `The agent said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
     }
     for (const action of caseRecord.actions) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
 
@@ -208,6 +213,15 @@ export function createOrchestrator({ config, store, directory }) {
       const alert = actionOf(caseRecord, 'manager_alert');
       setAction(caseRecord, alert, 'done', { detail: text.fraudAlert({ caseRecord, knownContractor: known }), by: 'system' });
       log(caseRecord, { kind: 'action', title: 'Manager alerted', detail: alert.detail, reason: alert.reason });
+      return;
+    }
+    // Gas, fire, a person stuck in the elevator, a break-in: the manager hears now, not in the morning.
+    const alert = actionOf(caseRecord, 'manager_alert');
+    if (alert) {
+      const where = caseRecord.building ? `${caseRecord.building.address}${caseRecord.tenant ? `, ${caseRecord.tenant.unit}` : ''}` : 'address not known yet';
+      const detail = `${caseRecord.categoryLabel} at ${where}. ${caseRecord.summaryEn}.`.replace(/\.\.$/, '.');
+      setAction(caseRecord, alert, 'done', { detail, by: 'system' });
+      log(caseRecord, { kind: 'action', title: 'Manager alerted', detail, reason: alert.reason, callId: ctx.callId });
     }
   }
 

@@ -61,8 +61,24 @@ export const SAFETY_CODES = ['close_local_valve', 'close_main_valve', 'avoid_ele
 export const TRADES = ['plumber', 'electrician', 'locksmith', 'none'];
 export const URGENCIES = ['immediate', 'today', 'next_working_day'];
 
+// What each category needs, whoever classified it: the trade that fits and the safety steps for an emergency.
+const CATEGORY_TRADE = { water_damage: 'plumber', heating_failure: 'plumber', locked_out: 'locksmith', break_in: 'locksmith', electrical: 'electrician', gas: 'none', fire: 'none', elevator_stuck: 'none', fraud_attempt: 'none' };
+const CATEGORY_SAFETY = {
+  water_damage: ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'],
+  gas: ['leave_building', 'ventilate_no_flames', 'call_112'],
+  fire: ['leave_building', 'call_112'],
+  elevator_stuck: ['call_112'],
+  break_in: ['stay_outside', 'call_112', 'take_photos'],
+  electrical: ['avoid_electrics'],
+};
+// Always an emergency with its safety steps, however weak the match.
+const ALWAYS_EMERGENCY = new Set(['gas', 'fire']);
+
 const EMERGENCY_CATEGORIES = new Set(['water_damage', 'gas', 'heating_failure', 'break_in', 'locked_out']);
-const INSURED_CATEGORIES = new Set(['water_damage', 'break_in', 'gas']);
+// Damage the building insurance covers. A gas smell alone is no damage.
+const INSURED_CATEGORIES = new Set(['water_damage', 'break_in', 'fire']);
+// Danger to people: the manager hears at once, not only in the morning summary.
+const ALERT_CATEGORIES = new Set(['gas', 'fire', 'elevator_stuck', 'break_in']);
 
 const LABELS = {
   water_damage: 'Water damage',
@@ -104,46 +120,48 @@ export function classifyByRules(description, { language } = {}) {
     tenant_pays: false,
     summary_en: 'Repair request',
     reasoning: 'Keyword rules',
+    matched: false,
   };
+  // Every specific branch below is a real match. Only the plain fallback leaves the decision open.
+  const hit = (fields) => ({ ...base, ...fields, safety_actions: [...(fields.safety_actions || [])], matched: true });
 
   if (has(text, /(bank|iban|account details|konto|bankverbindung|ueberweis|überweis|payment details)/)) {
-    return { ...base, category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern' };
+    return hit({ category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern' });
   }
   if (has(text, /(\bgas\b|gasgeruch|smell of gas)/)) {
-    return { ...base, category: 'gas', emergency: true, urgency: 'immediate', safety_actions: ['leave_building', 'ventilate_no_flames', 'call_112'], notify: ['tenant_text', 'manager_alert'], summary_en: 'Smell of gas in the apartment', reasoning: 'Gas is always an emergency' };
+    return hit({ category: 'gas', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.gas, notify: ['tenant_text', 'manager_alert'], summary_en: 'Smell of gas in the apartment', reasoning: 'Gas is always an emergency' });
   }
   const tap = has(text, /(tap|faucet|wasserhahn|hahn|toilet|wc|spülung)/) && has(text, /(drip|tropf|runs|rinnt)/);
   const spreading = has(text, /(floor|boden|wall|wand|ceiling|decke|burst|geplatzt|flood|überschwemm)/) || affectsBelow;
   if (tap && !spreading) {
-    return { ...base, contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water is not an emergency' };
+    return hit({ contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water is not an emergency' });
   }
   if (has(text, /(water|wasser|leak|pipe|rohr|flood|burst|undicht)/)) {
-    return {
-      ...base,
+    return hit({
       category: 'water_damage',
       emergency: true,
       urgency: 'immediate',
-      safety_actions: ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'],
+      safety_actions: CATEGORY_SAFETY.water_damage,
       contractor_trade: 'plumber',
       notify: ['tenant_text', ...(affectsBelow ? ['neighbor_below'] : []), 'insurance_report', 'owner_email'],
       affects_other_unit: affectsBelow,
       summary_en: affectsBelow ? 'Water is leaking in the apartment and is probably reaching the apartment below' : 'Water is leaking in the apartment',
       reasoning: 'Running water is an emergency outside office hours',
-    };
+    });
   }
   if (has(text, /(break-in|broken into|burglar|einbruch|eingebrochen)/)) {
-    return { ...base, category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: ['stay_outside', 'call_112', 'take_photos'], contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency' };
+    return hit({ category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.break_in, contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency' });
   }
   if (has(text, /(locked out|lock myself out|locked myself|ausgesperrt|schlüssel|schluessel|key)/)) {
-    return { ...base, category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Blocked access is an emergency, the tenant pays the locksmith' };
+    return hit({ category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Blocked access is an emergency, the tenant pays the locksmith' });
   }
   if (has(text, /(heating|heizung|radiator|heizkörper)/)) {
     const degrees = /(\d{1,2})\s*(°|grad|degrees)/.exec(text);
     const cold = (degrees && Number(degrees[1]) < 15) || has(text, /(freezing|eiskalt|no heat)/);
-    return { ...base, category: 'heating_failure', emergency: Boolean(cold), urgency: cold ? 'immediate' : 'next_working_day', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: cold ? 'A heating failure below 15 C is an emergency' : 'Heating issue without a cold emergency' };
+    return hit({ category: 'heating_failure', emergency: Boolean(cold), urgency: cold ? 'immediate' : 'next_working_day', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: cold ? 'A heating failure below 15 C is an emergency' : 'Heating issue without a cold emergency' });
   }
   if (has(text, /(power|strom|socket|steckdose|electric|sparks|funken|fuse|sicherung)/)) {
-    return { ...base, category: 'electrical', safety_actions: ['avoid_electrics'], contractor_trade: 'electrician', summary_en: 'Electrical fault', reasoning: 'Electrical faults without danger wait for the office' };
+    return hit({ category: 'electrical', safety_actions: CATEGORY_SAFETY.electrical, contractor_trade: 'electrician', summary_en: 'Electrical fault', reasoning: 'Electrical faults without danger wait for the office' });
   }
   return base;
 }
@@ -159,11 +177,36 @@ export function normalizeClassification(raw, fallback) {
   out.notify = Array.isArray(out.notify) ? out.notify : fallback.notify;
   out.caller_language = out.caller_language === 'de' ? 'de' : out.caller_language || 'en';
   out.estimated_cost_eur = Math.max(0, Number(out.estimated_cost_eur) || 0);
-  out.emergency = out.category === 'gas' || (Boolean(out.emergency) && EMERGENCY_CATEGORIES.has(out.category));
+  out.emergency = ALWAYS_EMERGENCY.has(out.category) || (Boolean(out.emergency) && EMERGENCY_CATEGORIES.has(out.category));
   if (out.category === 'fraud_attempt') {
     out.emergency = false;
     out.contractor_trade = 'none';
   }
+  return out;
+}
+
+// The agent's classification from the call against the company rules. The rules always win where they matched:
+// the agent may only add that another unit is affected. Where no rule matched, the agent decides within the checks.
+export function mergeClassification(agent, rules) {
+  const given = agent || {};
+  let out;
+  if (rules.matched) {
+    out = { ...rules, safety_actions: [...rules.safety_actions], notify: [...rules.notify] };
+  } else {
+    out = normalizeClassification(given, rules);
+    if (CATEGORY_TRADE[out.category]) out.contractor_trade = CATEGORY_TRADE[out.category];
+    if (out.emergency && !out.safety_actions.length) out.safety_actions = [...(CATEGORY_SAFETY[out.category] || [])];
+    if (out.category === 'locked_out') out.tenant_pays = true;
+    if (out.category !== rules.category) out.notify = ['tenant_text'];
+  }
+  if (given.affects_other_unit === true) out.affects_other_unit = true;
+  if (ALWAYS_EMERGENCY.has(out.category)) {
+    out.emergency = true;
+    out.urgency = 'immediate';
+    out.contractor_trade = 'none';
+    out.safety_actions = [...new Set([...CATEGORY_SAFETY[out.category], ...out.safety_actions])];
+  }
+  if (out.affects_other_unit && out.category === 'water_damage' && !out.notify.includes('neighbor_below')) out.notify = [...out.notify, 'neighbor_below'];
   return out;
 }
 
@@ -219,9 +262,11 @@ export function buildPlan({ classification: c, tenant, building, contractor, nei
   if (building && estimate > ownerLimit) {
     add('owner_email', `Email to owner ${building.owner.name}`, `Estimate EUR ${estimate} is above the owner's limit of EUR ${ownerLimit}`, { needsApproval: true });
   }
-  if (building && (INSURED_CATEGORIES.has(c.category) || c.notify.includes('insurance_report'))) {
-    add('insurance_report', `Damage report to ${shortName(building.insurance.insurer)}`, building.insurance.rule, { needsApproval: true });
+  if (building && INSURED_CATEGORIES.has(c.category)) {
+    const why = c.category === 'water_damage' ? building.insurance.rule : 'Insured damage, the insurer wants an early report';
+    add('insurance_report', `Damage report to ${shortName(building.insurance.insurer)}`, why, { needsApproval: true });
   }
+  if (c.emergency && ALERT_CATEGORIES.has(c.category)) add('manager_alert', 'Alert the manager now', 'Danger to people, the manager hears at once');
   if (c.emergency || c.notify.includes('manager_alert')) add('manager_summary', 'Morning summary for the manager', 'Company rule for after-hours cases');
   return actions;
 }
