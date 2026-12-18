@@ -1,0 +1,196 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startApp, post, get, waitUntil, byKind } from './helpers.js';
+
+// The Mazed connection: the MCP endpoint the Mazed agent calls during the call, and the webhook after it.
+const KEY = 'test-key';
+let ctx;
+let logPath;
+
+before(async () => {
+  logPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nightdesk-')), 'mazed-webhooks.jsonl');
+  ctx = await startApp({ mock: true, mockSpeed: 0.03, accessKey: KEY, mazedLogPath: logPath });
+});
+after(async () => {
+  await ctx.app.close();
+});
+beforeEach(async () => {
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+});
+
+// A minimal MCP client over streamable HTTP.
+async function rpc(method, params, { session, id = 1, key = KEY, query = '', headers = {} } = {}) {
+  const res = await fetch(`${ctx.base}/mcp${query}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...(key ? { 'x-nightdesk-key': key } : {}),
+      ...(session ? { 'Mcp-Session-Id': session } : {}),
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, ...(params ? { params } : {}) }),
+  });
+  const text = await res.text();
+  return { status: res.status, session: res.headers.get('mcp-session-id'), body: text ? JSON.parse(text) : null };
+}
+
+async function connect(query = '') {
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, { query });
+  assert.equal(init.status, 200);
+  assert.ok(init.session, 'session id header');
+  assert.equal((await rpc('notifications/initialized', undefined, { session: init.session, id: null, query })).status, 202);
+  return init;
+}
+
+async function tool(session, name, args = {}, query = '') {
+  const { body } = await rpc('tools/call', { name, arguments: args }, { session, query });
+  assert.equal(body.result.isError, false, `${name} failed: ${body.result.content[0].text}`);
+  return body.result.structuredContent;
+}
+
+const PIPE = 'Water is coming out of the wall under the kitchen sink, it is on the floor and dripping into the apartment below.';
+const state = async () => (await get(ctx.base, `/api/state?key=${KEY}`)).body;
+
+test('initialize answers with the protocol version, the tools and a session id', async () => {
+  const init = await connect();
+  assert.equal(init.body.result.protocolVersion, '2025-06-18');
+  assert.deepEqual(init.body.result.capabilities, { tools: { listChanged: false } });
+  assert.equal(init.body.result.serverInfo.name, 'night-desk');
+
+  const { body } = await rpc('tools/list', {}, { session: init.session });
+  assert.deepEqual(body.result.tools.map((t) => t.name), ['lookup_tenant', 'create_case', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'draft_owner_email', 'draft_insurance_report', 'check_case_status']);
+  for (const t of body.result.tools) assert.equal(t.inputSchema.type, 'object', `${t.name} has an input schema`);
+
+  const older = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'old', version: '1' } });
+  assert.equal(older.body.result.protocolVersion, '2025-03-26');
+  assert.deepEqual((await rpc('ping', {}, { session: init.session })).body.result, {});
+});
+
+test('the key is required, as header or as ?key=, and foreign origins are refused', async () => {
+  assert.equal((await rpc('tools/list', {}, { key: '' })).status, 401);
+  assert.equal((await rpc('tools/list', {}, { key: 'wrong' })).status, 401);
+  assert.equal((await rpc('tools/list', {}, { key: '', query: `?key=${KEY}` })).status, 200);
+  assert.equal((await rpc('tools/list', {}, { headers: { Origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await fetch(`${ctx.base}/mcp?key=${KEY}`)).status, 405, 'no server-sent stream on GET');
+});
+
+test('protocol errors: unknown tool, unknown method, bad JSON', async () => {
+  const { session } = await connect();
+  assert.equal((await rpc('tools/call', { name: 'wire_money', arguments: {} }, { session })).body.error.code, -32602);
+  assert.equal((await rpc('resources/list', {}, { session })).body.error.code, -32601);
+  const res = await fetch(`${ctx.base}/mcp?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{nope' });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error.code, -32700);
+});
+
+test('burst pipe over MCP: caller found by caller ID, case opened, plumber called, arrival time fetched', async () => {
+  const { session } = await connect();
+
+  const who = await tool(session, 'lookup_tenant', {});
+  assert.equal(who.found, true);
+  assert.equal(who.name, 'Anna Huber');
+
+  const opened = await tool(session, 'create_case', { description: PIPE });
+  assert.equal(opened.category, 'water_damage');
+  assert.equal(opened.emergency, true);
+  assert.ok(opened.safety_steps.some((s) => s.includes('Basement, door B, red wheel')), 'valve location from the building file');
+  assert.ok(opened.next_actions.includes('call_contractor'));
+
+  const again = await tool(session, 'create_case', { description: 'Still water everywhere.' });
+  assert.equal(again.case_id, opened.case_id, 'the same session keeps the same case');
+  assert.equal((await tool(session, 'check_case_status')).arrival, null);
+
+  await tool(session, 'call_contractor', { trade: 'plumber' });
+  await tool(session, 'notify_neighbor');
+  const status = await waitUntil(async () => {
+    const s = await tool(session, 'check_case_status');
+    return s.arrival ? s : null;
+  }, 30000, 'arrival time');
+  assert.equal(status.case_id, opened.case_id);
+  assert.equal(status.arrival.eta_minutes, 40);
+  assert.equal(status.steps.call_contractor, 'done');
+  assert.equal(status.steps.notify_neighbor, 'done');
+
+  const s = await state();
+  const mazedCall = s.calls.find((c) => c.channel === 'mazed');
+  assert.equal(mazedCall.status, 'live');
+  assert.equal(mazedCall.caseId, opened.case_id);
+  assert.deepEqual(mazedCall.tools.map((t) => t.name).slice(0, 3), ['lookup_tenant', 'create_case', 'create_case']);
+  assert.ok(s.timeline.some((e) => e.title === 'Incoming Mazed call from +43 660 0000007'));
+
+  // Approving both drafts closes the case, as in the scripted demo
+  await tool(session, 'draft_owner_email');
+  await tool(session, 'draft_insurance_report');
+  const webhook = await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { type: 'session.completed' });
+  assert.equal(webhook.body.call_id, mazedCall.id);
+  const done = (await state()).cases[0];
+  for (const kind of ['owner_email', 'insurance_report']) {
+    assert.equal((await post(ctx.base, `/api/cases/${done.id}/actions/${byKind(done, kind).id}/approve?key=${KEY}`)).status, 200);
+  }
+  assert.equal((await state()).cases[0].status, 'closed');
+});
+
+test('two sessions are two calls with their own cases, and ?phone= sets the caller ID', async () => {
+  const a = await connect();
+  await tool(a.session, 'lookup_tenant', {});
+  const caseA = await tool(a.session, 'create_case', { description: 'Burst pipe, water everywhere.' });
+
+  ctx.app.config.mcpAdoptMs = 0; // past the takeover window, so the second session is a new call
+  const b = await connect('?phone=');
+  assert.equal((await tool(b.session, 'lookup_tenant', {}, '?phone=')).found, false, 'no caller ID: the agent has to ask');
+  const caseB = await tool(b.session, 'create_case', { description: 'The tap in the bathroom drips a little.' }, '?phone=');
+  assert.notEqual(caseA.case_id, caseB.case_id);
+  ctx.app.config.mcpAdoptMs = 90000;
+  assert.equal((await state()).calls.filter((c) => c.channel === 'mazed').length, 2);
+});
+
+test('a new session right after a reconnect takes over the live call and keeps its case', async () => {
+  const a = await connect();
+  const opened = await tool(a.session, 'create_case', { description: 'Burst pipe in the kitchen.' });
+  const b = await connect();
+  assert.equal((await tool(b.session, 'check_case_status')).case_id, opened.case_id);
+  assert.equal((await state()).calls.filter((c) => c.channel === 'mazed').length, 1);
+});
+
+test('webhook session.completed: raw body kept, call finished on the timeline, remaining steps run', async () => {
+  const { session } = await connect();
+  await tool(session, 'lookup_tenant', {});
+  const opened = await tool(session, 'create_case', { description: PIPE });
+
+  const payload = { type: 'session.completed', data: { session_id: 'ses_123', duration_seconds: 94, transcript: [{ role: 'user', text: 'My kitchen is flooding!' }, { role: 'agent', content: 'Close the main valve in the basement.' }] } };
+  const { status, body } = await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, payload);
+  assert.equal(status, 200);
+  assert.equal(body.finished, true);
+  const lines = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(JSON.parse(lines.at(-1).body), payload, 'raw body stored unchanged');
+
+  const s = await state();
+  const call = s.calls.find((c) => c.channel === 'mazed');
+  assert.equal(call.status, 'ended');
+  assert.equal(call.mazedSessionId, 'ses_123');
+  assert.deepEqual(call.transcript.map((l) => l.role), ['caller', 'agent']);
+  const finished = s.timeline.find((e) => e.title === 'Mazed call finished');
+  assert.equal(finished.detail, '94 s, 2 transcript lines');
+  assert.equal(finished.caseId, opened.case_id);
+  // As on a hang-up: what the agent skipped runs now, the drafts wait for approval.
+  const caseRecord = s.cases.find((c) => c.id === opened.case_id);
+  assert.notEqual(byKind(caseRecord, 'call_contractor').state, 'planned');
+  assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
+});
+
+test('the webhook is tolerant: other events, unknown shapes and bad JSON never fail', async () => {
+  const report = await post(ctx.base, `/api/mazed/webhook?key=${KEY}`, { event: 'report.generated', report_url: 'https://example.com/r/1' });
+  assert.equal(report.status, 200);
+  assert.equal(report.body.finished, false);
+  assert.ok((await state()).timeline.some((e) => e.title === 'Mazed event: report.generated'));
+
+  const odd = await fetch(`${ctx.base}/api/mazed/webhook?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'not json at all' });
+  assert.equal(odd.status, 200);
+  assert.equal((await odd.json()).call_id, null, 'no live call, nothing ended');
+  assert.equal((await post(ctx.base, '/api/mazed/webhook', { type: 'session.completed' })).status, 401);
+  assert.equal(JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').at(-1)).body, 'not json at all');
+});

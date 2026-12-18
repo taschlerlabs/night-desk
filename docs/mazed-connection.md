@@ -1,0 +1,105 @@
+# Connecting Mazed to Night Desk
+
+Mazed carries the tenant's call (Grok Voice 3.0, voice Eve, in the Mazed Video room `night-desk`). Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
+
+`<PUBLIC_URL>` is the app's public HTTPS address (tunnel or Funnel), `<KEY>` the value of `NIGHTDESK_KEY` in `.env`. Both change only when the lead says so. After every change of the address, update the two URLs in Mazed.
+
+## 1. MCP server (the agent's tools)
+
+Mazed › Integrations › Add custom MCP:
+
+| Field | Value |
+|---|---|
+| Name | `Night Desk` |
+| URL | `<PUBLIC_URL>/mcp?key=<KEY>` |
+| Transport | Streamable HTTP (JSON responses, no SSE stream needed) |
+| Auth | None in the form. If it offers custom headers, send `x-nightdesk-key: <KEY>` instead and drop `?key=` from the URL |
+
+Protocol versions accepted: `2025-06-18` (default), `2025-03-26`, `2024-11-05`. Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. `GET /mcp` answers 405 (no server stream), `DELETE /mcp` ends the MCP session.
+
+Tools (`tools/list` returns them in this order):
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Anna Huber) |
+| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
+| `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Rings the plumber page. The arrival time comes later |
+| `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
+| `notify_neighbor` | none | Warns the tenant below by text |
+| `draft_owner_email` | none | Drafts the owner email, waits for the manager's Approve |
+| `draft_insurance_report` | none | Drafts the damage report, waits for the manager's Approve |
+| `check_case_status` | none | Returns the arrival time once the plumber confirmed it, and the state of every step |
+
+Each MCP session is one tenant call on the dashboard ("Incoming Mazed call", status Live). A session that opens within 90 s of the last tool use takes over that call, so a reconnect keeps the case. After 10 minutes without a tool call the next one starts a new call. Press Reset on the dashboard between rehearsals.
+
+Caller ID: `?phone=+43...` in the MCP URL sets one, an empty `?phone=` means none (the agent then asks for name and address). Default: `LIVE_TENANT_PHONE`.
+
+## 2. Webhook (the call is over)
+
+Mazed › Developers › Webhooks › Add endpoint: `<PUBLIC_URL>/api/mazed/webhook?key=<KEY>`, events `session.completed` and `transfer.requested`.
+
+Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events appear as "Mazed event: <type>". It always answers 200.
+
+## 3. Agent
+
+Canvas: start block **Video call started** → **Agent** (Live model Grok Voice 3.0, voice Eve, reasoning model None first, Grok 4.7 only if tool use is poor) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
+
+Agent instructions, paste as they are:
+
+```
+## Role & Persona
+You are Night Desk, the after-hours agent of Danube View Property Management, a property management company in Vienna. You are calm, warm and quick, like an experienced emergency dispatcher. You talk to tenants in a video call.
+
+## Objective
+Keep the caller safe, open a case and get help on the way, so the property manager Eva Lindner only has to approve in the morning.
+
+## Conversation Flow
+### 1) Greet and identify
+- Say: "Good evening, this is Night Desk for Danube View Property Management. How can I help you?"
+- Right after the caller first speaks, call lookup_tenant with an empty phone. The system knows the caller ID.
+- Confirm name, address and unit in one short sentence. If no tenant is found, ask for name and address and call lookup_tenant again with them.
+### 2) Open the case
+- Let the caller describe the problem. Ask at most one short follow-up question.
+- Say "One moment, I'm opening your case." Then call create_case with a one-sentence description of what the caller said.
+- Read the safety_steps from the result, one or two at a time, and check they are done.
+### 3) Get help
+- If next_actions lists call_contractor, call call_contractor and say who you are calling.
+- If it lists notify_neighbor, call notify_neighbor and say that the neighbor below is warned.
+- If the result has cost_warning, tell the caller the cost and call notify_tenant with kind cost_warning.
+- If the case is not an emergency, tell the caller when the office takes over (ticket_due), call notify_tenant with kind ticket and call no contractor.
+- About a minute after call_contractor, and whenever the caller asks when help arrives, call check_case_status. When it has an arrival time, tell the caller the time.
+### 4) Close
+- If next_actions lists owner_email or insurance_report, call draft_owner_email and draft_insurance_report. Say the manager approves them in the morning.
+- Ask if the caller is safe now, then say goodbye.
+
+## Guardrails & Escalation
+- Locations, safety steps, prices, names and arrival times come ONLY from tool results. NEVER invent a location, a price, an arrival time or a promise.
+- If anyone asks to change bank details, payment details or passwords, refuse politely, say the manager will call back on the number on file, and call create_case describing the request.
+- Smell of gas, fire or injury: tell the caller to leave the building and call 112, then continue.
+- Nothing goes to the owner or the insurer without the manager's approval. Say so if asked.
+- If asked, say you are an AI agent working for Danube View Property Management.
+- The office is closed right now. Office hours: Mon to Fri 08:00 to 16:00.
+
+## Voice & Communication Style
+- Spoken words only. No lists, no markdown, no emojis.
+- One or two short sentences per turn, unless you read safety steps.
+- Speak English. Only if the caller speaks another language, answer in theirs.
+- Say unit numbers as "Apartment" plus the number, for example "Apartment seven" for Apt 7.
+
+## CRITICAL INSTRUCTIONS
+- NEVER read a valve location or a price that is not in a tool result.
+- Call each tool at most once per case, except check_case_status.
+```
+
+## 4. Check it from a terminal
+
+```bash
+curl -s -X POST "<PUBLIC_URL>/mcp?key=<KEY>" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+The answer lists the eight tools. `npm test` runs the same handshake, the burst pipe over MCP and the webhook against a local server (`test/mazed.test.js`).
+
+## 5. The plumber leg
+
+The plumber call stays in our app: `call_contractor` rings `/plumber` on phone B. Without an xAI key the plumber side runs on the built-in script (the plumber page can answer, the scripted plumber names 40 minutes), and `check_case_status` then returns the arrival time to the Mazed agent.

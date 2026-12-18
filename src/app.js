@@ -7,6 +7,8 @@ import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
 import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
+import { createMcpServer } from './mcp.js';
+import { createMazedWebhook } from './mazed-webhook.js';
 import { createFakeRealtime } from './mock/fake-realtime.js';
 import { SCRIPTS, scenarioNames } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
@@ -29,6 +31,8 @@ export function createApp(config) {
   const calls = createCallManager({ config, store, directory, orchestrator });
   orchestrator.attachCalls(calls);
   const events = createEventStream(store);
+  const mcp = createMcpServer({ config, store, orchestrator, calls });
+  const mazedWebhook = createMazedWebhook({ config, store, calls, mcp });
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
@@ -77,6 +81,7 @@ export function createApp(config) {
     ['POST', /^\/api\/reset$/, () => {
       calls.closeAll();
       orchestrator.clearTimers();
+      mcp.reset();
       store.reset();
       startDemoClock(config);
       return { ok: true };
@@ -91,9 +96,16 @@ export function createApp(config) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
+      // MCP endpoint for Mazed. The key also works as ?key=, for forms that only take a URL.
+      if (url.pathname === '/mcp') {
+        if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
+        return mcp.handle(req, res, url, readBody);
+      }
       if (url.pathname.startsWith('/api/')) {
         if (!authorized(url, req)) return send(res, 401, { error: 'Missing or wrong key' });
         if (req.method === 'GET' && url.pathname === '/api/events') return events(req, res);
+        // Mazed webhook: the raw body is kept before anything reads it.
+        if (req.method === 'POST' && url.pathname === '/api/mazed/webhook') return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
         const route = routes.find(([method, pattern]) => method === req.method && pattern.test(url.pathname));
         if (!route) return send(res, 404, { error: 'Not found' });
         const body = req.method === 'POST' ? await readBody(req) : {};
@@ -123,6 +135,7 @@ export function createApp(config) {
     calls,
     orchestrator,
     directory,
+    mcp,
     fake,
     server,
     runScenario,
