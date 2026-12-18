@@ -99,7 +99,7 @@ test('burst pipe over MCP: caller found by caller ID, case opened, plumber calle
   assert.equal(opened.category, 'water_damage');
   assert.equal(opened.emergency, true);
   assert.ok(opened.safety_steps.some((s) => s.includes('Basement, door B, red wheel')), 'valve location from the building file');
-  assert.ok(opened.next_actions.includes('call_contractor'));
+  assert.deepEqual(opened.next_actions, [], 'a Mazed call has its plan running already');
 
   const again = await tool(session, 'create_case', { description: 'Still water everywhere.' });
   assert.equal(again.case_id, opened.case_id, 'the same session keeps the same case');
@@ -351,8 +351,7 @@ test('the agent classifies on the call: its choice drives the plan, the company 
   });
   assert.equal(opened.category, 'water_damage');
   assert.equal(opened.emergency, true);
-  assert.ok(opened.next_actions.includes('call_contractor'));
-  assert.ok(opened.next_actions.includes('notify_neighbor'));
+  assert.deepEqual(opened.next_actions, [], 'the plan runs at once');
   assert.equal(opened.safety_steps.length, 4, 'the company rules matched, so their four water steps stand');
   const s = await state();
   const c = s.cases[0];
@@ -466,4 +465,67 @@ test('a Mazed call without a case never ends for silence: the caller may still b
   } finally {
     ctx.app.config.mazedIdleEndMs = idle;
   }
+});
+
+test('one tool call: create_case alone identifies the caller and runs the whole plan for a Mazed call', async () => {
+  const { session } = await connect();
+  const opened = await tool(session, 'create_case', { description: PIPE });
+  assert.match(opened.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/);
+  assert.match(opened.say_to_caller, /I'm calling Wagner Plumbing now and I've warned your neighbor below\. You'll get a text with the arrival time\./);
+  assert.deepEqual(opened.next_actions, []);
+  let s = await state();
+  const c = s.cases[0];
+  assert.equal(c.tenant.name, 'Nikolas Taschler');
+  assert.ok(s.timeline.some((e) => e.title === 'Caller identified: Nikolas Taschler'));
+  assert.ok(s.timeline.some((e) => e.title === 'Plan started: 4 steps'));
+  assert.equal(byKind(c, 'call_contractor').state, 'running');
+  assert.equal(byKind(c, 'notify_neighbor').state, 'done');
+  assert.equal(byKind(c, 'owner_email').state, 'waiting_approval');
+  assert.equal(byKind(c, 'insurance_report').state, 'waiting_approval');
+  assert.equal(s.calls.filter((x) => x.role === 'contractor').length, 1);
+
+  const again = await tool(session, 'call_contractor', { trade: 'plumber' });
+  assert.equal(again.status, 'already_done');
+  for (const name of ['notify_neighbor', 'draft_owner_email', 'draft_insurance_report']) assert.equal((await tool(session, name)).status, 'already_done', name);
+  // The scripted plumber answers in mock mode, the arrival time comes back through check_case_status.
+  const status = await waitUntil(async () => {
+    const st = await tool(session, 'check_case_status');
+    return st.arrival ? st : null;
+  }, 30000, 'arrival time');
+  assert.equal(status.arrival.eta_minutes, 40);
+  s = await state();
+  assert.equal(s.calls.filter((x) => x.role === 'contractor').length, 1, 'rang once');
+  assert.equal(s.calls.find((x) => x.role === 'tenant').tools.map((t) => t.name).filter((n) => n === 'lookup_tenant').length, 0);
+});
+
+test('one tool call: a locked-out caller hears the locksmith and the cost, a dripping tap hears the ticket day', async () => {
+  const a = await connect();
+  const locked = await tool(a.session, 'create_case', { description: 'I locked myself out and my key is still inside.' });
+  assert.match(locked.say_to_caller, /I'm calling Mayr Locksmiths now\. You'll get a text with the arrival time\. The callout costs EUR 180/);
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const b = await connect();
+  const tap = await tool(b.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
+  assert.equal(tap.say_to_caller, "Our office will take care of it on Monday, December 21 at 08:00. You'll get a text with the details.");
+  const c = (await state()).cases[0];
+  assert.equal(byKind(c, 'notify_tenant').state, 'done');
+});
+
+test('one tool call: two create_case requests in the same moment open one case and ring the plumber once', async () => {
+  const { session } = await connect();
+  const [a, b] = await Promise.all([tool(session, 'create_case', { description: PIPE }), tool(session, 'create_case', { description: PIPE })]);
+  assert.equal(a.case_id, b.case_id);
+  const s = await state();
+  assert.equal(s.cases.length, 1);
+  assert.equal(s.calls.filter((c) => c.role === 'contractor').length, 1);
+  assert.equal(s.timeline.filter((e) => e.title.startsWith('Calling Wagner Plumbing')).length, 1);
+
+  // The same race inside one tick, where the second request starts while the first still waits for its classification.
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  const again = await connect();
+  await tool(again.session, 'check_case_status');
+  const callId = (await state()).calls.find((c) => c.channel === 'mazed').id;
+  const both = await Promise.all([1, 2].map(() => ctx.app.orchestrator.runTool('create_case', { description: PIPE }, { callId })));
+  assert.equal(both[0].case_id, both[1].case_id);
+  assert.equal(ctx.app.store.state.cases.length, 1);
+  assert.equal(ctx.app.store.state.calls.filter((c) => c.role === 'contractor').length, 1);
 });

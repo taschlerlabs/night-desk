@@ -21,8 +21,8 @@ Tools (`tools/list` returns them in this order. A Mazed call that has no tool ca
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `lookup_tenant` | `phone` (string, may be empty), `name`, `address` | Finds the caller. A video room has no caller ID, so an empty `phone` uses the demo caller (Nikolas Taschler) |
-| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`), optional the agent's own classification: `category`, `emergency`, `urgency`, `safety_actions`, `contractor_trade`, `affects_other_unit` (the company rules check it, a disagreement flags the case for review) | Opens the case, returns `case_id`, `category`, `emergency`, `safety_steps` (from the building file), `next_actions`, `cost_warning`, `ticket_due`, `fraud` |
+| `lookup_tenant` | optional `phone`, `name`, `address` | Only needed when create_case reports an unknown caller. With no arguments it uses the caller ID (`?phone=` or `LIVE_TENANT_PHONE`) |
+| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`), optional the agent's own classification: `category`, `emergency`, `urgency`, `safety_actions`, `contractor_trade`, `affects_other_unit` (the company rules check it, a disagreement flags the case for review) | Identifies the caller by caller ID (optional `phone`), opens the case and, on a Mazed call, starts every step at once. Returns `say_to_caller` (safety steps plus what is under way), `case_id`, `category`, `emergency`, `safety_steps`, `next_actions` (only what is still open, usually nothing), `cost_warning`, `ticket_due`, `fraud` |
 | `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Calls the plumber, through Mazed or on our plumber page (section 5). The arrival time comes later |
 | `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
 | `notify_neighbor` | none | Warns the tenant below by text |
@@ -56,22 +56,17 @@ You are Night Desk, the after-hours agent of Danube View Property Management, a 
 Keep the caller safe, open a case and get help on the way, so the property manager Eva Lindner only has to approve in the morning.
 
 ## Conversation Flow
-### 1) Greet and identify
+### 1) Greet and listen
 - Say: "Good evening, this is Night Desk for Danube View Property Management. How can I help you?"
-- Right after the caller first speaks, call lookup_tenant with an empty phone. The system knows the caller ID.
-- Confirm name, address and unit in one short sentence. If no tenant is found, ask for name and address and call lookup_tenant again with them.
-### 2) Open the case
 - Let the caller describe the problem. Ask at most one short follow-up question.
+### 2) Open the case with one tool call
 - Say "One moment, I'm opening your case." Then call create_case with a one-sentence description of what the caller said, and with your own judgment of the case: category, emergency, urgency, safety_actions, contractor_trade and affects_other_unit. The company rules check it.
-- Read the safety_steps from the result, one or two at a time, and check they are done.
-### 3) Get help
-- If next_actions lists call_contractor, call call_contractor and say who you are calling.
-- If it lists notify_neighbor, call notify_neighbor and say that the neighbor below is warned.
-- If the result has cost_warning, tell the caller the cost and call notify_tenant with kind cost_warning.
-- If the case is not an emergency, tell the caller when the office takes over (ticket_due), call notify_tenant with kind ticket and call no contractor.
-- About a minute after call_contractor, and whenever the caller asks when help arrives, call check_case_status. When it has an arrival time, tell the caller the time.
+- create_case identifies the caller by caller ID and starts every step at once: the plumber call, the neighbor warning, the cost warning or the ticket text, and the drafts for the manager.
+- Read say_to_caller to the caller, word for word. It has the safety steps from the building file and what is already under way.
+- If the caller is unknown, ask for name and address and call lookup_tenant with them. Call a step from next_actions only if it lists one.
+### 3) Wait for help
+- Whenever the caller asks when help arrives, call check_case_status. When it has an arrival time, tell the caller the time.
 ### 4) Close
-- If next_actions lists owner_email or insurance_report, call draft_owner_email and draft_insurance_report. Say the manager approves them in the morning.
 - Ask if the caller is safe now, then say goodbye, then call end_call.
 
 ## What you see

@@ -19,7 +19,7 @@ export const TENANT_TOOLS = [
       name: { type: 'string', description: 'Name the caller gave, if any' },
       address: { type: 'string', description: 'Street the caller gave, if any' },
     },
-    ['phone'],
+    [],
   ),
   fn(
     'create_case',
@@ -27,6 +27,7 @@ export const TENANT_TOOLS = [
     {
       description: { type: 'string', description: 'One sentence: what the caller reported' },
       caller_language: { type: 'string', enum: ['en', 'de', 'other'] },
+      phone: { type: 'string', description: 'Caller phone number, only if the caller says a different one than the caller ID' },
       category: { type: 'string', enum: CATEGORIES, description: 'Your classification of the case' },
       emergency: { type: 'boolean', description: 'True if it must be handled tonight' },
       urgency: { type: 'string', enum: URGENCIES },

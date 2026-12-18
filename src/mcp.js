@@ -30,11 +30,18 @@ const SEEN_TOOL = {
   inputSchema: { type: 'object', properties: { observation: { type: 'string', description: 'One short sentence about what you see' } }, required: ['observation'] },
 };
 
+// A Mazed agent spends about 20 s per tool step, so create_case does the work and the rest is only a fallback.
+const MCP_DESCRIPTIONS = {
+  create_case: 'Call this once you know what happened. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Read say_to_caller to the caller.',
+  lookup_tenant: 'Only if create_case says the caller is unknown: find the caller by name and address.',
+  call_contractor: 'Only if next_actions lists it: phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.',
+};
+
 export function mcpTools() {
   return [
     ...TENANT_TOOLS.map((tool) => ({
       name: tool.name,
-      description: tool.name === 'call_contractor' ? 'Phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.' : tool.description,
+      description: MCP_DESCRIPTIONS[tool.name] || tool.description,
       inputSchema: tool.parameters,
     })),
     STATUS_TOOL,
@@ -43,7 +50,7 @@ export function mcpTools() {
   ];
 }
 
-const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Order: lookup_tenant, create_case, then the steps in next_actions. Read safety steps, prices and arrival times only from tool results.';
+const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call create_case once you know what happened: it identifies the caller and starts every step. Read say_to_caller, then only the steps still in next_actions. Use check_case_status when the caller asks when help arrives, end_call after the goodbye. Read safety steps, prices and arrival times only from tool results.';
 
 // The plumber's side, for a Mazed agent that phones the contractor: read the brief, write back the arrival time.
 const BRIEF_TOOL = {

@@ -102,7 +102,7 @@ test('call_contractor asks Mazed once to dial the plumber, with exactly agent_id
 
   // A second call_contractor, the autopilot and the end of the call never dial again.
   const again = await tenant.tool('call_contractor', { trade: 'plumber' });
-  assert.equal(again.status, 'running');
+  assert.equal(again.status, 'already_done', 'the plan already rang the plumber');
   await new Promise((r) => setTimeout(r, 400));
   await tenant.tool('end_call', {});
   await new Promise((r) => setTimeout(r, 300));

@@ -70,13 +70,34 @@ export function createOrchestrator({ config, store, directory }) {
     return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : "the agent's choice was overruled", overruled, said };
   }
 
+  // One case per call, also when the agent sends create_case twice in the same second: the second request waits
+  // for the first and gets the same answer.
+  const creating = new Map(); // callId -> promise of the first create_case
   async function createCase(args, ctx) {
+    const key = ctx.callId;
+    if (key && creating.has(key)) {
+      await creating.get(key).catch(() => {});
+      const opened = caseOf(ctx);
+      if (opened) return agentView(opened);
+    }
+    const run = openCase(args, ctx);
+    if (key) creating.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (creating.get(key) === run) creating.delete(key);
+    }
+  }
+
+  async function openCase(args, ctx) {
     const { description, caller_language: language } = args;
     const call = store.getCall(ctx.callId);
     const existing = caseOf(ctx);
     if (existing) return agentView(existing);
 
-    const tenant = directory.tenant(call?.tenantId) || directory.findTenantByPhone(ctx.phone || call?.from);
+    // create_case identifies the caller itself when nobody asked yet, so a Mazed agent needs one tool step, not two.
+    if (call && !call.tenantId && !(call.tools || []).some((t) => t.name === 'lookup_tenant')) lookupTenant({ phone: args.phone }, ctx);
+    const tenant = directory.tenant(call?.tenantId) || directory.findTenantByPhone(args.phone || ctx.phone || call?.from);
     const building = tenant ? directory.building(tenant.building) : null;
     const now = rulesNow(config);
     const officeOpen = isOfficeOpen(now);
@@ -167,6 +188,9 @@ export function createOrchestrator({ config, store, directory }) {
     for (const action of caseRecord.actions) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
 
     runImmediate(caseRecord, ctx);
+    // Every tool step costs a Mazed agent about 20 s on the call, our server answers in under a second. So for a Mazed
+    // call the whole plan runs now: plumber call, neighbor warning, cost warning or ticket text, and the drafts.
+    if (call?.channel === 'mazed') runRemaining(caseRecord, 'Mazed call: the plan runs at once, the agent stays with the caller', { by: 'agent', title: 'Plan started' });
     if (background) reviewInBackground(caseRecord, { description: fullText, tenant, building, officeOpen });
     if (config.autopilotMs > 0 && caseRecord.actions.some((a) => a.state === 'planned')) {
       autopilotTimers.set(caseRecord.id, setTimeout(() => runRemaining(caseRecord, 'Autopilot: the agent had not done it yet'), config.autopilotMs));
@@ -228,15 +252,24 @@ export function createOrchestrator({ config, store, directory }) {
   // What the voice agent hears back from create_case.
   function agentView(caseRecord) {
     const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'manager_summary'];
+    const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed');
+    const fraud = caseRecord.category === 'fraud_attempt';
+    const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
     return {
       // Spoken first: the voice model reads this out word for word, so the caller hears the steps from the building file.
-      say_to_caller: caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
+      say_to_caller: fraud
+        ? "I can't change payment details by phone. The property manager will call back on the number on file."
+        : mazed
+          ? sayForMazed(caseRecord)
+          : caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
       case_id: caseRecord.id,
       category: caseRecord.category,
       emergency: caseRecord.emergency,
       urgency: caseRecord.urgency,
       safety_steps: caseRecord.safety,
-      next_actions: caseRecord.actions.map((a) => a.kind).filter((k) => !internal.includes(k)),
+      // A Mazed call's plan already runs, so only what is still open for the agent is listed, usually nothing.
+      // The arrival text goes out by itself once the contractor confirms, so it is never the agent's step.
+      next_actions: (mazed ? steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)) : steps).map((a) => a.kind),
       contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
       cost_warning: caseRecord.tenantPays && caseRecord.contractor ? `Callout EUR ${caseRecord.contractor.callout} and EUR ${caseRecord.contractor.hourly} per hour, paid by the tenant` : null,
       ticket_due: caseRecord.ticketDue ? caseRecord.ticketDue.en : null,
@@ -244,10 +277,28 @@ export function createOrchestrator({ config, store, directory }) {
     };
   }
 
+  // One answer the Mazed agent reads out: the safety steps from the building file, then what is already under way.
+  function sayForMazed(caseRecord) {
+    const codes = caseRecord.safetyCodes.filter((code) => code !== 'take_photos');
+    const safety = safetySteps(codes, directory.building(caseRecord.buildingId)).slice(0, 3);
+    const state = (kind) => actionOf(caseRecord, kind)?.state;
+    const parts = [...safety];
+    const calling = ['running', 'done'].includes(state('call_contractor'));
+    const warned = state('notify_neighbor') === 'done';
+    if (calling) {
+      parts.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}. You'll get a text with the arrival time.`);
+      if (caseRecord.tenantPays) parts.push(`The callout costs EUR ${caseRecord.contractor.callout} plus EUR ${caseRecord.contractor.hourly} per hour, which you pay yourself. I've sent you that by text too.`);
+    } else if (warned) parts.push("I've warned your neighbor below.");
+    if (!caseRecord.emergency && caseRecord.ticketDue) parts.push(`Our office will take care of it on ${caseRecord.ticketDue.en}. You'll get a text with the details.`);
+    else if (!calling && state('manager_alert') === 'done') parts.push("I've alerted the property manager.");
+    return parts.join(' ');
+  }
+
   function callContractor(args, ctx, by = 'agent') {
     const caseRecord = caseOf(ctx);
     const action = actionOf(caseRecord, 'call_contractor');
     if (!action) return { status: 'not_needed', message: 'No contractor call is planned for this case.' };
+    if (['running', 'done'].includes(action.state)) return { status: 'already_done', message: `${caseRecord.contractor.company} is already called: ${action.detail || action.state}.` };
     if (action.state !== 'planned') return { status: action.state, contractor: caseRecord.contractor.company, detail: action.detail };
     const call = calls.ringContractor({ caseId: caseRecord.id, contractorId: caseRecord.contractorId, scenario: caseRecord.scenario, scripted: caseRecord.scripted });
     caseRecord.callIds.push(call.id);
@@ -275,12 +326,12 @@ export function createOrchestrator({ config, store, directory }) {
     if (kind === 'cost_warning') {
       const action = actionOf(caseRecord, 'cost_warning');
       if (!action || !contractor) return { status: 'not_needed' };
-      if (action.state === 'done') return { status: 'done', text: action.message.body };
+      if (action.state === 'done') return { status: 'already_done', message: 'The cost warning is already texted.', text: action.message.body };
       return sendText(action, text.tenantCostText({ contractor }), `Cost warning texted to ${tenant.name}`, action.reason);
     }
     const action = actionOf(caseRecord, 'notify_tenant');
     if (!action) return { status: 'not_needed' };
-    if (action.state === 'done') return { status: 'done', text: action.message.body };
+    if (action.state === 'done') return { status: 'already_done', message: 'The caller already has the text.', text: action.message.body };
     if (kind === 'ticket' || !caseRecord.emergency) {
       return sendText(action, text.tenantTicketText({ opening: caseRecord.ticketDue }), `${tenant.name} told when the office takes over`, action.reason);
     }
@@ -293,7 +344,7 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = caseOf(ctx);
     const action = actionOf(caseRecord, 'notify_neighbor');
     if (!action) return { status: 'not_needed', message: 'No neighbor below to warn for this case.' };
-    if (action.state === 'done') return { status: 'done' };
+    if (action.state === 'done') return { status: 'already_done', message: 'The neighbor below is already warned.' };
     const neighbor = directory.tenant(caseRecord.neighborId);
     const body = text.neighborWarningText({ neighbor, caller: directory.tenant(caseRecord.tenantId), now: demoNow(), plumberCalled: Boolean(actionOf(caseRecord, 'call_contractor')) });
     const unit = neighbor.unit.split(',')[0];
@@ -309,7 +360,8 @@ export function createOrchestrator({ config, store, directory }) {
       const why = kind === 'owner_email' ? `The estimate is not above the owner's limit of EUR ${caseRecord?.ownerLimit}.` : 'No insurance report is needed for this case.';
       return { status: 'not_needed', message: why };
     }
-    if (action.state === 'done') return { status: 'approved' };
+    if (action.state === 'done') return { status: 'already_done', message: 'Already approved and sent.' };
+    if (action.state === 'waiting_approval') return { status: 'already_done', message: 'Already drafted. It waits for the manager\'s approval.' };
     const message = composeDraft(caseRecord, kind);
     const first = action.state === 'planned';
     setAction(caseRecord, action, 'waiting_approval', { message, detail: `To ${message.to}`, by });
@@ -415,21 +467,22 @@ export function createOrchestrator({ config, store, directory }) {
     return tool(args || {}, ctx);
   }
 
-  // Safety net: whatever the agent did not trigger still happens, in a fixed order.
-  function runRemaining(caseRecord, reason) {
+  // Safety net: whatever the agent did not trigger still happens, in a fixed order. A Mazed call runs it at once.
+  function runRemaining(caseRecord, reason, { by = 'autopilot', title = null } = {}) {
     clearTimeout(autopilotTimers.get(caseRecord.id));
     const ctx = { caseId: caseRecord.id };
     const pending = (kind) => actionOf(caseRecord, kind)?.state === 'planned';
     const open = ['call_contractor', 'cost_warning', 'notify_neighbor', 'owner_email', 'insurance_report'].filter(pending);
     if (pending('notify_tenant') && !caseRecord.emergency) open.push('notify_tenant');
     if (!open.length) return;
-    log(caseRecord, { kind: 'plan', title: `Autopilot runs ${open.length} remaining step${open.length > 1 ? 's' : ''}`, reason });
-    if (pending('call_contractor')) callContractor({}, ctx, 'autopilot');
-    if (pending('cost_warning')) notifyTenant({ kind: 'cost_warning' }, ctx, 'autopilot');
-    if (pending('notify_neighbor')) notifyNeighbor({}, ctx, 'autopilot');
-    if (pending('notify_tenant') && !caseRecord.emergency) notifyTenant({ kind: 'ticket' }, ctx, 'autopilot');
-    if (pending('owner_email')) draft('owner_email', ctx, 'autopilot');
-    if (pending('insurance_report')) draft('insurance_report', ctx, 'autopilot');
+    const n = `${open.length} ${title ? '' : 'remaining '}step${open.length > 1 ? 's' : ''}`;
+    log(caseRecord, { kind: 'plan', title: title ? `${title}: ${n}` : `Autopilot runs ${n}`, reason });
+    if (pending('call_contractor')) callContractor({}, ctx, by);
+    if (pending('cost_warning')) notifyTenant({ kind: 'cost_warning' }, ctx, by);
+    if (pending('notify_neighbor')) notifyNeighbor({}, ctx, by);
+    if (pending('notify_tenant') && !caseRecord.emergency) notifyTenant({ kind: 'ticket' }, ctx, by);
+    if (pending('owner_email')) draft('owner_email', ctx, by);
+    if (pending('insurance_report')) draft('insurance_report', ctx, by);
   }
 
   function onCallEnded(call) {
