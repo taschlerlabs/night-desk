@@ -4,7 +4,7 @@
 
 ![Burst pipe at 02:40. Nobody answers. Night Desk takes the call, books the plumber and drafts the reports. The manager only approves.](docs/img/title.png)
 
-Live board, read-only: https://nightdesk.taschler.net
+**Watch the 2-minute pitch:** https://youtu.be/UwlgZt0Dv2Q · Live board, read-only: https://nightdesk.taschler.net
 
 **02:40 at night, a pipe bursts.** The property manager's office is closed. The tenant opens a video call, and Night Desk takes it from there. It sees the water on camera, talks him to the main valve named in the building file, calls the plumber, texts the tenant the arrival time, warns the neighbor below and drafts the owner email and the insurance report. In the morning the manager approves both with one click.
 
