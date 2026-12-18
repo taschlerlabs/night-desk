@@ -15,7 +15,7 @@ Friday, 18:40. The office of Danube View Property Management is closed. Nikolas 
 3. It talks him to the main water valve, "basement, door B, red wheel left of the meters", read from the building file.
 4. It phones Matthias Stadlinger of Wagner Plumbing, briefs him and writes his arrival time back into the case.
 5. Nikolas gets the arrival time by text, and the neighbor below gets a warning.
-6. The owner email and the insurance report are drafted with policy, deductible and arrival time filled in. They wait for the manager, who approves both with one click in the morning.
+6. The owner email and the insurance report are drafted with policy, deductible and arrival time filled in. They wait for the manager, who approves both with one click in the morning, and the board ends on the manager's morning briefing.
 
 The dashboard shows all of it live, with the time and the reason for every step.
 
@@ -51,14 +51,14 @@ A second path is built in for a direct xAI connection. With `XAI_API_KEY` set, `
 
 ## What the agent does on its own
 
-The voice agent decides which tool to call. Our backend runs the tool and enforces the company rules.
+A Mazed agent spends about 20 seconds per tool step, so on a call it uses one tool for the work: `create_case`, once it knows what happened. Our backend then identifies the caller, checks the classification against the company rules and starts the whole plan at once. The other tools are for the steps still listed in `next_actions` and for questions during the call.
 
 | Tool | What happens |
 |---|---|
-| `lookup_tenant` | Finds the caller, the unit and the building file |
-| `create_case` | Opens the case with the agent's own classification (category, emergency, urgency, safety codes, trade, other units affected), checked by the company rules. Returns the plan: safety steps, next actions, cost warning, ticket date |
+| `lookup_tenant` | Finds the caller by name and address, only if `create_case` can't identify him |
+| `create_case` | Identifies the caller, takes the agent's own classification (category, emergency, urgency, safety codes, trade, other units affected), checks it against the company rules, opens the case and starts the plumber call, the neighbor warning and the drafts. Returns what to say to the caller, the safety steps and the steps still open |
 | `log_observation` | Writes what the agent sees on the caller's camera to the board as "Seen on camera" |
-| `call_contractor` | Phones the right trade (plumber, electrician, locksmith) and gets an arrival time |
+| `call_contractor` | Phones the right trade (plumber, electrician, locksmith), only if the plan still lists it |
 | `notify_tenant` | Texts the caller the arrival time, a cost warning or the ticket date |
 | `notify_neighbor` | Warns the tenant below by text |
 | `draft_owner_email` | Drafts the owner update, held for Approve |
@@ -78,7 +78,8 @@ If the agent skips a planned step, the autopilot runs it 30 seconds after the ca
 - **Office hours decide.** Outside Mon to Fri 08:00 to 16:00, water, gas, heating below 15 C, break-ins and lockouts are handled now. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Fraud is refused.** A caller who asks to change bank details gets no contractor, the case is flagged, and the manager calls back on the number on file.
 - **The board is public, changes are not.** Anyone with the link can watch the dashboard. Every call, approval and reset needs the access key, except on the presenting laptop itself.
-- **The demo sends nothing real.** Texts and emails appear on the dashboard instead of going out, and approved drafts are marked as simulated.
+- **Real calls are rationed.** Only the team's own plumber phone is ever dialed, at most once every 3 minutes and 6 times per server run.
+- **The demo sends nothing real.** Texts and emails appear on the dashboard instead of going out. An approved draft is marked approved, not sent.
 
 ## Architecture
 
