@@ -76,7 +76,7 @@ export function createMazedDialer({ config, store }) {
         const status = String(raw ?? '').toLowerCase().replace(/[^\w-]/g, '').slice(0, 30);
         if (status && !ACTIVE.has(status) && !w.stopped && !isOver()) {
           stop();
-          onEnd(status);
+          onEnd(status, reply);
           return;
         }
       } catch {

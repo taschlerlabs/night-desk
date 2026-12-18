@@ -120,3 +120,21 @@ test('a category with no contractor still gets its safety steps, the manager ale
   const fire = buildPlan({ classification: classifyByRules('There is smoke in the stairwell'), tenant, building, contractor: null, neighbor: null, ownerLimit: 500, officeOpen: false });
   assert.ok(fire.some((a) => a.kind === 'insurance_report' && a.reason === 'Insured damage, the insurer wants an early report'));
 });
+
+test('arrival minutes from a plumber call transcript: the plumber, not the agent, and only a clear number', async () => {
+  const { minutesFromTranscript } = await import('../src/orchestrator.js');
+  const p = (text) => ({ role: 'caller', text });
+  const a = (text) => ({ role: 'agent', text });
+  assert.equal(minutesFromTranscript([a('Can you be there in 20 minutes?'), p('I can be there in 40 minutes')]), 40);
+  assert.equal(minutesFromTranscript([p('in 25 min')]), 25);
+  assert.equal(minutesFromTranscript([p('Half an hour.')]), 30);
+  assert.equal(minutesFromTranscript([p('About an hour, I am across town')]), 60);
+  assert.equal(minutesFromTranscript([p('45')]), 45);
+  assert.equal(minutesFromTranscript([p('In 30 minutes'), a('So 30 minutes'), p('No wait, 50 minutes')]), 50, 'the last statement');
+  assert.equal(minutesFromTranscript([a('I will be there in 40 minutes'), p('Maybe later')]), null, 'never the agent');
+  assert.equal(minutesFromTranscript([p('Maybe later')]), null);
+  assert.equal(minutesFromTranscript([p('I can come at 19:30')]), null, 'a clock time is no minute count');
+  assert.equal(minutesFromTranscript([p('2 minutes')]), null, 'below 5');
+  assert.equal(minutesFromTranscript([p('500 minutes')]), null, 'above 240');
+  assert.equal(minutesFromTranscript(undefined), null);
+});

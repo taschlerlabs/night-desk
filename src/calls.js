@@ -5,6 +5,7 @@ import { demoNow, isOfficeOpen, rulesNow, shortName } from './rules.js';
 import { contractorLines } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
 import { operatorHint } from './mazed-dialer.js';
+import { readTranscript } from './mazed-webhook.js';
 
 // The phone legs: the tenant's call in, and the agent's call out to the contractor.
 export function createCallManager({ config, store, directory, orchestrator, dialer }) {
@@ -207,7 +208,12 @@ export function createCallManager({ config, store, directory, orchestrator, dial
           if (!result?.ok || !result.callId || !dialer.watch) return;
           dialer.watch(result.callId, {
             isOver: () => store.getCall(call.id) !== call || ['ended', 'missed'].includes(call.status),
-            onEnd: (status) => endCall(call.id, `Mazed reports the plumber call ${status}`),
+            onEnd: (status, reply) => {
+              // The ended call's transcript, so the arrival minutes the plumber said can still be read.
+              const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);
+              if (lines.length && !call.transcript.length) call.transcript.push(...lines);
+              endCall(call.id, `Mazed reports the plumber call ${status}`);
+            },
           });
         }).catch(() => {
           const record = store.getCase(caseId);

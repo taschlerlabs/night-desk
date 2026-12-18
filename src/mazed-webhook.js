@@ -66,7 +66,7 @@ const isObject = (value) => value && typeof value === 'object' && !Array.isArray
 const first = (...values) => values.find((v) => v !== undefined && v !== null && v !== '');
 
 // Accepts a plain string or a list of turns in the usual shapes ({ role, text }, { speaker, content }, ...).
-function readTranscript(value) {
+export function readTranscript(value) {
   const at = demoNow().toISOString();
   if (typeof value === 'string') return value.trim() ? [{ role: 'caller', text: value.trim(), at }] : [];
   if (!Array.isArray(value)) return [];

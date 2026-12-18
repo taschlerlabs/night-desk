@@ -825,3 +825,72 @@ test('a quiet Mazed plumber call ends, and the tenant call ends after its own qu
     Object.assign(ctx.app.config, saved);
   }
 });
+
+// A fake Mazed REST API whose finished call carries the given transcript.
+async function mazedWithTranscript(transcript) {
+  const server = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(req.method === 'POST' ? 201 : 200, { 'Content-Type': 'application/json' });
+    if (req.method === 'POST') return res.end(JSON.stringify({ id: 'call_tx' }));
+    res.end(JSON.stringify({ id: 'call_tx', status: 'completed', transcript }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return server;
+}
+
+test('arrival read from the plumber call transcript when the agent never called confirm_arrival', async () => {
+  const mazed = await mazedWithTranscript([{ role: 'agent', text: 'Can you go there tonight?' }, { role: 'user', text: 'Yes, I can be there in 40 minutes.' }]);
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const s = await waitUntil(async () => {
+      const now = await state();
+      return now.cases[0]?.eta ? now : null;
+    }, 5000, 'the arrival from the transcript');
+    const c = s.cases[0];
+    assert.equal(c.eta.minutes, 40);
+    assert.equal(byKind(c, 'call_contractor').state, 'done');
+    assert.equal(byKind(c, 'notify_tenant').state, 'done', 'the tenant text follows');
+    assert.ok(s.timeline.some((e) => / confirmed: \d\d:\d\d \(40 minutes\)$/.test(e.title) && e.reason === 'Read from the plumber call transcript'));
+    assert.ok(!s.timeline.some((e) => e.title === 'No arrival time from Wagner Plumbing'));
+    assert.match((await tool(session, 'log_observation', { observation: 'Wet floor.' })).news_for_caller, /arrive at about \d\d:\d\d, in about 40 minutes/);
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
+  }
+});
+
+test('no arrival from a transcript without a clear number, and the webhook transcript counts too', async () => {
+  const mazed = await mazedWithTranscript([{ role: 'user', text: 'Maybe later.' }]);
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: `http://127.0.0.1:${mazed.address().port}`, mazedPlumberProject: 'prj_plumber', mazedDialMinGapMs: 0, mazedDialMax: 100, mazedPollMs: 50 });
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const s = await waitUntil(async () => {
+      const now = await state();
+      return now.timeline.some((e) => e.title === 'No arrival time from Wagner Plumbing') ? now : null;
+    }, 5000, 'the warning');
+    assert.equal(s.cases[0].eta, null);
+  } finally {
+    Object.assign(ctx.app.config, saved);
+    mazed.close();
+  }
+
+  // The webhook path: the plumber agent picked up, then Mazed reports the call over with its transcript.
+  await post(ctx.base, `/api/reset?key=${KEY}`);
+  ctx.app.config.plumberLeg = 'mazed';
+  try {
+    const { session } = await connect();
+    await tool(session, 'create_case', { description: PIPE });
+    const plumber = await connect('', '/mcp/plumber');
+    await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+    await post(ctx.base, `/api/mazed/webhook/${KEY}`, { type: 'session.completed', data: { transcript: [{ role: 'agent', text: 'How long do you need?' }, { role: 'user', text: 'Half an hour.' }] } });
+    const c = (await state()).cases[0];
+    assert.equal(c.eta.minutes, 30);
+  } finally {
+    ctx.app.config.plumberLeg = 'script';
+  }
+});

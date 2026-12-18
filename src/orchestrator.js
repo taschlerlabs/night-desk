@@ -20,6 +20,30 @@ export function summaryOf(text) {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
+// The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
+// a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
+// Without a clear number, null.
+const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
+export function minutesFromTranscript(lines) {
+  const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
+  for (const line of [...said].reverse()) {
+    const text = line.text.toLowerCase();
+    let minutes = null;
+    const counted = /(\d{1,3})\s*(?:minutes?|mins?|min\b)/.exec(text);
+    if (counted) minutes = Number(counted[1]);
+    else if (/\b(an hour and a half|one and a half hours?|hour and a half)\b/.test(text)) minutes = 90;
+    else if (/\bhalf an hour\b/.test(text)) minutes = 30;
+    else if (/\b(quarter of an hour|a quarter hour)\b/.test(text)) minutes = 15;
+    else if (/\b(an|one) hour\b/.test(text)) minutes = 60;
+    else {
+      const numbers = text.match(/\b\d{1,3}\b/g) || [];
+      if (numbers.length === 1 && !/\d\s*[:.]\s*\d/.test(text)) minutes = Number(numbers[0]);
+    }
+    if (minutes !== null && minutes >= 5 && minutes <= 240) return minutes;
+  }
+  return null;
+}
+
 // The backend's brain: opens cases, plans the actions from the classification and the company rules, runs them
 // when the agent asks (or on autopilot), and logs every step with its time and reason.
 export function createOrchestrator({ config, store, directory }) {
@@ -453,7 +477,7 @@ export function createOrchestrator({ config, store, directory }) {
 
   // ---- Tools for the contractor call --------------------------------------------------------
 
-  function confirmArrival({ eta_minutes: minutes, note }, ctx) {
+  function confirmArrival({ eta_minutes: minutes, note }, ctx, { reason = 'Said on the outbound call, written back to the case' } = {}) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
     if (!caseRecord) return { recorded: false };
@@ -462,7 +486,7 @@ export function createOrchestrator({ config, store, directory }) {
     caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null };
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'done', { detail: `Arrives at about ${arrival}, in ${eta} minutes` });
-    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${arrival} (${eta} minutes)`, reason: 'Said on the outbound call, written back to the case', callId: call.id });
+    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${arrival} (${eta} minutes)`, reason, callId: call.id });
 
     notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
@@ -546,8 +570,13 @@ export function createOrchestrator({ config, store, directory }) {
       managerSummary(caseRecord);
       return;
     }
-    etaAnnouncements.get(caseRecord.id)?.run();
     const action = actionOf(caseRecord, 'call_contractor');
+    // The plumber agent may hang up without confirm_arrival: the minutes the plumber said in the call still count.
+    if (!caseRecord.eta && action?.state === 'running') {
+      const minutes = minutesFromTranscript(call.transcript);
+      if (minutes) confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { reason: 'Read from the plumber call transcript' });
+    }
+    etaAnnouncements.get(caseRecord.id)?.run();
     if (action?.state === 'running') {
       setAction(caseRecord, action, 'failed', { detail: 'Call ended without an arrival time' });
       log(caseRecord, { kind: 'warn', title: `No arrival time from ${caseRecord.contractor.company}`, reason: 'The manager has to follow up', callId: call.id });
