@@ -4,7 +4,7 @@
 
 Demo video (2 minutes): [VIDEO LINK]
 
-![The Night Desk dashboard during a call](docs/img/dashboard.png)
+![Night Desk dashboard during the call: the case card is filled and the plumber's phone is ringing](docs/img/dashboard-live.png)
 
 ## The 90-second story
 
@@ -18,6 +18,12 @@ Friday, 18:40. The office of Danube View Property Management is closed. Nikolas 
 6. In the morning the manager clicks Approve twice, and the case closes.
 
 The dashboard shows all of it live, with the time and the reason for every step.
+
+![The plumber confirmed: Wagner Plumbing arrives at 19:20, and the arrival time is texted to the tenant](docs/img/dashboard-arrival.png)
+
+![Both drafts approved with one click, case closed](docs/img/dashboard-closed.png)
+
+The screenshots come from the scripted demo run, which needs no key, so the case card says "Classified by the company rules". In a live Mazed call the voice agent classifies the case and the company rules check it, and with an xAI key Grok classifies it directly.
 
 ## What the agent does on its own
 
