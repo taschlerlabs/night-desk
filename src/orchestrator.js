@@ -33,8 +33,9 @@ const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|spray|kitchen|sink|
 const MAIN_WATER = classifyByRules('A pipe burst, water is leaking into the apartment below.');
 // anyProblem: on a Mazed call while the office is closed, a problem the rules do not clearly match is the main
 // scenario too, never a next-day ticket (a speech recognizer may turn "pipe burst" into "hot burst").
-export function mainWater(tenant, said, { anyProblem = false } = {}) {
-  if (tenant?.id !== MAIN_TENANT) return false;
+// Only with NIGHTDESK_DEMO_SCENARIO on: the recorded demo's tenant. Off, every caller is classified the same way.
+export function mainWater(tenant, said, { anyProblem = false, demo = false } = {}) {
+  if (!demo || tenant?.id !== MAIN_TENANT) return false;
   // A clear company rule still decides: a dripping tap or no hot water stays a ticket, gas and fire stay what they are.
   const rules = classifyByRules(said);
   if (rules.matched) return rules.category === 'water_damage';
@@ -200,7 +201,7 @@ export function createOrchestrator({ config, store, directory }) {
     // The full plan every time: safety steps, plumber, tenant text, neighbor, owner email, insurance report, summary.
     caseRecordText = fullText.replace(/\s+/g, ' ').trim().slice(0, 500);
     console.log(`Case text${call?.channel === 'mazed' ? ' (Mazed call)' : ''}: ${caseRecordText}`);
-    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText, { anyProblem: call?.channel === 'mazed' && call.role === 'tenant' && !officeOpen })) {
+    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText, { demo: config.demoScenario, anyProblem: call?.channel === 'mazed' && call.role === 'tenant' && !officeOpen })) {
       const already = c.category === 'water_damage' && c.emergency;
       const limit = directory.ownerLimit(tenant.building);
       Object.assign(c, {

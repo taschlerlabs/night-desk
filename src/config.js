@@ -95,6 +95,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
     mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
     mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),
+    // The recorded demo's main tenant always gets the burst-pipe plan for an unclear or water problem. Off by default.
+    demoScenario: ['1', 'true', 'on'].includes(String(env.NIGHTDESK_DEMO_SCENARIO || '').toLowerCase()),
     // Live board viewers at once (server-sent event streams). More get 503.
     maxStreamClients: streamCap(env.NIGHTDESK_MAX_STREAMS, 200),
     // One console line per MCP request: time, path, method or tool, status and server time. 0 turns it off.

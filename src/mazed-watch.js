@@ -150,7 +150,7 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
     const text = said.join(' ');
     const tenant = directory.findTenantByPhone(call.from);
     const loose = Date.now() - entry.startedAt > LOOSE_AFTER_MS && said.some((t) => t.split(/\s+/).filter(Boolean).length >= 6);
-    if (!classifyByRules(text, { language: tenant?.language }).matched && !mainWater(tenant, text) && !loose) return;
+    if (!classifyByRules(text, { language: tenant?.language }).matched && !mainWater(tenant, text, { demo: config.demoScenario }) && !loose) return;
     await mcp.openFromServer(call, text, 'Opened by the server from the call transcript');
   }
 
