@@ -12,6 +12,20 @@ let wasClosed = false;
 
 const STATE_LABEL = { planned: 'Planned', running: 'Running', waiting_approval: 'Approve?', done: 'Done', failed: 'Failed' };
 const ROLE_LABEL = { caller: 'Tenant', agent: 'Night Desk', contractor: 'Contractor', system: 'System' };
+// A Mazed call streams no transcript to us, so the board shows what the agent does with its tools as it happens.
+const TOOL_LINE = {
+  lookup_tenant: 'Looked up the caller',
+  create_case: 'Opened the case',
+  call_contractor: 'Is calling the plumber',
+  notify_tenant: 'Texted the caller',
+  notify_neighbor: 'Warned the neighbor below',
+  draft_owner_email: 'Drafted the email to the owner',
+  draft_insurance_report: 'Drafted the damage report',
+  check_case_status: 'Checked when help arrives',
+  get_case_brief: 'Read the case brief',
+  confirm_arrival: 'Wrote the arrival time to the case',
+  report_unavailable: 'Recorded that the plumber cannot come',
+};
 const CALL_STATUS = { connecting: 'Connecting', answered: 'Connecting', live: 'Live', ended: 'Ended', missed: 'Missed' };
 
 function renderCase(c, state) {
@@ -142,15 +156,17 @@ function renderCalls(calls, names, c) {
           ? `<span class="who">${esc(tenantName || call.from || 'Unknown caller')}</span><span class="dir">calls Night Desk</span>`
           : `<span class="who">${esc(names[call.contractorId] || call.to || 'Contractor')}</span><span class="dir">Night Desk calls</span>`;
       const status = call.status === 'ringing' ? '<span class="ringing">Ringing</span>' : `<span class="badge outline">${esc(CALL_STATUS[call.status] || call.status)}</span>`;
-      const lines = call.transcript
-        .filter((l) => l.role !== 'system')
+      const spoken = call.transcript.filter((l) => l.role !== 'system');
+      // Repeats in a row (an agent polling for the arrival time) show once.
+      const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
+      const lines = [...spoken, ...steps]
         .map((l, i) => {
           const id = `${call.id}-${i}`;
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
           const speaker =
             l.role === 'contractor' && names[call.contractorId] ? names[call.contractorId] : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
-          return `<p class="line ${esc(l.role)} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(speaker)}</span>${esc(l.text)}</p>`;
+          return `<p class="line ${esc(l.role)} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.tool ? 'Night Desk · tool' : speaker)}</span>${esc(l.text)}</p>`;
         })
         .join('');
       return `<div class="callbox ${call.status === 'live' ? 'live' : ''}"><h3>${who}${status}</h3>${lines}</div>`;
@@ -233,7 +249,7 @@ document.addEventListener('keydown', (event) => {
 
 async function init() {
   const health = await api('/api/health');
-  $('mode').textContent = health.mode === 'mock' ? 'Mock mode' : 'Live · Grok';
+  $('mode').textContent = health.voiceLabel || (health.mode === 'mock' ? 'Mock mode' : 'Live · Grok Voice');
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
   const scenarios = await api('/api/scenarios').catch(() => []);

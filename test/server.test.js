@@ -14,6 +14,7 @@ test('health, empty state and the demo clock at Friday 18:40 with the office clo
   const { body: health } = await get(ctx.base, '/api/health');
   assert.equal(health.mode, 'mock');
   assert.equal(health.company, 'Danube View Property Management');
+  assert.equal(health.voiceLabel, 'Grok Voice on Mazed', 'without an xAI key the voice runs on Mazed');
   const { body: state } = await get(ctx.base, '/api/state');
   assert.deepEqual([state.cases.length, state.calls.length, state.timeline.length], [0, 0, 0]);
   const { body: clock } = await get(ctx.base, '/api/clock');

@@ -53,7 +53,7 @@ export function createApp(config) {
   }
 
   const routes = [
-    ['GET', /^\/api\/health$/, () => ({ ok: true, mode: config.mock ? 'mock' : 'live', voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
+    ['GET', /^\/api\/health$/, () => ({ ok: true, mode: config.mock ? 'mock' : 'live', voiceLabel: voiceLabel(config), voiceModel: config.voiceModel, textModel: config.textModel, company: directory.company.name, manager: directory.company.manager })],
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
@@ -189,6 +189,12 @@ export function readRaw(req) {
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
   });
+}
+
+// What the board says carries the voice: our own Grok session with a key, Grok Voice on Mazed without one.
+function voiceLabel(config) {
+  if (!config.mock) return 'Live · Grok Voice';
+  return config.apiKey ? 'Mock mode' : 'Grok Voice on Mazed';
 }
 
 // Short paths for the phones: /phone is the tenant, /plumber the contractor on call.
