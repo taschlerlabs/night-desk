@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSessionId, mazedGet } from './mazed-api.js';
 import { demoNow } from './rules.js';
 
 // Mazed posts JSON for session.completed, transfer.requested, report.generated and deployment.updated.
@@ -10,7 +11,7 @@ const FINISHED = /complet|finish|ended|end$|hangup|hung_up|fail/i;
 const OVER = ['completed', 'abandoned', 'ended', 'failed', 'error', 'timeout'];
 
 export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
-  // A finished plumber call ends before the tenant's: the demo plays it that way, so it is matched first.
+  // The plumber call usually ends before the tenant's, so it is matched first.
   function liveCall(sessionId) {
     const live = [...(plumberMcp?.liveCalls() || []), ...mcp.liveCalls()];
     return live.find((c) => sessionId && c.mazedSessionId === sessionId) || plumberMcp?.liveCalls().at(-1) || mcp.liveCalls().at(-1) || null;
@@ -91,26 +92,15 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
 
   async function verifyAndFinish(raw) {
     const { body, sessionId } = parse(raw);
-    const id = typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId) ? sessionId : null;
+    const id = isSessionId(sessionId) ? sessionId : null;
     if (!id) return ignored('The event names no session');
     if (!config.mazedAuthKey) return ignored('No Mazed key is set to check the session');
     while (recent.length && Date.now() - recent[0] > 60000) recent.shift();
     if (verifying.has(id) || recent.length >= 30) return ignored('Too many unverified events');
     verifying.add(id);
     recent.push(Date.now());
-    let session = null;
-    try {
-      const res = await fetch(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(id)}`, {
-        headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-      });
-      session = res.ok ? await res.json().catch(() => null) : null;
-    } catch {
-      session = null;
-    } finally {
-      verifying.delete(id);
-    }
+    const session = await mazedGet(config, `/sessions/${id}`);
+    verifying.delete(id);
     if (!isObject(session) || session.id !== id) return ignored('Mazed does not know this session');
     const status = String(session.status || '').toLowerCase();
     if (!OVER.includes(status)) return ignored(`The session is ${clean(status) || 'not over'}`);

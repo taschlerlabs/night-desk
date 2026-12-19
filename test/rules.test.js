@@ -138,14 +138,3 @@ test('arrival minutes from a plumber call transcript: the plumber, not the agent
   assert.equal(minutesFromTranscript([p('500 minutes')]), null, 'above 240');
   assert.equal(minutesFromTranscript(undefined), null);
 });
-
-test('the demo tenant default runs only with NIGHTDESK_DEMO_SCENARIO on', async () => {
-  const { mainWater } = await import('../src/orchestrator.js');
-  const { loadConfig } = await import('../src/config.js');
-  const apt7 = { id: 'T-MG42-07' };
-  assert.equal(loadConfig({}, {}).demoScenario, false, 'off by default');
-  assert.equal(loadConfig({}, { NIGHTDESK_DEMO_SCENARIO: '1' }).demoScenario, true);
-  assert.equal(mainWater(apt7, 'Hot burst in my kitchen', { anyProblem: true }), false, 'off: no special case');
-  assert.equal(mainWater(apt7, 'Hot burst in my kitchen', { anyProblem: true, demo: true }), true);
-  assert.equal(mainWater({ id: 'T-WH7-02' }, 'water everywhere', { demo: true }), false, 'only the demo tenant');
-});

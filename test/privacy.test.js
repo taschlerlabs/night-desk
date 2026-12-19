@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { startApp, post, collectEvents, waitUntil } from './helpers.js';
 import { maskPhones } from '../src/privacy.js';
 
-// The board is public: readers without the key and not on the presenting laptop never see a full phone number.
+// The board is public: readers without the key and not on the server's own machine never see a full phone number.
 const KEY = 'secret123';
 const REMOTE = { 'cf-connecting-ip': '203.0.113.7' }; // what a request through the tunnel carries
 const PHONE = '+43 660 0000007';
@@ -11,7 +11,7 @@ let ctx;
 
 before(async () => {
   ctx = await startApp({ mock: true, mockSpeed: 0.03, accessKey: KEY });
-  // A case from the presenting laptop, with the tenant's phone on the call, the case and the timeline.
+  // A case from the server's own machine, with the tenant's phone on the call, the case and the timeline.
   const res = await post(ctx.base, '/api/tools/create_case', { phone: PHONE, args: { description: 'A pipe burst under the kitchen sink, water is running onto the floor.' } });
   assert.equal(res.status, 200);
   await post(ctx.base, '/api/intake', { phone: PHONE, transcript: 'Water is coming through the ceiling.' });
@@ -27,10 +27,10 @@ const stateText = async (path, headers = {}) => {
 };
 
 test('maskPhones keeps the first part and the last two digits, and nothing else changes', () => {
-  assert.equal(maskPhones('+43 670 505 84 10'), '+43 670 ••• •• 10');
-  assert.equal(maskPhones('+4368181234548'), '+43 681 ••• •• 48');
+  assert.equal(maskPhones('+43 660 000 00 10'), '+43 660 ••• •• 10');
+  assert.equal(maskPhones('+4366000000048'), '+43 660 ••• •• 48');
   assert.equal(maskPhones('0660 0000004'), '0660 ••• •• 04');
-  assert.equal(maskPhones('Call 0660-1234567 now'), 'Call 0660 ••• •• 67 now');
+  assert.equal(maskPhones('Call 0660-0000067 now'), 'Call 0660 ••• •• 67 now');
   for (const keep of ['2026-12-18T18:40:00.000Z', 'WH-2291-0042', 'EUR 300', 'EUR 1,250.00', '19:20', 'ND-12', 'C14', 'E123', '{"lastToolAt":1766079600000,"speed":0.03}', '2026-12-18T18:40:00+01:00', 'Apt 7, 2nd floor', '1050 Vienna']) {
     assert.equal(maskPhones(keep), keep, keep);
   }
@@ -55,7 +55,7 @@ test('a public reader gets the masked state, timestamps and amounts unchanged', 
   }
 });
 
-test('the key and the presenting laptop get the full number', async () => {
+test('the key and this machine get the full number', async () => {
   assert.ok((await stateText(`/api/state?key=${KEY}`, REMOTE)).includes(PHONE));
   assert.ok((await stateText('/api/state', { ...REMOTE, 'x-nightdesk-key': KEY })).includes(PHONE));
   assert.ok((await stateText('/api/state')).includes(PHONE));

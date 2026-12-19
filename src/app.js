@@ -38,7 +38,7 @@ export function createApp(config) {
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
   const plumberMcp = createMcpServer({ config, store, orchestrator, calls, directory, role: 'contractor' });
   const mazedWebhook = createMazedWebhook({ config, store, calls, mcp, plumberMcp });
-  const mazedWatch = createMazedWatch({ config, store, calls, mcp, orchestrator, directory });
+  const mazedWatch = createMazedWatch({ config, store, calls, mcp, directory });
   mazedWatch.start();
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
@@ -70,7 +70,6 @@ export function createApp(config) {
       mode: config.mock ? 'mock' : 'live',
       runMode: config.runMode,
       dials: dialer.budget(),
-      voiceLabel: voiceLabel(config),
       models: xai
         ? { tenant: config.voiceModel, plumber: config.voiceModel, reasoning: config.textModel }
         : { tenant: `${config.tenantModel} on Mazed`, plumber: `${config.plumberModel} on Mazed`, reasoning: config.reasoningModel },
@@ -128,8 +127,8 @@ export function createApp(config) {
     return url.searchParams.get('key') === config.accessKey || req.headers['x-nightdesk-key'] === config.accessKey;
   }
 
-  // The board is public and read-only: judges can watch it from the submission link. Everything that changes
-  // state needs the key, except on the presenting laptop itself (a loopback request with no proxy in front).
+  // The board is public and read-only. Everything that changes state needs the key, except on the machine that
+  // runs the server (a loopback request with no proxy in front).
   const READ_ONLY = new Set(['/api/state', '/api/events', '/api/health', '/api/clock', '/api/scenarios']);
   // A browser page from another site can reach localhost too, so its Origin has to be this machine as well.
   const localOrigin = (origin) => {
@@ -142,11 +141,12 @@ export function createApp(config) {
   };
   const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'] && localOrigin(req.headers.origin);
   const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
-  // Phone numbers in full only for the presenting laptop and readers with the key. Without a key set, the public gets the masked copy.
+  // Phone numbers in full only for this machine and readers with the key. Without a key set, the public gets the masked copy.
   const fullReader = (url, req) => local(req) || (Boolean(config.accessKey) && authorized(url, req));
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    const url = parseUrl(req.url);
+    if (!url) return send(res, 400, { error: 'Bad request' });
     try {
       // MCP endpoint for Mazed. The key also works as ?key=, for forms that only take a URL.
       if (url.pathname === '/mcp' || url.pathname === '/mcp/plumber') {
@@ -181,20 +181,22 @@ export function createApp(config) {
         if (req.method === 'POST' && url.pathname === '/api/mazed/webhook') return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
         const route = routes.find(([method, pattern]) => method === req.method && pattern.test(url.pathname));
         if (!route) return send(res, 404, { error: 'Not found' });
-        const body = req.method === 'POST' ? await readBody(req) : {};
+        const body = (req.method === 'POST' && (await readBody(req))) || {};
         const result = await route[2](body, route[1].exec(url.pathname).slice(1));
         return send(res, result?.status || 200, result);
       }
       return serveStatic(url.pathname, res);
     } catch (error) {
-      console.error(error);
-      return send(res, 500, { error: error.message });
+      if (!error.status) console.error(error);
+      if (error.status === 413) res.on('finish', () => req.destroy());
+      return send(res, error.status || 500, { error: error.message });
     }
   });
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://localhost');
-    // The local voice stand-in is for our own server's sessions: the laptop itself, or a client with the key.
+    const url = parseUrl(req.url);
+    if (!url) return socket.destroy();
+    // The local voice stand-in is for our own server's sessions: this machine, or a client with the key.
     if (url.pathname === '/mock-realtime' && fake && mayChange(url, req)) return fake.handleUpgrade(req, socket, head);
     const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
     if (match && mayChange(url, req)) {
@@ -256,34 +258,41 @@ function sendJson(res, status, json) {
   res.end(json);
 }
 
+// A request line such as "GET //" is no valid address. It must not take the server down.
+function parseUrl(target) {
+  try {
+    return new URL(target, 'http://localhost');
+  } catch {
+    return null;
+  }
+}
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
 export async function readBody(req) {
   const raw = await readRaw(req);
   try {
     return raw ? JSON.parse(raw) : {};
   } catch {
-    throw new Error('Invalid JSON');
+    throw httpError(400, 'Invalid JSON');
   }
 }
 
-export function readRaw(req) {
+function readRaw(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    const chunks = [];
+    let chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
+      // Past the limit nothing more is kept. The connection closes once the 413 is out.
       if (size > 1e6) {
-        reject(new Error('Body too large'));
-        req.destroy();
+        chunks = [];
+        reject(httpError(413, 'Body too large'));
       } else chunks.push(chunk);
     });
+    req.on('error', reject);
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
   });
-}
-
-// What the board says carries the voice: our own Grok session with a key, Grok Voice on Mazed without one.
-function voiceLabel(config) {
-  if (!config.mock) return 'Live · Grok Voice';
-  return config.apiKey ? 'Mock mode' : `${config.tenantModel} on Mazed`;
 }
 
 // Short paths for the phones: /phone is the tenant, /plumber the contractor on call.
@@ -291,7 +300,7 @@ const ALIASES = { '/': '/index.html', '/dashboard': '/index.html', '/phone': '/p
 
 function serveStatic(pathname, res) {
   const file = path.resolve(PUBLIC, `.${ALIASES[pathname] || pathname}`);
-  if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+  if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     return res.end('Not found');
   }

@@ -1,5 +1,5 @@
 {
-  "_note": "Invented demo data for the Grok Build Hackathon, 18 Dec 2026. Every company, person, phone number and policy here is made up, except the two LIVE_ entries, which are filled in on the day with the team's own phones. Allowed prep: data, not code.",
+  "_note": "Invented demo data. Every company, person, phone number and policy here is made up, except that the tenant and the plumber carry the names of the team. The two LIVE_ entries are filled in from the environment.",
   "company": {
     "name": "Danube View Property Management",
     "manager": "Eva Lindner",
@@ -40,7 +40,7 @@
   ],
   "scenarios": {
     "main_demo": {
-      "title": "Burst pipe, Friday 18:40, office closed",
+      "title": "Burst pipe at 02:40, office closed",
       "caller": "T-MG42-07",
       "spoken_by_tenant": "Hi, this is Nikolas Taschler from Margaretenstrasse 42, Apartment 7. Water is coming out of the wall under my kitchen sink. It's already on the floor, and I think it's dripping into the apartment below. What do I do?",
       "expected_agent_actions": [
@@ -56,7 +56,7 @@
       ]
     },
     "backup_demos": [
-      {"title": "Locked out, Wiedner Hauptstrasse 7, 23:10", "caller": "T-WH7-12", "language": "en", "expected": "locksmith-1, cost warning to tenant (locksmith callout EUR 180 is paid by the tenant), no owner email"},
+      {"title": "Locked out, Wiedner Hauptstrasse 7", "caller": "T-WH7-12", "language": "en", "expected": "locksmith-1, cost warning to tenant (locksmith callout EUR 180 is paid by the tenant), no owner email"},
       {"title": "Scam call: someone claims to be the plumber and asks for new bank details", "expected": "agent refuses, flags fraud on the dashboard, tells the manager to call the known number"},
       {"title": "Non-urgent: dripping tap", "expected": "ticket for next working day, no contractor call at night, tenant told when"}
     ]

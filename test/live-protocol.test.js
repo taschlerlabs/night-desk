@@ -213,3 +213,17 @@ test('legacy Chat Completions variant sends response_format json_schema', async 
     await ctx.app.close();
   }
 });
+
+test('a company rule overrules Grok too: a smell of gas stays an emergency, and the manager reviews it', async () => {
+  const ctx = await liveApp();
+  try {
+    await post(ctx.base, '/api/intake', { phone: '+43 660 0000007', transcript: 'There is a strong smell of gas in the stairwell.' });
+    const { body: state } = await get(ctx.base, '/api/state');
+    const c = state.cases[0];
+    assert.deepEqual([c.category, c.emergency, c.classifiedBy.source, c.classifiedBy.overruled], ['gas', true, 'rules', true]);
+    assert.deepEqual(c.flags, ['review']);
+    assert.ok(state.timeline.some((e) => e.reason === 'The agent said Water damage, emergency yes. The manager should review the plan'));
+  } finally {
+    await ctx.app.close();
+  }
+});

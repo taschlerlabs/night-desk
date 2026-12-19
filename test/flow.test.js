@@ -145,12 +145,12 @@ test('backup: the scam call is refused and flagged, nothing is called or sent', 
   assert.ok(state.timeline.some((e) => e.kind === 'fraud'));
 });
 
-test('backup: a dripping tap becomes a ticket for Monday, no night call', async () => {
+test('backup: a dripping tap becomes a ticket for the morning, no night call', async () => {
   const { state, caseRecord } = await runScenario('dripping_tap');
   assert.equal(caseRecord.emergency, false);
   assert.equal(state.calls.filter((c) => c.role === 'contractor').length, 0);
   assert.equal(byKind(caseRecord, 'ticket').state, 'done');
-  assert.match(byKind(caseRecord, 'notify_tenant').message.body, /on Monday, December 21 at 08:00/);
+  assert.match(byKind(caseRecord, 'notify_tenant').message.body, /on Friday, December 18 at 08:00/);
 });
 
 test('voice platform webhook: phone number plus transcript runs the whole case', async () => {

@@ -3,13 +3,13 @@ import { api, esc, hasKey, onState, time } from './common.js';
 const $ = (id) => document.getElementById(id);
 const seenEntries = new Set();
 const seenLines = new Set();
-const detailsOpen = new Map(); // what the presenter opened or closed by hand survives every re-render
+const detailsOpen = new Map(); // what somebody opened or closed by hand survives every re-render
 const fullMessages = new Set();
 let firstRender = true;
 let manager = 'The manager';
 // What runs the calls, from /api/health: the tenant's model, the plumber's model and the Mazed room.
 let models = { tenant: 'Percept 1 on Mazed', plumber: 'Grok Voice on Mazed', reasoning: 'Grok' };
-let room = 'night-desk-vision';
+let room = '';
 // The story's morning: once the manager has approved, the board reads as the next morning (display only).
 let morning = false;
 // The plumber call is under way (ringing or talking): it leads the board until the arrival is confirmed.
@@ -24,14 +24,15 @@ let wasClosed = false;
 let lastCaseId = null;
 let lastEta = '';
 const lastActionState = new Map();
-// Judges watch the public board read-only. Buttons show on the presenting laptop, or with the key in the URL.
+// The public board is read-only. Buttons show on the machine that runs the server, or with the key in the URL.
 let canControl = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || hasKey;
 
 const STATE_LABEL = { planned: 'Planned', running: 'Running', waiting_approval: 'Approve?', done: 'Done', failed: 'Failed' };
 const ROLE_LABEL = { caller: 'Tenant', agent: 'Night Desk', contractor: 'Contractor', system: 'System' };
-// A Mazed call streams no transcript to us, so the board shows what the agent does with its tools as it happens.
+// Until a Mazed call has transcript lines, the board shows what the agent does with its tools as it happens.
 const TOOL_LINE = {
   lookup_tenant: 'Looked up the caller',
+  open_case_now: 'Opened the case',
   create_case: 'Opened the case',
   call_contractor: 'Is calling the plumber',
   notify_tenant: 'Texted the caller',
@@ -210,7 +211,7 @@ function renderAction(c, a) {
 
 // The plan arrives as one "Planned: ..." entry per step within a second. The timeline shows it as one line, since the
 // action list on the left already shows every step with its state.
-// The plan in words a judge understands: "call plumber, warn neighbor, text tenant, 2 drafts, briefing".
+// The plan in plain words: "call plumber, warn neighbor, text tenant, 2 drafts, briefing".
 // Short timeline titles; the long version moves to the subline.
 function shortTitle(title, { reason, actor, policy } = {}) {
   title = String(title || '');
@@ -294,8 +295,7 @@ function renderTimeline(entries, c) {
     return `${ghosts}<li class="timeline-empty">Every step Night Desk takes appears here, with its time and the reason.${d}</li>`;
   }
   const start = new Date(scoped[0].at);
-  // The story's morning: the briefing at 07:25, then the approvals, then the case closes (display only).
-  // The briefing is drafted in the evening and read at 07:25; the approvals follow (display only).
+  // The story's morning: the manager reads the briefing at 07:25, approves, and the case closes (display only).
   const morningEvents = scoped.filter((e) => ['approval', 'briefing', 'closed'].includes(e.kind));
   const morningTimes = new Map(morningEvents.map((e, i) => [e.id, `07:${String(25 + i).padStart(2, '0')}`]));
   const shown = relevant.slice(0, 5);
@@ -304,7 +304,6 @@ function renderTimeline(entries, c) {
     .map((e, index) => {
       const fresh = !firstRender && !seenEntries.has(e.id);
       seenEntries.add(e.id);
-      // The story's morning: the approvals read as minutes before the 07:30 briefing (display only).
       const morningAt = morning ? morningTimes.get(e.id) : null;
       const when = morningAt
         ? `<div class="time">${morningAt}<span class="since">next morning</span></div>`
@@ -323,8 +322,6 @@ function renderTimeline(entries, c) {
     .join('');
   return rows + (folded ? `<li class="entry folded"><div class="time"></div><div class="body"><div class="title">+${folded} earlier ${folded === 1 ? 'step' : 'steps'}</div></div></li>` : '');
 }
-
-const CHANNEL = { scripted: 'Scripted replay' };
 
 const mmss = (ms) => {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -363,7 +360,7 @@ function renderCallsAndMessages(calls, c) {
         .filter((a) => (open.length ? ['notify_tenant'] : ['notify_tenant', 'notify_neighbor']).includes(a.kind) && a.state === 'done' && a.message?.body)
         // The newest text shows in full (the valve location is the point of it); older ones are cut to three lines.
         .map((a, i, list) => ({ a, cutShort: open.length && i !== list.length - 1 }))
-        .map(({ a, cutShort }) => `<div class="sent ${cutShort ? 'brief' : ''}"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${a.doneAt ? time(a.doneAt, false) : 'Text'}</span></div><p class="message sms ${cutShort ? 'preview' : ''}">${esc(a.message.body)}</p></div>`)
+        .map(({ a, cutShort }) => `<div class="sent ${cutShort ? 'brief' : ''}"><div class="sent-head"><b>${esc(a.kind === 'notify_tenant' ? `Text to ${c.tenant?.name || 'the tenant'}` : a.label.replace(/^Warn the neighbor below: /, 'Text to the neighbor below, '))}</b><span>${time(a.updatedAt, false)}</span></div><p class="message sms ${cutShort ? 'preview' : ''}">${esc(a.message.body)}</p></div>`)
         .join('')
     : '';
   const callsHtml = renderCalls(calls, c);
@@ -376,7 +373,10 @@ function renderCalls(calls, c) {
       ? `<span class="hint">On call tonight</span><ul class="oncall">${onCall.map((o) => `<li><b>${esc(o.contact || o.company)}</b>${o.contact ? `, ${esc(o.company)}` : ''}<span>${esc(o.trade ? o.trade[0].toUpperCase() + o.trade.slice(1) : '')}</span></li>`).join('')}</ul>`
       : '';
     const link = `meet.mazed.ai/${room}`;
-    return `<div class="empty call-in"><span class="hint">No calls yet</span><strong>Call the after-hours line</strong><a class="room-link" href="https://${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a><p>A video call with the Night Desk agent, any time the office is closed.</p>${list}</div>`;
+    const way = room
+      ? `<strong>Call the after-hours line</strong><a class="room-link" href="https://${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a><p>A video call with the Night Desk agent, any time the office is closed.</p>`
+      : `<strong>The line is open</strong><p>${canControl ? 'Choose a scenario at the top and click “Run scripted call”.' : 'Calls and texts appear here as they happen.'}</p>`;
+    return `<div class="empty call-in"><span class="hint">No calls yet</span>${way}${list}</div>`;
   }
   const open = calls.filter((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
   const plumberOpen = open.find((call) => call.role === 'contractor');
@@ -385,7 +385,6 @@ function renderCalls(calls, c) {
   return ordered
     .map((call) => {
       const tenantName = c?.tenant && call.caseId === c.id ? c.tenant.name : null;
-      const scripted = call.channel === 'scripted';
       const contractor = c?.contractor;
       const name = call.role === 'tenant' ? tenantName || call.from || 'Unknown caller' : contractor?.contact || contractor?.company || call.to || 'Contractor';
       // The AI is named only on the call it carries: Percept 1 with Grok reasoning in the room, Grok Voice on the phone.
@@ -414,7 +413,7 @@ function renderCalls(calls, c) {
       }
       const spoken = call.transcript.filter((l) => l.role !== 'system');
       const roomNote = call.channel === 'mazed' && call.role === 'tenant' && !spoken.length
-        ? [{ role: 'system-note', text: `Video call in the Mazed room ${room}, ${models.tenant.replace(/ on Mazed$/, '')} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }]
+        ? [{ role: 'system-note', text: `Video call in the Mazed room${room ? ` ${room}` : ''}, ${models.tenant.replace(/ on Mazed$/, '')} sees and speaks with the caller`, tool: true, speaker: 'Mazed' }]
         : [];
       // Repeats in a row (an agent polling for the arrival time) show once.
       const steps = call.channel === 'mazed' && !spoken.length ? (call.tools || []).filter((t, i, all) => t.name !== all[i - 1]?.name).map((t) => ({ role: 'agent', text: TOOL_LINE[t.name] || t.name, tool: true })) : [];
@@ -428,7 +427,8 @@ function renderCalls(calls, c) {
           const id = `${call.id}-${offset + j}`;
           const fresh = !firstRender && !seenLines.has(id);
           seenLines.add(id);
-          const speaker = l.role === 'contractor' ? contractor?.contact || contractor?.company || 'Contractor' : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
+          // Mazed names the other side of every call "caller": on the plumber call that is the contractor.
+          const speaker = l.role === 'contractor' || (l.role === 'caller' && call.role === 'contractor') ? contractor?.contact || contractor?.company || 'Contractor' : l.role === 'caller' ? tenantName || 'Caller' : ROLE_LABEL[l.role] || l.role;
           return `<p class="line ${esc(l.role)} ${l.tool ? 'tool' : ''} ${fresh ? 'fresh' : ''}"><span class="speaker">${esc(l.speaker || (l.tool ? 'Night Desk · tool' : speaker))}</span><span class="said">${esc(l.text)}</span></p>`;
         })
         .join('');
@@ -469,7 +469,7 @@ function render(state) {
   callsLive = calls.some((call) => ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   plumberLive = calls.some((call) => call.role === 'contractor' && ['ringing', 'connecting', 'answered', 'live'].includes(call.status));
   document.body.classList.toggle('morning', morning);
-  $('office').textContent = morning ? 'Next morning · Office open' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;
+  $('office').textContent = morning ? 'Next morning' : c ? (c.officeOpen ? 'Office open' : 'Office closed') : $('office').textContent;
   tick();
   $('case').innerHTML = renderCase(c, state);
   const doneSteps = c ? c.actions.filter((a) => a.state === 'done') : [];
@@ -506,7 +506,7 @@ function render(state) {
   firstRender = false;
 }
 
-// Remember what the presenter opens or closes by hand. The click comes before the details element toggles.
+// Remember what somebody opens or closes by hand. The click comes before the details element toggles.
 document.addEventListener('click', (event) => {
   const summary = event.target.closest('details[data-key] > summary');
   if (summary) detailsOpen.set(summary.parentElement.dataset.key, !summary.parentElement.open);
@@ -526,7 +526,7 @@ document.addEventListener('click', async (event) => {
   await api(`/api/cases/${caseId}/actions/${actionId}/approve`, {}).catch(() => (target.disabled = false));
 });
 
-// Two clicks within three seconds, so nobody clears the board by accident on stage.
+// Two clicks within three seconds, so nobody clears the board by accident.
 let resetArmed = null;
 const disarm = () => {
   clearTimeout(resetArmed);
@@ -554,7 +554,7 @@ $('reset').addEventListener('click', async () => {
 
 $('run').addEventListener('click', () => api('/api/demo/run', { scenario: $('scenario').value }).catch(() => {}));
 
-// Presenter mode hides the demo controls (scenario, Run, Reset) for the stage and the video: ?present=1, or P to toggle.
+// Presenter mode hides the demo controls (scenario, Run, Reset): ?present=1, or P to toggle.
 // The public board never shows them. Approve stays, it is part of the story.
 const presentParam = new URLSearchParams(location.search).get('present');
 if (presentParam !== null) sessionStorage.setItem('nd-present', presentParam === '0' ? '0' : '1');
@@ -581,10 +581,10 @@ async function init() {
   if (health.directory) directory = health.directory;
   $('mode').textContent =
     health.runMode === 'scripted'
-      ? 'Scripted replay'
+      ? 'Local demo'
       : health.models?.reasoning
         ? `${models.reasoning} + ${models.tenant.replace(/ on Mazed$/, '')} on Mazed`
-        : health.voiceLabel || models.tenant;
+        : models.tenant;
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;
   if (health.tenantModel && !health.models) models.tenant = `${health.tenantModel} on Mazed`;
@@ -599,7 +599,7 @@ async function init() {
   });
 }
 
-// The clock follows the server's demo clock (the story's evening), not the real time on stage.
+// The clock follows the server's demo clock (the story's night), not the real time.
 let clockOffset = 0;
 const tick = () => {
   $('clock').textContent = morning ? '07:30' : new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });

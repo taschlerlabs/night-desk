@@ -20,33 +20,14 @@ export function summaryOf(text) {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-// The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
-// a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
-// Without a clear number, null.
 // What a Mazed case says when the agent gave no description at all.
-export const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line';
-
-// The main scenario: the tenant of Apt 7 above Apt 4. Any water word from this caller is the burst-pipe emergency,
-// unless a clear company rule (scam, gas, fire, a dripping tap) decides otherwise.
-const MAIN_TENANT = 'T-MG42-07';
-const WATER_WORDS = /\b(water|pipe|leak|flood|burst|wet|drip|spray|kitchen|sink|wasser|rohr)\w*/i;
-const MAIN_WATER = classifyByRules('A pipe burst, water is leaking into the apartment below.');
-// anyProblem: on a Mazed call while the office is closed, a problem the rules do not clearly match is the main
-// scenario too, never a next-day ticket (a speech recognizer may turn "pipe burst" into "hot burst").
-// Only with NIGHTDESK_DEMO_SCENARIO on: the recorded demo's tenant. Off, every caller is classified the same way.
-export function mainWater(tenant, said, { anyProblem = false, demo = false } = {}) {
-  if (!demo || tenant?.id !== MAIN_TENANT) return false;
-  // A clear company rule still decides: a dripping tap or no hot water stays a ticket, gas and fire stay what they are.
-  const rules = classifyByRules(said);
-  if (rules.matched) return rules.category === 'water_damage';
-  return anyProblem || WATER_WORDS.test(said);
-}
+const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line';
 
 const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 const TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
 const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 // "twenty five minutes" -> "25 minutes". Only a spelled number right before "minutes" changes.
-export function spelledMinutes(text) {
+function spelledMinutes(text) {
   const unit = Object.keys(UNITS).join('|');
   const word = `(?:(${Object.keys(TENS).join('|')})(?:[\\s-]+(${unit}))?|(${Object.keys(TEENS).join('|')})|(${unit}))`;
   return String(text).replace(new RegExp(`\\b${word}(?=\\s*(?:minutes?|mins?|min\\b))`, 'g'), (m, tens, tensUnit, teen, single) => {
@@ -55,6 +36,9 @@ export function spelledMinutes(text) {
   });
 }
 
+// The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
+// a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
+// Without a clear number, null.
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
 export function minutesFromTranscript(lines) {
   const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
@@ -92,7 +76,6 @@ export function createOrchestrator({ config, store, directory }) {
   const actionOf = (caseRecord, kind) => caseRecord?.actions.find((a) => a.kind === kind) || null;
   // Who did a step, as the board names it: the voice agent on the call, the scripted replay, our server or the manager.
   const SERVER = 'Night Desk server';
-  const tenantCallOf = (caseRecord) => caseRecord.callIds.map((id) => store.getCall(id)).find((c) => c?.role === 'tenant') || null;
   const voiceActor = (channel) => ({ mazed: `${config.tenantModel} on Mazed`, scripted: 'Scripted replay', xai: config.voiceModel })[channel] || SERVER;
   const contractorActor = (call) => (call.answeredBy === 'mazed' ? `${config.plumberModel} on Mazed` : call.channel === 'xai' && call.answeredBy === 'phone' ? config.voiceModel : 'Scripted replay');
   // Timeline entries of our server carry its name. Calls and observations name their actor where they are logged.
@@ -149,8 +132,19 @@ export function createOrchestrator({ config, store, directory }) {
       result.reasoning = 'No company rule matched, so the agent judged it from the call.';
     }
     const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
-    const said = `${CATEGORIES.includes(raw.category) ? categoryLabel(raw.category) : 'an unknown category'}, emergency ${raw.emergency === undefined ? 'not given' : raw.emergency ? 'yes' : 'no'}`;
-    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : "the agent's choice was overruled", overruled, said };
+    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : OVERRULED, overruled, said: verdict(raw) };
+  }
+
+  const OVERRULED = "the agent's choice was overruled";
+  const verdict = ({ category, emergency }) =>
+    `${CATEGORIES.includes(category) ? categoryLabel(category) : 'an unknown category'}, emergency ${emergency === undefined ? 'not given' : emergency ? 'yes' : 'no'}`;
+
+  // The same rule for the direct xAI path: where a company rule matched, Grok's verdict can't replace it.
+  async function classifyByGrok(input, rules) {
+    const classified = await classifyCase({ config, directory, ...input });
+    const { source, result } = classified;
+    if (source !== 'grok' || !rules.matched || (result.category === rules.category && result.emergency === rules.emergency)) return classified;
+    return { ...classified, result: rules, source: 'rules', note: OVERRULED, overruled: true, said: verdict(result) };
   }
 
   // One case per call, also when the agent sends create_case twice in the same second: the second request waits
@@ -190,32 +184,13 @@ export function createOrchestrator({ config, store, directory }) {
     const fullText = [described, ...(call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text)].join(' ');
     const background = config.classifyMode === 'background' && !config.mock && Boolean(config.apiKey);
     const byAgent = typeof args.category === 'string' && args.category !== '';
+    const rules = classifyByRules(fullText, { language: tenant?.language });
     const classified = byAgent
-      ? classifyByAgent(args, classifyByRules(fullText, { language: tenant?.language }))
+      ? classifyByAgent(args, rules)
       : background
-      ? { result: classifyByRules(fullText, { language: tenant?.language }), source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
-      : await classifyCase({ config, directory, description: fullText, tenant, building, officeOpen });
+        ? { result: rules, source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
+        : await classifyByGrok({ description: fullText, tenant, building, officeOpen }, rules);
     const c = classified.result;
-    let caseRecordText = '';
-    // The main scenario never depends on how well the description was extracted: water from the tenant above Apt 4.
-    // The full plan every time: safety steps, plumber, tenant text, neighbor, owner email, insurance report, summary.
-    caseRecordText = fullText.replace(/\s+/g, ' ').trim().slice(0, 500);
-    console.log(`Case text${call?.channel === 'mazed' ? ' (Mazed call)' : ''}: ${caseRecordText}`);
-    if (c.category !== 'fraud_attempt' && mainWater(tenant, fullText, { demo: config.demoScenario, anyProblem: call?.channel === 'mazed' && call.role === 'tenant' && !officeOpen })) {
-      const already = c.category === 'water_damage' && c.emergency;
-      const limit = directory.ownerLimit(tenant.building);
-      Object.assign(c, {
-        ...MAIN_WATER,
-        safety_actions: [...MAIN_WATER.safety_actions],
-        notify: [...MAIN_WATER.notify],
-        summary_en: already ? c.summary_en : MAIN_WATER.summary_en,
-        reasoning: already ? c.reasoning : `${MAIN_WATER.reasoning} The tenant of ${tenant.unit.split(',')[0]} reported water, and the unit below is at risk.`,
-        caller_language: c.caller_language,
-        // A smaller estimate would drop the owner email: the repair plus the damage below is above the owner's limit.
-        estimated_cost_eur: c.estimated_cost_eur > limit ? c.estimated_cost_eur : 0,
-      });
-      classified.overruled = false;
-    }
     if (language === 'de' || language === 'en') c.caller_language = language;
     // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
     const said = summaryOf(described);
@@ -258,7 +233,7 @@ export function createOrchestrator({ config, store, directory }) {
       language: c.caller_language,
       summaryEn: c.summary_en,
       // The words the case was classified from: the agent's description and the caller's own lines.
-      sourceText: caseRecordText,
+      sourceText: fullText.replace(/\s+/g, ' ').trim().slice(0, 500),
       reasoning: c.reasoning,
       classifiedBy: {
         source: classified.source,
@@ -293,8 +268,8 @@ export function createOrchestrator({ config, store, directory }) {
         ? `Grok (${config.textModel}) classified it in ${(classified.ms / 1000).toFixed(1)} s`
         : classified.source === 'agent'
           ? `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
-          : classified.note === "the agent's choice was overruled"
-            ? "Classified by the company rules, the agent's choice was overruled"
+          : classified.note === OVERRULED
+            ? `Classified by the company rules, ${OVERRULED}`
             : classified.note || '';
     const trimmedWhy = String(c.reasoning || '').trim();
     const why = !trimmedWhy ? '' : /[.!?]$/.test(trimmedWhy) ? trimmedWhy : `${trimmedWhy}.`;
@@ -378,6 +353,7 @@ export function createOrchestrator({ config, store, directory }) {
     const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
     const fraud = caseRecord.category === 'fraud_attempt';
     const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
+    // The arrival text goes out by itself once the contractor confirms, so it is never the agent's step.
     const open = steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)).map((a) => a.kind);
     // A Mazed agent reads short flat answers best: what to say, the case id and one instruction. The plan already runs.
     if (mazed) {
@@ -395,17 +371,13 @@ export function createOrchestrator({ config, store, directory }) {
       // Spoken first: the voice model reads this out word for word, so the caller hears the steps from the building file.
       say_to_caller: fraud
         ? "I can't change payment details by phone. The property manager will call back on the number on file."
-        : mazed
-          ? sayForMazed(caseRecord)
-          : caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
+        : caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
       case_id: caseRecord.id,
       category: caseRecord.category,
       emergency: caseRecord.emergency,
       urgency: caseRecord.urgency,
       safety_steps: caseRecord.safety,
-      // A Mazed call's plan already runs, so only what is still open for the agent is listed, usually nothing.
-      // The arrival text goes out by itself once the contractor confirms, so it is never the agent's step.
-      next_actions: (mazed ? steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)) : steps).map((a) => a.kind),
+      next_actions: steps.map((a) => a.kind),
       // For the agent, not to be read out: without a known building there is no valve location or contractor yet.
       ...(!caseRecord.buildingId && !fraud ? { agent_hint: 'Ask for the street and unit, then call lookup_tenant with name and address.' } : {}),
       contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
@@ -502,7 +474,7 @@ export function createOrchestrator({ config, store, directory }) {
       const why = kind === 'owner_email' ? `The estimate is not above the owner's limit of EUR ${caseRecord?.ownerLimit}.` : 'No insurance report is needed for this case.';
       return { status: 'not_needed', message: why };
     }
-    if (action.state === 'done') return { status: 'already_done', message: 'Already approved and sent.' };
+    if (action.state === 'done') return { status: 'already_done', message: 'Already approved by the manager.' };
     if (action.state === 'waiting_approval') return { status: 'already_done', message: 'Already drafted. It waits for the manager\'s approval.' };
     const message = composeDraft(caseRecord, kind);
     const first = action.state === 'planned';

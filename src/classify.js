@@ -35,7 +35,7 @@ function systemPrompt({ company, building, contractors, officeOpen }) {
   ].join('\n');
 }
 
-// Grok decides category, urgency and whom to notify. The company rules enforce the hard limits afterwards.
+// Grok decides category, urgency and whom to notify, inside the fixed lists. The orchestrator keeps the company rules on top.
 // Without a key (mock mode, or Grok carried by Mazed), the building rules decide.
 export async function classifyCase({ config, directory, description, tenant, building, officeOpen, timeoutMs = config.classifyTimeoutMs }) {
   const fallback = classifyByRules(description, { language: tenant?.language });

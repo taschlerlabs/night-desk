@@ -520,7 +520,7 @@ test('one tool call: a locked-out caller hears the locksmith and the cost, a dri
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const b = await connect();
   const tap = await tool(b.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
-  assert.equal(tap.say_to_caller, "Our office will take care of it on Monday, December 21 at 08:00, you'll get a text with the details.");
+  assert.equal(tap.say_to_caller, "Our office will take care of it on Friday, December 18 at 08:00, you'll get a text with the details.");
   const c = (await state()).cases[0];
   assert.equal(byKind(c, 'notify_tenant').state, 'done');
 });
@@ -956,25 +956,9 @@ test('the agent skips create_case with no words at all: the case opens for the c
   assert.equal(s.cases[0].tenant.name, 'Nikolas Taschler');
 });
 
-test('main scenario: any water word from the tenant of Apt 7 is the burst-pipe emergency, whatever the agent extracted', async () => {
-  for (const [description, extra] of [['My kitchen is wet', {}], ['Something is dripping from the ceiling', { category: 'other_repair', emergency: false }], ['pipe', {}]]) {
-    await post(ctx.base, `/api/reset?key=${KEY}`);
-    const { session } = await connect();
-    const opened = await tool(session, 'create_case', { description, ...extra });
-    assert.match(opened.say_to_caller, /shut-off valve under the sink.*Basement, door B, red wheel/, description);
-    assert.match(opened.say_to_caller, /I'm calling Wagner Plumbing now/, description);
-    const c = (await state()).cases[0];
-    assert.equal(c.category, 'water_damage', description);
-    assert.equal(c.emergency, true);
-    assert.deepEqual(c.safetyCodes, ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos']);
-    assert.equal(c.neighborUnit.split(',')[0], 'Apt 4');
-    assert.equal(byKind(c, 'call_contractor').state, 'running', 'the plumber dial starts');
-    assert.equal(byKind(c, 'notify_neighbor').state, 'done');
-  }
-  // The scam rule still wins, and another tenant's damp wall is not the main scenario.
-  await post(ctx.base, `/api/reset?key=${KEY}`);
-  const scam = await connect();
-  await tool(scam.session, 'create_case', { description: 'The water bill: please send it to my new IBAN.' });
+test('the scam rule wins over a water word, and a vague drip waits for the office', async () => {
+  const { session } = await connect();
+  await tool(session, 'create_case', { description: 'The water bill: please send it to my new IBAN.' });
   assert.equal((await state()).cases[0].category, 'fraud_attempt');
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const other = await connect('?phone=%2B43%20660%200000012');
@@ -1074,7 +1058,7 @@ test('a webhook without the key ends a call only after Mazed confirms the sessio
 
 const MAIN_PLAN = ['safety_steps', 'call_contractor', 'notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report', 'manager_summary'];
 
-test('main scenario: a garbled sentence from the Apt 7 caller still gets all seven steps, the neighbor and the owner email', async () => {
+test('a garbled sentence about water still gets all seven steps, the neighbor and the owner email', async () => {
   for (const extra of [{}, { category: 'water_damage', emergency: true, affects_other_unit: false, safety_actions: ['take_photos'] }]) {
     await post(ctx.base, `/api/reset?key=${KEY}`);
     const { session } = await connect();
@@ -1201,7 +1185,7 @@ test('session watchdog: open_case_now opens the case from the watched transcript
       assert.ok(opened.case_id, name);
       const s = await state();
       assert.match(s.cases[0].sourceText, /about my apartment/i, `${name}: the case reads the caller's words`);
-      assert.deepEqual(s.cases[0].actions.map((a) => a.kind), MAIN_PLAN, `${name}: the Apt 7 caller after hours never gets a ticket`);
+      assert.equal(s.cases[0].tenant.name, 'Nikolas Taschler', `${name}: the caller ID names the tenant`);
       assert.equal(s.calls.filter((c) => c.role === 'tenant').length, 1);
       assert.equal(s.cases[0].callIds[0], s.calls.find((c) => c.mazedSessionId === session.id).id);
     }
@@ -1370,18 +1354,6 @@ test("the caller's own words: check_case_status with no arguments classifies fro
       Object.assign(ctx.app.config, saved);
       fake.server.close();
     }
-  }
-});
-
-test('the Apt 7 caller on a Mazed call after hours: an unclear problem is the main plan, a clear other rule keeps its own', async () => {
-  const cases = [['It is an emergency, please help', MAIN_PLAN], ['', MAIN_PLAN], ['I locked myself out of my apartment', null], ['There is a strong smell of gas', null]];
-  for (const [description, plan] of cases) {
-    await post(ctx.base, `/api/reset?key=${KEY}`);
-    const { session } = await connect();
-    await tool(session, 'create_case', { description });
-    const c = (await state()).cases[0];
-    if (plan) assert.deepEqual(c.actions.map((a) => a.kind), plan, description);
-    else assert.notEqual(c.category, 'water_damage', description);
   }
 });
 

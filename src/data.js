@@ -17,7 +17,7 @@ const plain = (text) =>
     .replace(/strasse/g, 'str')
     .replace(/[^a-z0-9 ]/g, ' ');
 
-// Loads demo-data.json and puts the team's phones in place of the placeholders.
+// Loads demo-data.json and puts the two phones from the environment in place of the placeholders.
 export function loadDemoData(config) {
   const raw = fs
     .readFileSync(config.dataPath, 'utf8')

@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 
 const num = (value, fallback) => (value === undefined || value === '' ? fallback : Number(value));
 // A blank or unreadable dial limit keeps the default. It must not turn the cap off.
@@ -23,8 +25,8 @@ export function loadConfig(overrides = {}, env = process.env) {
   const mock = mockFlag === '1' ? true : mockFlag === '0' ? false : !apiKey;
 
   return {
-    // How the voice legs run: mazed (no xAI key, Mazed carries the calls), xai (live with a key), scripted (forced replay).
-    runMode: !mock ? 'xai' : apiKey ? 'scripted' : 'mazed',
+    // How the calls run: xai (live with a key), mazed (no xAI key, Mazed carries the calls), scripted (NIGHTDESK_MOCK=1).
+    runMode: !mock ? 'xai' : mockFlag === '1' ? 'scripted' : 'mazed',
     port: num(env.PORT, 3000),
     host: env.HOST || '127.0.0.1',
     mock,
@@ -40,7 +42,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     // wait: Grok decides before the agent goes on. background: the building rules answer at once, Grok reviews.
     classifyMode: env.NIGHTDESK_CLASSIFY === 'background' ? 'background' : 'wait',
     inputTranscriptionModel: env.XAI_INPUT_TRANSCRIPTION || '',
-    clock: env.NIGHTDESK_CLOCK ?? '2026-12-18T18:40:00+01:00',
+    // The story's time: 02:40 in the night to Friday, the office opens at 08:00. Empty means real time.
+    clock: env.NIGHTDESK_CLOCK ?? '2026-12-18T02:40:00+01:00',
     mockSpeed: num(env.NIGHTDESK_MOCK_SPEED, 1),
     // The plumber leg is answered on the phone page, or by the scripted plumber after this delay.
     autoAnswerMs: num(env.NIGHTDESK_AUTO_ANSWER_MS, mock ? 4000 : 0),
@@ -51,8 +54,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
     // The voice model of the Mazed agent that phones the plumber, as the board names it.
     plumberModel: env.NIGHTDESK_PLUMBER_MODEL || 'Grok Voice 3.0',
-    // The Mazed room the tenant's video call runs in, as the board names it.
-    mazedRoom: env.NIGHTDESK_MAZED_ROOM || 'night-desk-vision',
+    // The Mazed room the tenant's video call runs in. With a room set, the waiting board links to it.
+    mazedRoom: env.NIGHTDESK_MAZED_ROOM || '',
     // The reasoning model behind the Mazed agent, which classifies the case on the call.
     reasoningModel: env.NIGHTDESK_REASONING_MODEL || 'Grok 4.5',
     // A Mazed call with no tool call and no event for this long is ended, as if the caller hung up. Never before a case is open.
@@ -73,10 +76,9 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
     mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
     // The Mazed agent that takes the tenant's video call: a webhook without our key is checked against it.
-    mazedTenantAgent: env.MAZED_TENANT_AGENT || 'prj_aynapinikls2',
-    // With MAZED_AUTH_KEY set, the tenant agent's active sessions and their transcripts are read this often.
+    mazedTenantAgent: env.MAZED_TENANT_AGENT || '',
+    // With MAZED_AUTH_KEY and the tenant agent set, the tenant agent's active sessions and their transcripts are read this often.
     mazedSessionPollMs: num(env.NIGHTDESK_MAZED_SESSION_POLL_MS, 2000),
-    mazedFromNumber: env.MAZED_FROM_NUMBER || '',
     // Real calls are rationed: at most one dial per gap and this many per server lifetime.
     mazedDialMinGapMs: dialNum(env.NIGHTDESK_DIAL_MIN_GAP_MS, 180000),
     mazedDialMax: dialNum(env.NIGHTDESK_DIAL_MAX, 6),
@@ -95,8 +97,6 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
     mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
     mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),
-    // The recorded demo's main tenant always gets the burst-pipe plan for an unclear or water problem. Off by default.
-    demoScenario: ['1', 'true', 'on'].includes(String(env.NIGHTDESK_DEMO_SCENARIO || '').toLowerCase()),
     // Live board viewers at once (server-sent event streams). More get 503.
     maxStreamClients: streamCap(env.NIGHTDESK_MAX_STREAMS, 200),
     // One console line per MCP request: time, path, method or tool, status and server time. 0 turns it off.

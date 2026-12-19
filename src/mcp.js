@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
-import { shortName } from './rules.js';
+import { VERSION } from './config.js';
+import { isSessionId, mazedGet } from './mazed-api.js';
 import { demoNow } from './rules.js';
+import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
 
 // MCP server over streamable HTTP (spec 2025-06-18), so a voice platform such as Mazed can use the tenant tools
 // as a custom MCP integration. JSON responses only, no server-sent stream.
@@ -108,8 +109,6 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     return call;
   }
 
-  // The tenant call behind an MCP session. A new session while another Mazed call was busy a moment ago takes that
-  // call over, so a reconnect in the middle of a call keeps its case.
   // The contractor call behind a plumber session: the one ringing now, or the one a case still has planned.
   function contractorCallFor(sessionId) {
     const entry = sessions.get(sessionId) || { callId: null };
@@ -184,6 +183,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     return idle;
   }
 
+  // The tenant call behind an MCP session. A new session while another Mazed call was busy a moment ago takes that
+  // call over, so a reconnect in the middle of a call keeps its case.
   function callFor(sessionId, phone, firstTool) {
     const entry = sessions.get(sessionId) || { callId: null };
     sessions.set(sessionId, entry);
@@ -306,35 +307,26 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   // Read-only GETs, 3 s timeout each, never logs the key. Any failure leaves the call as it was.
   async function callerWords(call) {
     if (!config.mazedAuthKey || call.role !== 'tenant' || call.channel !== 'mazed') return;
-    const api = String(config.mazedApiUrl || '').replace(/\/+$/, '');
-    const get = async (pathname) => {
-      const res = await fetch(`${api}${pathname}`, { headers: { Authorization: `Bearer ${config.mazedAuthKey}` }, redirect: 'error', signal: AbortSignal.timeout(3000) });
-      return res.ok ? res.json().catch(() => null) : null;
-    };
-    try {
-      let id = call.mazedSessionId;
-      if (!id && config.mazedTenantAgent) {
-        const list = await get(`/sessions?agent_id=${encodeURIComponent(config.mazedTenantAgent)}&status=active`);
-        const newest = (Array.isArray(list?.data) ? list.data : []).find((s) => typeof s?.id === 'string' && /^[\w-]{1,64}$/.test(s.id));
-        // Newest first. A session another call already has is not this call's.
-        if (newest && !store.state.calls.some((c) => c !== call && c.mazedSessionId === newest.id)) {
-          id = newest.id;
-          call.mazedSessionId = id;
-        }
+    let id = call.mazedSessionId;
+    if (!id && config.mazedTenantAgent) {
+      const list = await mazedGet(config, `/sessions?agent_id=${encodeURIComponent(config.mazedTenantAgent)}&status=active`, 3000);
+      const newest = (Array.isArray(list?.data) ? list.data : []).find((s) => isSessionId(s?.id));
+      // Newest first. A session another call already has is not this call's.
+      if (newest && !store.state.calls.some((c) => c !== call && c.mazedSessionId === newest.id)) {
+        id = newest.id;
+        call.mazedSessionId = id;
       }
-      if (!id) return;
-      const session = await get(`/sessions/${encodeURIComponent(id)}`);
-      let added = false;
-      for (const turn of Array.isArray(session?.transcript) ? session.transcript : []) {
-        const text = turn?.role === 'end_user' && typeof turn.text === 'string' ? turn.text.trim() : '';
-        if (!text || call.transcript.some((l) => l.role === 'caller' && l.text === text)) continue;
-        call.transcript.push({ role: 'caller', text, at: demoNow().toISOString(), source: 'mazed' });
-        added = true;
-      }
-      if (added) store.changed();
-    } catch {
-      // No words from Mazed: the case opens from what the agent gave.
     }
+    if (!id) return;
+    const session = await mazedGet(config, `/sessions/${encodeURIComponent(id)}`, 3000);
+    let added = false;
+    for (const turn of Array.isArray(session?.transcript) ? session.transcript : []) {
+      const text = turn?.role === 'end_user' && typeof turn.text === 'string' ? turn.text.trim() : '';
+      if (!text || call.transcript.some((l) => l.role === 'caller' && l.text === text)) continue;
+      call.transcript.push({ role: 'caller', text, at: demoNow().toISOString(), source: 'mazed' });
+      added = true;
+    }
+    if (added) store.changed();
   }
 
   // Tools that never open a case: create_case does it itself, end_call ends the call, and lookup_tenant comes before
@@ -408,7 +400,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
         return {
           protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: plumber ? 'night-desk-plumber' : 'night-desk', title: plumber ? 'Night Desk, plumber call' : 'Night Desk', version: '0.1.0' },
+          serverInfo: { name: plumber ? 'night-desk-plumber' : 'night-desk', title: plumber ? 'Night Desk, plumber call' : 'Night Desk', version: VERSION },
           instructions: plumber ? PLUMBER_INSTRUCTIONS : INSTRUCTIONS,
         };
       case 'ping':

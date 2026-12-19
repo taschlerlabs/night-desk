@@ -25,8 +25,8 @@ export const clockTime = (date) => {
 };
 
 // Demo clock. With config.clock set, the app's time starts there at server start and at every reset, then ticks.
-// The board, the timeline, the drafts, the agent and the office-hours rule all show the story's evening instead
-// of the real time on stage. Durations still use Date.now().
+// The board, the timeline, the drafts, the agent and the office-hours rule all show the story's night instead
+// of the real time. Durations still use Date.now().
 let clockOffset = 0;
 let clockStarted = false;
 export function startDemoClock(config) {

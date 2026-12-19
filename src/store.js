@@ -5,7 +5,7 @@ import { maskPhones } from './privacy.js';
 
 const empty = () => ({ counters: {}, cases: [], calls: [], timeline: [] });
 
-// In-memory state with a debounced JSON snapshot, so a restart in the middle of the demo keeps the board.
+// In-memory state with a debounced JSON snapshot, so a restart keeps the board.
 // meta: fixed facts every reader of the state gets, such as the model names. They survive snapshots and resets.
 export function createStore({ snapshotPath, meta = {} }) {
   let state = { ...empty(), ...meta };
