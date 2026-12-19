@@ -6,8 +6,7 @@
 
 **[Watch the video](https://nightdesk.taschler.net/video)** · **[Try the demo](https://nightdesk.taschler.net/demo)** · **[Website](https://nightdesk.taschler.net)**
 
-Built by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026.
-<!-- WIN: wording from Nikolas -->
+Presented by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026, where it won the prize for the best voice or video agent.
 
 ## What makes it different
 
@@ -61,15 +60,16 @@ Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays t
 
 ## Tests
 
-`npm test` runs 133 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
+`npm test` runs 135 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 
 - [How it works](docs/how-it-works.md): the call step by step, who decides what, and the code
 - [Connecting Mazed](docs/mazed-connection.md): setup of both voice agents
-- [The hackathon day](docs/hackathon/README.md): plan, board and log of 18 December 2026
 
 ## Team
+
+At Taschler Labs, we develop AI agents that run whole businesses.
 
 - **Nikolas Taschler** built Night Desk.
 - **Matthias Stadlinger** was responsible for the demo, networking, tests and team morale.

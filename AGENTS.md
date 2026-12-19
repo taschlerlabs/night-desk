@@ -1,6 +1,6 @@
 # Night Desk: instructions for coding agents
 
-Night Desk is an after-hours emergency agent for property managers. It was built at the Grok Build Hackathon Vienna on 18 December 2026 and is finished: there is no open work list. Change it only to fix a defect or to keep it running. The rules and plans of the day are in `docs/hackathon/` for the record and no longer apply.
+Night Desk is an after-hours emergency agent for property managers. It was presented at the Grok Build Hackathon Vienna on 18 December 2026 and is finished. There is no open work list. Change it only to fix a defect or to keep it running.
 
 ## Read first
 
