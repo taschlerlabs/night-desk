@@ -42,7 +42,7 @@ const SEEN_TOOL = {
 const MCP_DESCRIPTIONS = {
   create_case: "Call this right away, after the caller's first sentence about the problem, without asking questions first. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Read say_to_caller to the caller.",
   lookup_tenant: 'Only if create_case says the caller is unknown: find the caller by name and address.',
-  call_contractor: 'Only if next_actions lists it: phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.',
+  call_contractor: 'Only if next_step names it: phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.',
 };
 
 export function mcpTools() {
@@ -59,7 +59,7 @@ export function mcpTools() {
   ];
 }
 
-const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call create_case once you know what happened: it identifies the caller and starts every step. Read say_to_caller, then only the steps still in next_actions. Use check_case_status when the caller asks when help arrives, end_call after the goodbye. Read safety steps, prices and arrival times only from tool results. If a tool result includes news_for_caller, say that to the caller right away.';
+const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call create_case once you know what happened: it identifies the caller and starts every step. Read say_to_caller, then follow next_step. Use check_case_status when the caller asks when help arrives, end_call after the goodbye. Read safety steps, prices and arrival times only from tool results. If a tool result includes news_for_caller, say that to the caller right away.';
 
 // The plumber's side, for a Mazed agent that phones the contractor: read the brief, write back the arrival time.
 const BRIEF_TOOL = {

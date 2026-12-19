@@ -1,5 +1,7 @@
 # Night Desk: build playbook for 18 Dec 2026, 12:00 to 18:00
 
+> A paper of the hackathon day, kept as it was. Private paths and one side remark are cut, nothing else is changed. How Night Desk works now: [README](../../README.md).
+
 Written 18 Dec 2026 from the primary docs, before the build. Sources at the end.
 
 **What was built (status 18 Dec, 13:30).** Mazed carries both calls. The tenant talks to a Mazed agent on Percept 1 in a Mazed video room, and the agent sees the caller's camera. Grok 4.5 is the reasoning model on Mazed and picks the tools. A second Mazed agent on Grok Voice 3.0 places a real phone call to the plumber. Both agents reach our backend as custom MCP servers (`/mcp`, `/mcp/plumber`). The xAI relay with browser phone pages from sections 2, 3 and 5 is built as the second path, for a setup with an xAI key. The current setup is in `README.md` and `docs/mazed-connection.md`. The sections below are the plan as written, with names and facts updated.
@@ -75,7 +77,7 @@ Why a server relay and not the browser talking to xAI directly: the API key neve
 | 4 | **Text-driven call**: "Simulate call" button sends the tenant's lines as text into the same voice session, Grok still answers out loud | Microphone or room noise fails |
 | 5 | **Backup video** recorded at 16:30 | Network or API is down at judging |
 
-Not used: Twilio (trial blocks Media Streams, a real number costs money), the xAI US number (an Austrian phone calling a US number costs money on the phone tariff, and outbound has no API), Vapi or Retell (Mazed's competitors at Mazed's event).
+Not used: Twilio (trial blocks Media Streams, a real number costs money), the xAI US number (an Austrian phone calling a US number costs money on the phone tariff, and outbound has no API).
 
 **Fork A, Mazed or not. Decided: Mazed.** The Mazed agent reaches our tools as a custom MCP server instead of API call actions, takes the tenant call in a Mazed video room and places the plumber call from a Mazed number.
 
@@ -89,7 +91,7 @@ Not used: Twilio (trial blocks Media Streams, a real number costs money), the xA
 
 ## 4. Environment variables
 
-`.env` in the repository root, listed in `.gitignore`, values from 1Password, never in the code.
+`.env` in the repository root, listed in `.gitignore`, never in the code.
 
 | Variable | Value | Notes |
 |---|---|---|
@@ -106,7 +108,6 @@ Not used: Twilio (trial blocks Media Streams, a real number costs money), the xA
 | `LIVE_PLUMBER_PHONE` | the phone that takes the plumber call | Replaces the placeholder of the same name in demo-data |
 | `NIGHTDESK_KEY` | a random string | Shared secret for the public tunnel: every page and API call needs `?key=<value>`, so strangers with the URL can't call the tools |
 
-Names follow `../reference-build/.env.example`, written the same night by a parallel helper, so the two never drift.
 
 Mazed needs `NIGHTDESK_KEY` in its MCP URLs, and the plumber call through Mazed needs `NIGHTDESK_PLUMBER=mazed` and `MAZED_AUTH_KEY`. Details in `docs/mazed-connection.md`.
 
@@ -296,7 +297,7 @@ Speak English. If a caller uses another language, answer in that language.
 
 Before P1, in a terminal at 12:00:
 ```bash
-PREP=~/Projects/general/topics/2026-12-09-funding-strategy/grok-hackathon/prep
+PREP=<folder with the prepared notes>
 mkdir ~/Projects/night-desk && cd ~/Projects/night-desk && git init
 cp $PREP/AGENTS.md $PREP/demo-data.json . && cp $PREP/playbook.md PLAYBOOK.md
 grok mcp add --transport http xai-docs https://docs.grok.com/api/mcp
@@ -368,9 +369,9 @@ Scam call: the backup scenario "someone claims to be the plumber and asks for ne
 
 **10:00 to 12:00**
 - [ ] `grok -p "say ok"` answers on both laptops
-- [ ] API key in 1Password and `.env`, one `curl …/v1/models` returns 200
+- [ ] API key in `.env`, one `curl …/v1/models` returns 200
 - [ ] Voice playground in console.x.ai: pick the voice, try the opening line
-- [ ] Questions to the hosts asked (`status-2026-12-18.md`), answers noted in this folder
+- [ ] Questions to the hosts asked, answers noted
 - [ ] Mazed checks of Fork A done, decision by 11:30
 - [ ] Hotspot on, `caffeinate` running, both phones charged, chargers in
 

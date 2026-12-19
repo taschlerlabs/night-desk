@@ -1,0 +1,84 @@
+# How Night Desk works
+
+The short version is in the [README](../README.md). This page has the details: what happens on a call, who decides what, and how the server protects itself.
+
+![The board once the plumber has named a time: the arrival at 03:20 is in the case and in the tenant's text, and two drafts wait for approval](img/dashboard-arrival.png)
+
+## Two ways to carry the voice
+
+| | Mazed (the main path) | xAI directly |
+|---|---|---|
+| Tenant's call | A video call in a Mazed room. Percept 1 sees the camera and speaks, Grok 4.5 reasons | Our browser page `/phone`, relayed to the Grok Voice realtime API |
+| Plumber's call | A real phone call by a second Mazed agent on Grok Voice 3.0 | Our browser page `/plumber`, same relay |
+| Tools | Over MCP, `/mcp` and `/mcp/plumber` | As function calls in the voice session |
+| Who classifies the case | The company rules, with the agent's own view checked against them | A Grok text model with a strict JSON schema, checked against the company rules |
+| What you need | A Mazed account, see [mazed-connection.md](mazed-connection.md) | `XAI_API_KEY` |
+
+Without any key, scripted calls run through the same server, the same rules and the same board.
+
+## What happens on a call
+
+A voice agent on Mazed took about 20 seconds for every tool it used when we measured it on the day. A caller standing in water can't wait for seven of them, so the server does the work:
+
+1. The server watches the live Mazed session and reads its transcript. As soon as the caller has said what happened, it opens the case. The agent can also open it with `open_case_now` or `create_case`.
+2. The company rules classify the case, and the whole plan starts at once: plumber call, warning for the neighbor below, drafts for the owner and the insurer.
+3. The agent gets back one short text to read out, with the safety steps from the building file and what is already under way.
+4. When the agent says what it sees on camera, that sentence goes on the board as "Seen on camera".
+5. The plumber names a time. The server reads it from the live transcript of that call, and the agent's `confirm_arrival` is the second way in. The time goes into the case, the tenant's text and both drafts.
+6. News reaches the tenant on the call too: the next tool result carries `news_for_caller`, which the agent says right away.
+
+If a planned step is still open 30 seconds after the case opened, or when the call ends, the server runs it. Every step is logged with its time and its reason.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `open_case_now` | Opens the case from what the caller has said so far. It takes no arguments |
+| `create_case` | Identifies the caller, classifies the case, opens it and starts the plan. Returns what to say to the caller |
+| `lookup_tenant` | Finds the caller by name and address when the caller ID is unknown |
+| `log_observation` | Puts what the agent sees on camera on the board |
+| `call_contractor` | Phones the right trade, only if the plan still lists it |
+| `notify_tenant` | Texts the caller the arrival time, a cost warning or the date of the ticket |
+| `notify_neighbor` | Warns the tenant below |
+| `draft_owner_email`, `draft_insurance_report` | Prepare the two drafts and hold them for approval |
+| `check_case_status` | Answers "when does help arrive?" from the case, never from the agent's memory |
+| `end_call` | Ends the call after the goodbye and runs the steps that are still open |
+
+The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `report_unavailable` and `end_call`.
+
+## Who decides what
+
+**The company rules come first.** Where a rule matches what the caller said, its classification stands, whatever the agent or Grok says. A disagreement puts a "Manager review" badge on the case, and the timeline says "Rules overruled the agent". Where no rule matches, the model decides inside fixed lists of categories, trades and safety steps.
+
+- **Emergencies** outside office hours (Monday to Friday, 08:00 to 16:00) are water damage, gas, fire, a person stuck in the elevator, heating below 15 °C, a break-in and a lockout. They are handled at once. Everything else becomes a ticket for the next working day, and the tenant hears the date.
+- **Danger to people** (gas, fire, the elevator, a break-in) alerts the manager right away, not only in the morning summary.
+- **Safety steps** come from a fixed list, and the valve location comes from the building file. If the building is unknown, that step is left out instead of guessed.
+- **Costs** above the owner's limit go to the owner as a draft, never as a decision.
+- **Fraud**: a caller who asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
+
+## How the server protects itself
+
+- **Anyone may watch, only some may act.** With `NIGHTDESK_KEY` set, the board stays public and read-only. Every call, approval and reset needs the key, except on the machine that runs the server. A page from another website can't use that exception.
+- **Phone numbers are masked** for everybody without the key, on the board, in the event stream and in the API.
+- **Real calls are rationed.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice.
+- **A webhook without the key is only a hint.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
+- **Nothing is really sent.** Texts and emails appear on the board. An approved draft is marked as approved.
+
+## The code
+
+| File | Job |
+|---|---|
+| `src/server.js`, `src/app.js` | Start, routes, access rules, static files |
+| `src/orchestrator.js` | Cases, plan, tools, approvals |
+| `src/rules.js` | Office hours, emergencies, safety steps, plan, cost estimate, the demo clock |
+| `src/classify.js`, `src/xai.js` | Grok classification with a JSON schema |
+| `src/messages.js` | Every text, email and report |
+| `src/mcp.js`, `src/tool-defs.js` | The MCP servers for both agents |
+| `src/mazed-watch.js`, `src/mazed-dialer.js`, `src/mazed-webhook.js`, `src/mazed-api.js` | Live sessions, the plumber call and the end of a call on Mazed |
+| `src/calls.js`, `src/realtime/session.js`, `src/prompts.js` | The phone pages and the relay to the Grok Voice API |
+| `src/store.js`, `src/privacy.js` | State in memory with a JSON snapshot, the event stream, masked numbers |
+| `src/mock/` | Scripted calls and a local stand-in for the voice API |
+| `public/` | The board, the title slide and the phone pages, plain HTML, CSS and JavaScript |
+| `demo-data.json` | The invented company, buildings, tenants and contractors |
+
+There is no build step and no database. The only dependency is `ws`.

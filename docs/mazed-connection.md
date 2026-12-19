@@ -1,8 +1,10 @@
 # Connecting Mazed to Night Desk
 
+How to put real voice agents in front of Night Desk. You need a Mazed account with two agents, one for the tenant's video call and one that phones the plumber.
+
 Mazed carries the tenant's call (Percept 1, which sees the caller's camera and speaks, in the Mazed Video room `night-desk`) and the plumber's call (Grok Voice 3.0). Grok 4.5 is the reasoning model on Mazed: it picks the tools and fills their arguments. Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
 
-`<PUBLIC_URL>` is the app's public HTTPS address (tunnel or Funnel), `<KEY>` the value of `NIGHTDESK_KEY` in `.env`. Both change only when the lead says so. After every change of the address, update the two URLs in Mazed.
+`<PUBLIC_URL>` is the server's public HTTPS address, for example through a tunnel to port 3000. `<KEY>` is the value of `NIGHTDESK_KEY` in `.env`. Set the key before the server is public, and update the URLs in Mazed whenever the address changes.
 
 ## 1. MCP server (the agent's tools)
 
@@ -17,12 +19,15 @@ Mazed › Integrations › Add custom MCP:
 
 Protocol versions accepted: `2025-06-18` (default), `2025-03-26`, `2024-11-05`. Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. `GET /mcp` answers 405 (no server stream), `DELETE /mcp` ends the MCP session.
 
-Tools (`tools/list` returns them in this order. A Mazed call that has no tool call for 180 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, a call without a case only after 10 minutes (`NIGHTDESK_MAZED_EMPTY_IDLE_END_MS`), and never while its plumber call is still open. It resumes with its case if the agent uses a tool again. Mazed may open a new MCP session for a later tool call: a new session with the caller ID of a live call takes that call over, however long ago its last tool use was, and resumes a call ended for silence within 10 minutes. Without a caller ID only a call busy in the last 90 s is taken over. A video room gives every caller the same caller ID, so a new session that starts with `create_case` while that call already has a case and was quiet for over 60 s (`NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS`) is a new caller: the old call ends like a hang-up and a new call opens its own case):
+**How calls and sessions fit together.** A Mazed call that has no tool call for 180 s (`NIGHTDESK_MAZED_IDLE_END_MS`) is ended as if hung up, a call without a case only after 10 minutes (`NIGHTDESK_MAZED_EMPTY_IDLE_END_MS`), and never while its plumber call is still open. It resumes with its case if the agent uses a tool again. Mazed may open a new MCP session for a later tool call: a new session with the caller ID of a live call takes that call over, however long ago its last tool use was, and resumes a call ended for silence within 10 minutes. Without a caller ID only a call busy in the last 90 s is taken over. A video room gives every caller the same caller ID, so a new session that starts with `create_case` while that call already has a case and was quiet for over 60 s (`NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS`) is a new caller: the old call ends like a hang-up and a new call opens its own case.
+
+Tools, in the order `tools/list` returns them:
 
 | Tool | Arguments | What it does |
 |---|---|---|
+| `open_case_now` | none | Opens the case from what the caller has said so far, read from the live session, and returns the same answer as `create_case` |
 | `lookup_tenant` | optional `phone`, `name`, `address` | Only needed when create_case reports an unknown caller. With no arguments it uses the caller ID (`?phone=` or `LIVE_TENANT_PHONE`) |
-| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`), optional the agent's own classification: `category`, `emergency`, `urgency`, `safety_actions`, `contractor_trade`, `affects_other_unit` (the company rules check it, a disagreement flags the case for review) | Identifies the caller by caller ID (optional `phone`), opens the case and, on a Mazed call, starts every step at once. Returns `say_to_caller` (safety steps plus what is under way), `case_id`, `category`, `emergency`, `safety_steps`, `next_actions` (only what is still open, usually nothing), `cost_warning`, `ticket_due`, `fraud` |
+| `create_case` | `description` (one sentence), `caller_language` (`en`, `de`, `other`), optional the agent's own classification: `category`, `emergency`, `urgency`, `safety_actions`, `contractor_trade`, `affects_other_unit` (the company rules check it, a disagreement flags the case for review) | Identifies the caller by caller ID (optional `phone`), opens the case and, on a Mazed call, starts every step at once. Returns `say_to_caller` (safety steps plus what is under way), `case_id` and `next_step` (usually just "read it out") |
 | `call_contractor` | `trade` (`plumber`, `electrician`, `locksmith`) | Calls the plumber, through Mazed or on our plumber page (section 5). The arrival time comes later |
 | `notify_tenant` | `kind` (`eta`, `ticket`, `cost_warning`) | Texts the caller (shown on the dashboard) |
 | `notify_neighbor` | none | Warns the tenant below by text |
@@ -32,7 +37,7 @@ Tools (`tools/list` returns them in this order. A Mazed call that has no tool ca
 | `log_observation` | `observation` (one sentence) | Puts what the agent sees on the caller's camera on the board as "Seen on camera: …" |
 | `end_call` | none | Hangs up on the board after the goodbye and runs the steps that are still open |
 
-Each MCP session is one tenant call on the dashboard ("Incoming Mazed call", status Live). A session that opens within 90 s of the last tool use takes over that call, so a reconnect keeps the case. After 10 minutes without a tool call the next one starts a new call. Press Reset on the dashboard between rehearsals.
+Each call shows on the dashboard as "Incoming Mazed call". Press Reset there between test calls.
 
 Caller ID: `?phone=+43...` in the MCP URL sets one, an empty `?phone=` means none (the agent then asks for name and address). Default: `LIVE_TENANT_PHONE`.
 
@@ -40,11 +45,11 @@ Caller ID: `?phone=+43...` in the MCP URL sets one, an empty `?phone=` means non
 
 Mazed › Developers › Webhooks › Add endpoint: `<PUBLIC_URL>/api/mazed/webhook/<KEY>`, events `session.completed` and `transfer.requested`. Mazed drops query strings, so the key goes in the path. `?key=` and the `x-nightdesk-key` header still work. A wrong key gets 401.
 
-Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events appear as "Mazed event: <type>". It always answers 200.
+Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events only show in the server console. It always answers 200.
 
 ## 3. Agent
 
-Canvas: start block **Video call started** → **Agent** (Live model Percept 1, reasoning model Grok 4.5, decided 18 Dec. The plumber agent uses Grok Voice 3.0) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`.
+Canvas: start block **Video call started** → **Agent** (live model Percept 1, reasoning model Grok 4.5) with the **MCP server** block `Night Desk` attached as its tool → **End conversation**. Deploy, then link the agent to the Mazed Video room `night-desk`. Put the agent's id into `MAZED_TENANT_AGENT`, so the server can follow its live sessions.
 
 Agent instructions, paste as they are:
 
@@ -63,7 +68,7 @@ Keep the caller safe, open a case and get help on the way, so Eva Lindner, the p
 - Say "One moment, I'm opening your case." Then call create_case with a one-sentence description of what the caller said, and with your own judgment of the case: category, emergency, urgency, safety_actions, contractor_trade and affects_other_unit. The company rules check it.
 - create_case identifies the caller by caller ID and starts every step at once: the plumber call, the neighbor warning, the cost warning or the ticket text, and the drafts for the manager.
 - Read say_to_caller to the caller, word for word. It has the safety steps from the building file and what is already under way.
-- If the caller is unknown, ask for name and address and call lookup_tenant with them. Call a step from next_actions only if it lists one.
+- If the caller is unknown, ask for name and address and call lookup_tenant with them. Then follow next_step.
 ### 3) Wait for help
 - Whenever the caller asks when help arrives, call check_case_status. When it has an arrival time, tell the caller the time.
 ### 4) Close
@@ -98,14 +103,14 @@ curl -s -X POST "<PUBLIC_URL>/mcp?key=<KEY>" -H 'content-type: application/json'
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-The answer lists the eight tools. `npm test` runs the same handshake, the burst pipe over MCP and the webhook against a local server (`test/mazed.test.js`).
+The answer lists the eleven tools. `npm test` runs the same handshake, the burst pipe over MCP and the webhook against a local server (`test/mazed.test.js`).
 
 ## 5. The plumber leg
 
 Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
 
 - **`script` (default):** `call_contractor` rings `/plumber` on phone B. Without an xAI key the plumber side runs on the built-in script (answer on phone B, or the scripted plumber answers after `NIGHTDESK_AUTO_ANSWER_MS`) and names 40 minutes.
-- **`mazed`:** a real Mazed phone call to the plumber. `call_contractor` puts "Calling Wagner Plumbing" on the board and waits up to 3 minutes, with no scripted answer. A second Mazed agent ("Night Desk Plumber", start block "Phone call placed", outbound from +43 1 4340043) uses a second custom MCP integration:
+- **`mazed`:** a real Mazed phone call to the plumber. `call_contractor` puts "Calling Wagner Plumbing" on the board and waits up to 3 minutes, with no scripted answer. A second Mazed agent ("Night Desk Plumber", start block "Phone call placed", with a phone number of your Mazed account) uses a second custom MCP integration:
 
 | Field | Value |
 |---|---|
@@ -114,11 +119,11 @@ Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
 
 Tools: `end_call` after the goodbye, `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
 
-In the current demo setup `get_case_brief` is switched off in Mazed. The plumber agent briefs the plumber from the case details it is given, and the backend reads the arrival time from the live call transcript, with `confirm_arrival` as a backup.
+In the demo, `get_case_brief` was switched off in Mazed, because the plumber should not wait for a tool. The plumber agent then briefs the plumber from the case details it is given, and the backend reads the arrival time from the live call transcript, with `confirm_arrival` as a backup.
 
 Who dials: our backend, through Mazed's REST API. On `call_contractor` it sends `POST {MAZED_API_URL}/calls` (default `https://api.mazed.ai/v1/calls`) with the Bearer key from `MAZED_AUTH_KEY` (Developers › Agent integrations › New connection › Auth key) and exactly the body `{"agent_id": ..., "to": ...}`: the agent from `MAZED_PLUMBER_AGENT` (or `MAZED_PLUMBER_PROJECT` when no agent id is set), and the plumber's number from `LIVE_PLUMBER_PHONE` in E.164. The plumber agent "Night Desk Plumber" then dials from its "Phone call placed" number. Mazed answers 201 with the call's id, which the board keeps on the plumber step and shows as "Mazed is dialing the plumber". `GET {MAZED_API_URL}/calls/{id}` gives the outcome. Our backend asks only once per case, because every POST places a real call. On any error (a 4xx or 5xx, no answer within 10 s, or no connection) the board shows the orange hint "Start the plumber call in Mazed" with the status, which asks the operator to press "Start outbound session" in the Mazed console, and then waits 3 minutes for that call.
 
-The webhook ends a live plumber call before the tenant's, because in the demo the plumber hangs up first. Mazed may send no webhook at all, so after a dial our backend also asks `GET {MAZED_API_URL}/calls/{id}` every 10 s for up to 15 minutes and ends the plumber call on the board when Mazed reports it over ("Mazed reports the plumber call completed"). A plumber call without tool use for 75 s (`NIGHTDESK_MAZED_PLUMBER_IDLE_END_MS`) ends too. `get_case_brief` returns only `say_to_plumber` (two sentences to read out) and `next_step`, and `confirm_arrival` returns the thank-you line and `next_step: Say it, then call end_call.` If the plumber agent hangs up without `confirm_arrival`, the arrival is read from the call's transcript (from the webhook, or from `GET /calls/{id}` once the call is over): the plumber's last statement with 5 to 240 minutes ("40 minutes", "half an hour", "an hour", a bare "45"). The timeline then says "Read from the plumber call transcript". Without a clear number the board keeps "No arrival time".
+The webhook ends a live plumber call before the tenant's, because the plumber usually hangs up first. Mazed may send no webhook at all, so after a dial our backend also asks `GET {MAZED_API_URL}/calls/{id}` every 2 s for up to 15 minutes and ends the plumber call on the board when Mazed reports it over ("Mazed reports the plumber call completed"). A plumber call without tool use for 75 s (`NIGHTDESK_MAZED_PLUMBER_IDLE_END_MS`) ends too. `get_case_brief` returns only `say_to_plumber` (two sentences to read out) and `next_step`, and `confirm_arrival` returns the thank-you line and `next_step: Say it, then call end_call.` If the plumber agent hangs up without `confirm_arrival`, the arrival is read from the call's transcript (from the webhook, or from `GET /calls/{id}` once the call is over): the plumber's last statement with 5 to 240 minutes ("40 minutes", "half an hour", "an hour", a bare "45"). The timeline then says "Read from the plumber call transcript". Without a clear number the board keeps "No arrival time".
 
 Plumber agent instructions:
 

@@ -1,0 +1,34 @@
+# The hackathon day
+
+Night Desk was built at the Grok Build Hackathon Vienna on 18 December 2026. The first commit landed at 12:04, the last one before the deadline at 18:14, and the 106 commits in between show the day step by step. The plan, the agent prompts and the invented demo data were prepared the night before, the code was written on the day.
+
+The papers in this folder are the ones the team worked with. They describe the plan and the state of that afternoon, so some of it was later built differently. For Night Desk as it is now, read the [README](../../README.md) and [How it works](../how-it-works.md).
+
+| Paper | What it was for |
+|---|---|
+| [PLAYBOOK.md](PLAYBOOK.md) | The plan: decision points with a time, API notes, prompts for every step, risks and fallbacks |
+| [AGENTS.md](AGENTS.md) | The rules for the coding agents, and how two laptops shared one repository |
+| [TASKS.md](TASKS.md) | The shared board: who took which step, and the commit that finished it |
+| [STATE.md](STATE.md) | The log: every decision with its time and reason |
+
+## How the day went
+
+| Time | What worked |
+|---|---|
+| 12:14 | Server, live event stream and the first dashboard |
+| 12:20 | Case logic: caller lookup, company rules, plan, texts and drafts |
+| 12:23 | The MCP endpoint for Mazed |
+| 13:44 | The plumber call through Mazed's REST API |
+| 14:49 | Masked phone numbers, dial limits and a hardened public board |
+| 16:12 | A complete live call: video call, "Seen on camera", plumber on the phone, arrival time back to the tenant |
+| 16:16 | The server opens the case from the live transcript, without waiting for the agent to pick a tool |
+| 18:14 | Last commit before the deadline |
+
+## Grok Build in the loop
+
+The repository was set up for Grok Build: it read the rules, the plan and the board from these files. It reviewed, tested and committed four of the steps, each with the full test suite:
+
+- `7802c33`, the plumber dialer: a guard against dialing without an agent or a valid number, a filter that keeps the API key out of errors on the board, and two tests.
+- `9074106`, the dial limits: a bad, negative or unreadable limit keeps the safe default instead of turning the limit off.
+- `1d29bf6`, masked phone numbers on the public board.
+- `94b2dfb`, server hardening: IPv6 localhost counts as this machine, a bad viewer cap falls back to a safe one, and a dropped live stream can't crash the server.
