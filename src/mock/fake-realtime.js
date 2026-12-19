@@ -1,8 +1,8 @@
+// A local stand-in for wss://api.x.ai/v1/realtime that speaks the documented event protocol and plays a script.
+// Mock mode runs the real session client against it, so the protocol path is exercised without any credit.
 import { WebSocketServer } from 'ws';
 import { SCRIPTS, contractorScript } from './scripts.js';
 
-// A local stand-in for wss://api.x.ai/v1/realtime that speaks the documented event protocol and plays a script.
-// Mock mode runs the real session client against it, so the protocol path is exercised without any credit.
 export function createFakeRealtime({ speed = 1, expectKey = '' } = {}) {
   const wss = new WebSocketServer({ noServer: true });
   const log = []; // every client event with its connection, for tests

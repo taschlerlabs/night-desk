@@ -1,3 +1,4 @@
+// The directory behind the rules: buildings, tenants and contractors from demo-data.json, and how to find a caller.
 import fs from 'node:fs';
 
 // Digits only, with Austrian national numbers in international form.

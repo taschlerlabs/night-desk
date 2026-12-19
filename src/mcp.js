@@ -1,13 +1,12 @@
+// MCP server over streamable HTTP (spec 2025-06-18), so a voice platform such as Mazed can use the tenant tools
+// as a custom MCP integration. JSON responses only, no server-sent stream.
+// Each MCP session is one tenant call on our side: the call record keeps the case between tool calls.
 import { randomUUID } from 'node:crypto';
 import { VERSION } from './config.js';
 import { isSessionId, mazedGet } from './mazed-api.js';
 import { tidyPhone } from './privacy.js';
 import { demoNow } from './rules.js';
 import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
-
-// MCP server over streamable HTTP (spec 2025-06-18), so a voice platform such as Mazed can use the tenant tools
-// as a custom MCP integration. JSON responses only, no server-sent stream.
-// Each MCP session is one tenant call on our side: the call record keeps the case between tool calls.
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 

@@ -1,3 +1,4 @@
+// The phone pages for the direct xAI path: the tenant's phone and the contractor's.
 import { api, esc, onState, query, wsUrl } from './common.js';
 import { createAudioContext, createPlayer, startMic, startRingtone } from './audio.js';
 

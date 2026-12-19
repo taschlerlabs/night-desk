@@ -1,7 +1,6 @@
-import { clockTime, demoNow, shortName } from './rules.js';
-
 // Voice agent instructions in the section order of xAI's voice prompting guide:
 // Role & Persona, Objective, Conversation Flow, Guardrails & Escalation, Voice & Communication Style.
+import { clockTime, demoNow, shortName } from './rules.js';
 
 export function tenantInstructions({ company, callerPhone, officeOpen }) {
   return `## Role & Persona

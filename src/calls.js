@@ -1,3 +1,4 @@
+// Both phone legs, the tenant's call in and the call out to the contractor, on our phone pages or through Mazed.
 import { RealtimeSession, buildSession } from './realtime/session.js';
 import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
 import { tenantInstructions, TENANT_GREETING, contractorInstructions, CONTRACTOR_OPENER } from './prompts.js';
@@ -5,10 +6,9 @@ import { demoNow, isOfficeOpen, rulesNow, shortName } from './rules.js';
 import { contractorLines } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
 import { operatorHint } from './mazed-dialer.js';
-import { readTranscript } from './mazed-webhook.js';
+import { readTranscript } from './transcript.js';
 import { maskPhones } from './privacy.js';
 
-// The phone legs: the tenant's call in, and the agent's call out to the contractor.
 export function createCallManager({ config, store, directory, orchestrator, dialer }) {
   const sessions = new Map(); // callId -> RealtimeSession
   const phones = new Map(); // callId -> phone page WebSocket
@@ -130,6 +130,64 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     orchestrator.onCallEnded(call);
   }
 
+  function placeMazedDial(call, contractor) {
+    const { caseId } = call;
+    const stepOf = () => store.getCase(caseId)?.actions?.find((a) => a.kind === 'call_contractor');
+    clearTimeout(timers.get(`dial-${call.id}`));
+    timers.delete(`dial-${call.id}`);
+    pendingDials.delete(caseId);
+    if (store.getCall(call.id) !== call || call.status !== 'ringing') return;
+    if (call.dialPending && stepOf()?.state === 'running') {
+      stepOf().detail = 'Ringing';
+      store.changed();
+    }
+    call.dialPending = false;
+    dialer
+      .dial({ caseRecord: store.getCase(caseId), contractor })
+      .then((result) => {
+        if (result?.ok && result.callId) followMazedCall(call, result.callId);
+      })
+      .catch(() => {
+        if (stepOf()?.mazedDial === 'queued' || stepOf()?.hint) return;
+        operatorHint(store, store.getCase(caseId), 'Mazed could not be reached');
+      });
+  }
+
+  // Mazed sends no event when the plumber call ends, so its REST API is asked until the call is over.
+  function followMazedCall(call, mazedCallId) {
+    const current = () => store.getCall(call.id) === call;
+    dialer.watch(mazedCallId, {
+      // A call our side ended first (end_call, quiet time) is still watched while the case has no arrival time,
+      // so the minutes in Mazed's transcript count once Mazed reports the call over.
+      isOver: () => !current() || call.status === 'missed' || (call.status === 'ended' && Boolean(store.getCase(call.caseId)?.eta)),
+      // Mazed says the plumber picked up: the board shows it now, not only at the agent's first tool.
+      onPickedUp: () => {
+        if (!current() || call.status !== 'ringing') return;
+        manager.answer(call.id, { by: 'mazed' });
+        call.channel = 'mazed';
+        call.lastToolAt = Date.now();
+        store.changed();
+      },
+      // The plumber's words stream onto the board, and the minutes they name count at once, mid-call.
+      onTranscript: (transcript) => {
+        if (!current()) return;
+        const isNew = (line) => line.role !== 'system' && !call.transcript.some((l) => l.role === line.role && l.text === line.text);
+        const before = call.transcript.length;
+        for (const line of readTranscript(transcript)) if (isNew(line)) call.transcript.push({ ...line, source: 'mazed' });
+        if (call.transcript.length === before) return;
+        store.changed();
+        orchestrator.arrivalFromTranscript(call);
+      },
+      onEnd: (status, reply) => {
+        // The ended call's transcript, so the arrival minutes the plumber said can still be read.
+        const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);
+        if (lines.length && !call.transcript.length) call.transcript.push(...lines);
+        if (call.status === 'ended') orchestrator.arrivalFromTranscript(call);
+        else endCall(call.id, `Mazed reports the plumber call ${status}`);
+      },
+    });
+  }
+
   const manager = {
     session: (callId) => sessions.get(callId),
     endCall,
@@ -208,63 +266,9 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         setStatus(call, 'missed');
         orchestrator.onContractorMissed(call);
       }, viaMazed ? Math.max(config.ringTimeoutMs, 180000) : config.ringTimeoutMs));
-      // The real dial: at once, or for a Mazed tenant call after plumberDialDelayMs, or as soon as the agent
+      const placeDial = () => placeMazedDial(call, contractor);
+      // The real dial goes out at once, or for a Mazed tenant call after plumberDialDelayMs, or as soon as the agent
       // reports what it sees on camera, whichever comes first. One dial per case, the dialer guards that too.
-      const placeDial = () => {
-        clearTimeout(timers.get(`dial-${call.id}`));
-        timers.delete(`dial-${call.id}`);
-        pendingDials.delete(caseId);
-        if (store.getCall(call.id) !== call || call.status !== 'ringing') return;
-        const step = store.getCase(caseId)?.actions?.find((a) => a.kind === 'call_contractor');
-        if (call.dialPending && step?.state === 'running') {
-          step.detail = 'Ringing';
-          store.changed();
-        }
-        call.dialPending = false;
-        dial();
-      };
-      const dial = () => dialer.dial({ caseRecord: store.getCase(caseId), contractor }).then((result) => {
-          // Mazed sends no end for the plumber call: its REST API says when the call is over.
-          if (!result?.ok || !result.callId || !dialer.watch) return;
-          dialer.watch(result.callId, {
-            // A call our side ended first (end_call, quiet time) is still watched while the case has no arrival time,
-            // so the minutes in Mazed's transcript count once Mazed reports the call over.
-            isOver: () => store.getCall(call.id) !== call || call.status === 'missed' || (call.status === 'ended' && Boolean(store.getCase(caseId)?.eta)),
-            // Mazed says the plumber picked up: the board shows it now, not only at the agent's first tool.
-            onPickedUp: () => {
-              if (store.getCall(call.id) !== call || call.status !== 'ringing') return;
-              manager.answer(call.id, { by: 'mazed' });
-              call.channel = 'mazed';
-              call.lastToolAt = Date.now();
-              store.changed();
-            },
-            // The plumber's words stream onto the board, and the minutes they name count at once, mid-call.
-            onTranscript: (transcript) => {
-              if (store.getCall(call.id) !== call) return;
-              let added = false;
-              for (const line of readTranscript(transcript)) {
-                if (line.role === 'system' || call.transcript.some((l) => l.role === line.role && l.text === line.text)) continue;
-                call.transcript.push({ ...line, source: 'mazed' });
-                added = true;
-              }
-              if (!added) return;
-              store.changed();
-              orchestrator.arrivalFromTranscript(call);
-            },
-            onEnd: (status, reply) => {
-              // The ended call's transcript, so the arrival minutes the plumber said can still be read.
-              const lines = readTranscript(reply?.transcript ?? reply?.messages ?? reply?.call?.transcript ?? reply?.data?.transcript);
-              if (lines.length && !call.transcript.length) call.transcript.push(...lines);
-              if (call.status === 'ended') orchestrator.arrivalFromTranscript(call);
-              else endCall(call.id, `Mazed reports the plumber call ${status}`);
-            },
-          });
-        }).catch(() => {
-          const record = store.getCase(caseId);
-          const step = record?.actions?.find((a) => a.kind === 'call_contractor');
-          if (step?.mazedDial === 'queued' || step?.hint) return;
-          operatorHint(store, record, 'Mazed could not be reached');
-        });
       const delay = Math.min(Math.max(Number(config.plumberDialDelayMs) || 0, 0), 30000);
       const mazedCaller = (store.getCase(caseId)?.callIds || []).some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
       if (viaMazed && dialer?.enabled && delay > 0 && mazedCaller) {

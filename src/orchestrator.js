@@ -1,65 +1,17 @@
+// The life of a case: opens it, plans the steps, runs them, holds the drafts for approval and logs the reasons.
 import { classifyCase } from './classify.js';
 import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
 import * as text from './messages.js';
 import { etaSystemMessage } from './prompts.js';
-
-// Periods inside these stay put, so "Mr. Taschler, Apt. 7" is not cut into two sentences.
-const ABBREV = /\b(Mr|Mrs|Ms|Dr|Apt|St|No)\./g;
-
-// One or two clean sentences from what the caller reported, without the trailing period, for the case card.
-// Empty when the report has no words, so the caller keeps the rules sentence instead of a blank card.
-export function summaryOf(text) {
-  const flat = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!flat) return '';
-  const marked = flat.replace(ABBREV, (m) => m.replaceAll('.', '\u0000'));
-  const parts = marked.match(/[^.!?]+[.!?]*/g);
-  let out = (parts || [marked]).slice(0, 2).join(' ').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
-  out = out.replace(/\u0000/g, '.');
-  if (out.length > 220) out = `${out.slice(0, 220).replace(/\s+\S*$/, '').replace(/[.\s]+$/, '')}…`;
-  if (!out || !/[0-9A-Za-z]/.test(out)) return '';
-  return out.charAt(0).toUpperCase() + out.slice(1);
-}
+import { minutesFromTranscript, recordedSafety, summaryOf } from './transcript.js';
 
 // What a Mazed case says when the agent gave no description at all.
 const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line';
 
-const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
-const TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
-const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
-// "twenty five minutes" -> "25 minutes". Only a spelled number right before "minutes" changes.
-function spelledMinutes(text) {
-  const unit = Object.keys(UNITS).join('|');
-  const word = `(?:(${Object.keys(TENS).join('|')})(?:[\\s-]+(${unit}))?|(${Object.keys(TEENS).join('|')})|(${unit}))`;
-  return String(text).replace(new RegExp(`\\b${word}(?=\\s*(?:minutes?|mins?|min\\b))`, 'g'), (m, tens, tensUnit, teen, single) => {
-    if (tens) return String(TENS[tens] + (tensUnit ? UNITS[tensUnit] : 0));
-    return String(teen ? TEENS[teen] : UNITS[single]);
-  });
-}
-
-// The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
-// a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
-// Without a clear number, null.
-const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
-export function minutesFromTranscript(lines) {
-  const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
-  for (const line of [...said].reverse()) {
-    const text = line.text.toLowerCase();
-    let minutes = null;
-    // Speech recognition writes "twenty minutes" as words: those count too, only right before "minutes".
-    const counted = /(\d{1,3})\s*(?:minutes?|mins?|min\b)/.exec(spelledMinutes(text));
-    if (counted) minutes = Number(counted[1]);
-    else if (/\b(an hour and a half|one and a half hours?|hour and a half)\b/.test(text)) minutes = 90;
-    else if (/\bhalf an hour\b/.test(text)) minutes = 30;
-    else if (/\b(quarter of an hour|a quarter hour)\b/.test(text)) minutes = 15;
-    else if (/\b(an|one) hour\b/.test(text)) minutes = 60;
-    else {
-      const numbers = text.match(/\b\d{1,3}\b/g) || [];
-      if (numbers.length === 1 && !/\d\s*[:.]\s*\d/.test(text)) minutes = Number(numbers[0]);
-    }
-    if (minutes !== null && minutes >= 5 && minutes <= 240) return minutes;
-  }
-  return null;
-}
+const asSentence = (value) => {
+  const t = String(value || '').trim();
+  return !t || /[.!?]$/.test(t) ? t : `${t}.`;
+};
 
 // The backend's brain: opens cases, plans the actions from the classification and the company rules, runs them
 // when the agent asks (or on autopilot), and logs every step with its time and reason.
@@ -172,6 +124,13 @@ export function createOrchestrator({ config, store, directory }) {
     } finally {
       if (creating.get(key) === run) creating.delete(key);
     }
+  }
+
+  // How the case was classified, for the timeline.
+  function howClassified({ source, ms, note }, caseRecord) {
+    if (source === 'grok') return `Grok (${config.textModel}) classified it in ${(ms / 1000).toFixed(1)} s`;
+    if (source === 'agent') return `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`;
+    return note === OVERRULED ? `Classified by the company rules, ${OVERRULED}` : note;
   }
 
   const newAction = (a, call) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() });
@@ -303,22 +262,10 @@ export function createOrchestrator({ config, store, directory }) {
     store.state.cases.push(caseRecord);
     if (!tenant) unplaced.set(caseRecord.id, { c, grok: classified.source === 'grok' });
     if (call) call.caseId = caseRecord.id;
+    recordSafety(caseRecord);
     store.changed();
 
-    const how =
-      classified.source === 'grok'
-        ? `Grok (${config.textModel}) classified it in ${(classified.ms / 1000).toFixed(1)} s`
-        : classified.source === 'agent'
-          ? `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`
-          : classified.note === OVERRULED
-            ? `Classified by the company rules, ${OVERRULED}`
-            : classified.note || '';
-    const trimmedWhy = String(c.reasoning || '').trim();
-    const why = !trimmedWhy ? '' : /[.!?]$/.test(trimmedWhy) ? trimmedWhy : `${trimmedWhy}.`;
-    const howText = String(how || '').trim().replace(/[.]+$/, '');
-    const classifiedReason = howText && why ? `${howText}. ${why}` : howText ? `${howText}.` : why;
-    // A case the server opened because the agent skipped create_case says so first.
-    const reason = ctx.openedBy ? `${ctx.openedBy}. ${classifiedReason}`.trim() : classifiedReason;
+    const reason = [ctx.openedBy, howClassified(classified, caseRecord), c.reasoning].map(asSentence).filter(Boolean).join(' ');
     if (ctx.openedBy) caseRecord.openedBy = 'server';
     log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason, callId: ctx.callId });
     if (classified.overruled) {
@@ -533,16 +480,20 @@ export function createOrchestrator({ config, store, directory }) {
       contractor: directory.contractor(caseRecord.contractorId),
       estimate: caseRecord.estimate,
       ownerLimit: caseRecord.ownerLimit,
-      // The report says only what was said on the tenant's call.
-      lines: caseRecord.callIds.map((id) => store.getCall(id)).filter((c) => c?.role === 'tenant').flatMap((c) => c.transcript),
     };
     return kind === 'owner_email' ? text.ownerEmail(input) : text.insuranceReport(input);
   }
 
-  // New words on the tenant's call: the waiting insurance report follows what was really said and done.
+  // New words on the tenant's call: the case keeps which safety steps were really given and done, and the waiting
+  // insurance report follows.
+  function recordSafety(caseRecord) {
+    const lines = caseRecord.callIds.map((id) => store.getCall(id)).filter((c) => c?.role === 'tenant').flatMap((c) => c.transcript);
+    caseRecord.safetyRecord = recordedSafety(caseRecord.safetyCodes, lines);
+    refreshDrafts(caseRecord);
+  }
   function onTenantLines(call) {
     const caseRecord = call.role === 'tenant' && call.caseId ? store.getCase(call.caseId) : null;
-    if (caseRecord) refreshDrafts(caseRecord);
+    if (caseRecord) recordSafety(caseRecord);
   }
 
   // Waiting drafts follow the case: the arrival time, Grok's summary and the call go into them before anyone approves.
@@ -562,6 +513,11 @@ export function createOrchestrator({ config, store, directory }) {
     if (first) log(caseRecord, { kind: 'action', title: 'Morning summary written for the manager', detail: body, reason: action.reason });
   }
 
+  // The summary is written when the tenant's call ends. What the contractor says later still has to reach it.
+  function updateSummary(caseRecord) {
+    if (actionOf(caseRecord, 'manager_summary')?.state === 'done') managerSummary(caseRecord);
+  }
+
   // ---- Tools for the contractor call --------------------------------------------------------
 
   function confirmArrival({ eta_minutes: minutes, note }, ctx, { reason = 'Said on the outbound call, written back to the case' } = {}) {
@@ -579,7 +535,7 @@ export function createOrchestrator({ config, store, directory }) {
 
     notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
-    if (actionOf(caseRecord, 'manager_summary')?.state === 'done') managerSummary(caseRecord);
+    updateSummary(caseRecord);
     scheduleEtaAnnouncement(caseRecord, { eta, arrival });
     store.changed();
     return { recorded: true, eta_minutes: eta, arrival };
@@ -606,6 +562,7 @@ export function createOrchestrator({ config, store, directory }) {
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'failed', { detail: `Cannot come: ${reason}` });
     log(caseRecord, { kind: 'warn', title: `${caseRecord?.contractor?.company} cannot come`, detail: reason, reason: 'The manager has to find another firm' });
+    if (caseRecord) updateSummary(caseRecord);
     const tenantCall = caseRecord && calls.activeTenantCall(caseRecord.id);
     if (tenantCall) calls.injectSystem(tenantCall.id, `Update from the system: ${caseRecord.contractor.company} cannot come. The manager is alerted and will organize another firm. Tell the caller honestly and repeat the safety steps.`);
     return { recorded: true };
@@ -657,7 +614,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (call.role === 'tenant') {
       runRemaining(caseRecord, 'Tenant call ended');
       managerSummary(caseRecord);
-      refreshDrafts(caseRecord);
+      recordSafety(caseRecord);
       return;
     }
     const action = actionOf(caseRecord, 'call_contractor');
@@ -670,6 +627,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (action?.state === 'running') {
       setAction(caseRecord, action, 'failed', { detail: 'Call ended without an arrival time' });
       log(caseRecord, { kind: 'warn', title: `No arrival time from ${caseRecord.contractor.company}`, reason: 'The manager has to follow up', callId: call.id });
+      updateSummary(caseRecord);
     }
   }
 
@@ -699,6 +657,7 @@ export function createOrchestrator({ config, store, directory }) {
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'failed', { detail: 'No answer' });
     log(caseRecord, { kind: 'warn', title: `${caseRecord.contractor.company} did not answer`, reason: 'The manager has to follow up' });
+    updateSummary(caseRecord);
   }
 
   function approve(caseId, actionId) {
@@ -706,7 +665,7 @@ export function createOrchestrator({ config, store, directory }) {
     const action = caseRecord?.actions.find((a) => a.id === actionId);
     if (!action || action.state !== 'waiting_approval') return null;
     // Logged before the check, so "Approved" comes before "Case closed" on the timeline.
-    Object.assign(action, { state: 'done', actor: directory.company.manager, approvedAt: demoNow().toISOString(), detail: `Approved, sent to ${action.message.to} (simulated)`, updatedAt: demoNow().toISOString() });
+    Object.assign(action, { state: 'done', actor: directory.company.manager, approvedAt: demoNow().toISOString(), detail: `Approved for ${action.message.to}. Simulated, nothing was sent`, updatedAt: demoNow().toISOString() });
     log(caseRecord, { kind: 'approval', actor: directory.company.manager, title: `Approved: ${action.label}`, reason: 'One click by the manager' });
     closeIfDone(caseRecord);
     store.changed();

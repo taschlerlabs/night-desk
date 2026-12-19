@@ -1,6 +1,6 @@
 # Night Desk
 
-**An after-hours emergency agent for property managers.** A pipe bursts at 02:40 and the office is closed. Night Desk takes the tenant's video call, sees the leak, phones the plumber and leaves the manager two drafts to approve in the morning.
+**An AI agent that answers the emergency line for property managers when the office is closed.** At 02:40 a pipe bursts. Night Desk takes the tenant's video call, sees the leak and phones the plumber. By morning, the email to the owner and the damage report for the insurer are written, and the manager only has to approve them.
 
 [![Burst pipe at 02:40. Nobody answers. Night Desk takes the call, books the plumber and drafts the reports. The manager only approves.](docs/img/title.png)](https://nightdesk.taschler.net/video)
 
@@ -12,8 +12,8 @@ Built by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026.
 ## What makes it different
 
 - **It sees the damage.** The tenant points the camera at the leak, and what the agent sees goes into the case.
-- **It gets help on the way.** A second agent phones the plumber and gets an arrival time. The tenant hears it by text, and it goes into the drafts for the owner and the insurer.
-- **Rules decide, models talk.** The company rules say what counts as an emergency and what the owner has to approve, and the building file says where the main valve is. Where a rule applies, no model can overrule it.
+- **It gets help on the way.** A second agent phones the plumber and gets an arrival time. The tenant hears it by text, and it goes into the email to the owner and the damage report.
+- **The company's rules come first.** They say what counts as an emergency and when the owner has to be asked, and the building file says where the main valve is. Where a rule applies, the AI can't overrule it.
 - **The manager has the last word.** Nothing goes to the owner or the insurer until the manager clicks Approve.
 
 ## One night in Apartment 7
@@ -61,7 +61,7 @@ Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays t
 
 ## Tests
 
-`npm test` runs 123 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
+`npm test` runs 124 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 

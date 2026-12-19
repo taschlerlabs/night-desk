@@ -1,7 +1,6 @@
-import { isSessionId, mazedGet, mazedUrl } from './mazed-api.js';
-
 // Places the plumber call as a real Mazed phone call: our backend asks Mazed's REST API to have the plumber agent
 // dial the plumber (POST {MAZED_API_URL}/calls). The agent then reads the case over /mcp/plumber.
+import { isSessionId, mazedGet, mazedUrl } from './mazed-api.js';
 
 // E.164: a leading + stays, spaces, slashes, dashes, dots and brackets go, 00 becomes + and a national 0 becomes +43.
 export function toE164(phone) {

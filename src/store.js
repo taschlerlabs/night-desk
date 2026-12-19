@@ -1,3 +1,4 @@
+// The state in memory, its snapshot on disk and the live stream to the board.
 import fs from 'node:fs';
 import path from 'node:path';
 import { demoNow } from './rules.js';

@@ -1401,7 +1401,7 @@ test('the plumber minutes in the Mazed session count mid-call, spelled out, with
 });
 
 test('Seen on camera takes only a sentence that starts with I can see, never the request to turn on the camera', async () => {
-  const { seenSentence } = await import('../src/mazed-watch.js');
+  const { seenSentence } = await import('../src/transcript.js');
   assert.equal(seenSentence("I'm calling Wagner Plumbing now and I've warned your neighbor below, you'll get a text with the arrival time. If you can, turn on your camera and show me where the water comes from."), null);
   assert.equal(seenSentence('Please turn on your camera so I can see the damage.'), null);
   assert.equal(seenSentence("Yes, I can see water spraying from the pipe. I'm calling our plumber now…"), 'Yes, I can see water spraying from the pipe.');

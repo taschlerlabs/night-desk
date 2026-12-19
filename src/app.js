@@ -1,9 +1,11 @@
+// The HTTP server: puts the parts together, and decides who may read and who may change what.
+import { timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import { ROOT } from './config.js';
 import { loadDemoData } from './data.js';
-import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
 import { maskPhones, tidyPhone } from './privacy.js';
 import { createOrchestrator } from './orchestrator.js';
@@ -122,9 +124,16 @@ export function createApp(config) {
     }],
   ];
 
+  // Compared in constant time, so the answer's timing gives nothing away.
+  function isKey(value) {
+    const given = Buffer.from(String(value ?? ''));
+    const key = Buffer.from(config.accessKey);
+    return given.length === key.length && timingSafeEqual(given, key);
+  }
+
   function authorized(url, req) {
     if (!config.accessKey) return true;
-    return url.searchParams.get('key') === config.accessKey || req.headers['x-nightdesk-key'] === config.accessKey;
+    return isKey(url.searchParams.get('key')) || isKey(req.headers['x-nightdesk-key']);
   }
 
   // The board is public and read-only. Everything that changes state needs the key, except on the machine that
@@ -166,7 +175,7 @@ export function createApp(config) {
         } catch {
           segment = '';
         }
-        if (config.accessKey && segment !== config.accessKey) return send(res, 401, { error: 'Missing or wrong key' });
+        if (config.accessKey && !isKey(segment)) return send(res, 401, { error: 'Missing or wrong key' });
         return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
       }
       // Without the key from outside, a Mazed webhook is only a hint that is checked with Mazed's API first.
@@ -192,7 +201,7 @@ export function createApp(config) {
     } catch (error) {
       if (!error.status) console.error(error);
       if (error.status === 413) res.on('finish', () => req.destroy());
-      return send(res, error.status || 500, { error: error.message });
+      return send(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong on the server' });
     }
   });
 

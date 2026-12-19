@@ -1,3 +1,4 @@
+// The board: renders the whole state on every push. The server says what happened, this file decides how it reads.
 import { api, esc, hasKey, onState, time } from './common.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,6 +51,28 @@ const TOOL_LINE = {
 const SHORT = { safety_steps: 'Safety steps', call_contractor: 'Plumber called', notify_tenant: 'Tenant texted', notify_neighbor: 'Neighbor warned', owner_email: 'Owner email', insurance_report: 'Insurance report', manager_summary: 'Briefing', ticket: 'Ticket', manager_alert: 'Manager alerted', cost_warning: 'Cost warning' };
 const CALL_STATUS = { connecting: 'Connecting', answered: 'Connecting', live: 'Live', ended: 'Ended', missed: 'Missed' };
 
+function classifiedLine(by) {
+  if (by.source === 'grok') return `Classified by Grok (${esc(by.model)}) in ${(by.ms / 1000).toFixed(1)} s`;
+  if (by.source === 'agent') return `Classified on the call by the agent (${esc(by.model || models.reasoning)} reasoning${by.platform === 'mazed' || !by.platform ? ' on Mazed' : ''}), checked against company rules`;
+  if (by.overruled) return "Classified by the company rules, the agent's choice was overruled";
+  return `Classified by the company rules${by.note ? `, ${esc(by.note)}` : ''}`;
+}
+
+// The news of the moment, right under the headline: calling, the arrival, or what waits for a click.
+function renderNews(c, { kind, fresh, waitingDrafts, contractorCall }) {
+  if (kind === 'waiting') {
+    const names = waitingDrafts.map((a) => (a.kind === 'owner_email' ? 'Owner email' : a.kind === 'insurance_report' ? 'insurance report' : a.label));
+    return `<div class="eta waiting ${fresh}">${waitingDrafts.length === 1 ? '1 draft waits' : `${waitingDrafts.length} drafts wait`} for your approval<small>${esc(names.join(' and '))}. Nothing is sent without a click.</small></div>`;
+  }
+  if (kind === 'arrived') return `<div class="eta ${fresh}">Arrives ${esc(c.eta.arrival)}<small>${esc(c.contractor.company)}, ${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
+  if (kind === 'calling') {
+    const ringing = contractorCall.detail === 'Ringing';
+    const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
+    return `<div class="eta calling ${fresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? `Waiting for ${esc(c.contractor.contact || 'the plumber')} to pick up` : 'Waiting for an arrival time'}${hint}</small></div>`;
+  }
+  return '';
+}
+
 function renderCase(c, state) {
   if (!c) {
     const live = state.calls.find((call) => call.status !== 'ended' && call.status !== 'missed');
@@ -68,44 +91,16 @@ function renderCase(c, state) {
     ...(c.estimate ? [['Estimate', `About EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide early']] : []),
     ...(c.ticketDue ? [['Next step', `Office, ${c.ticketDue.en}`, 'wide']] : []),
   ];
-  const by = c.classifiedBy || {};
-  const how =
-    by.source === 'grok'
-      ? `Classified by Grok (${esc(by.model)}) in ${(by.ms / 1000).toFixed(1)} s`
-      : by.source === 'agent'
-        ? `Classified on the call by the agent (${esc(by.model || models.reasoning)} reasoning${by.platform === 'mazed' || !by.platform ? ' on Mazed' : ''}), checked against company rules`
-        : by.overruled
-          ? "Classified by the company rules, the agent's choice was overruled"
-          : `Classified by the company rules${by.note ? `, ${esc(by.note)}` : ''}`;
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
   const closedNow = c.status === 'closed';
-  // The news of the moment sits right under the headline: calling, arrival, or closed.
-  const draftsWaiting = c.actions.some((a) => a.state === 'waiting_approval') && !(plumberLive && !c.eta);
+  // While the plumber call runs, it leads. The drafts step forward once it is over.
+  const waitingDrafts = plumberLive && !c.eta ? [] : c.actions.filter((a) => a.state === 'waiting_approval');
+  const draftsWaiting = waitingDrafts.length > 0;
   const etaKind = closedNow ? 'closed' : draftsWaiting ? 'waiting' : c.eta ? 'arrived' : contractorCall?.state === 'running' ? 'calling' : '';
   const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
   lastEta = etaKind;
-  let news = '';
-  if (closedNow && c.actions.some((a) => a.approvedAt)) news = '';
-  else if (closedNow) {
-    const approvals = c.actions.map((a) => a.approvedAt).filter(Boolean);
-    news = `<div class="resolved ${etaFresh}"><span class="resolved-mark" aria-hidden="true"></span><div><strong>Case closed</strong><small>${
-      approvals.length ? `${esc(manager)} approved ${approvals.length === 1 ? 'the draft' : 'both drafts'} with one click.${c.eta ? ` ${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}.` : ''}` : 'Every step is done.'
-    }</small></div></div>`;
-  }
-  const waitingDrafts = c.actions.filter((a) => a.state === 'waiting_approval');
-  let arrivalLine = '';
-  if (!closedNow && waitingDrafts.length && !(plumberLive && !c.eta)) {
-    const names = waitingDrafts.map((a) => (a.kind === 'owner_email' ? 'Owner email' : a.kind === 'insurance_report' ? 'insurance report' : a.label));
-    news = `<div class="eta waiting ${etaFresh}">${waitingDrafts.length === 1 ? '1 draft waits' : `${waitingDrafts.length} drafts wait`} for your approval<small>${esc(names.join(' and '))}. Nothing is sent without a click.</small></div>`;
-    if (c.eta) arrivalLine = `<div class="arrival-line">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}</div>`;
-  } else if (closedNow) {
-    // handled above
-  } else if (c.eta) news = `<div class="eta ${etaFresh}">Arrives ${esc(c.eta.arrival)}<small>${esc(c.contractor.company)}, ${c.eta.minutes} minutes, confirmed on the phone</small></div>`;
-  else if (contractorCall?.state === 'running') {
-    const ringing = contractorCall.detail === 'Ringing';
-    const hint = contractorCall.hint ? ` <span class="badge">${esc(contractorCall.hint)}</span>` : '';
-    news = `<div class="eta calling ${etaFresh}"><span class="live-dot"></span>${ringing ? `Calling ${esc(c.contractor.company)}` : esc(contractorCall.detail)}<small>${ringing ? `Waiting for ${esc(c.contractor.contact || 'the plumber')} to pick up` : 'Waiting for an arrival time'}${hint}</small></div>`;
-  }
+  const news = renderNews(c, { kind: etaKind, fresh: etaFresh, waitingDrafts, contractorCall });
+  const arrivalLine = draftsWaiting && c.eta ? `<div class="arrival-line">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}</div>` : '';
   // Once the plumber is booked and only drafts wait, orange belongs to the drafts: the emergency steps back to ink.
   const calm = !closedNow && c.eta && draftsWaiting ? 'calm' : '';
   const badge = c.emergency
@@ -127,13 +122,21 @@ function renderCase(c, state) {
       ${badge}
       ${c.flags.includes('review') ? '<span class="badge outline review">Manager review</span>' : ''}
     </div>
-    <div class="classified">${how}</div>
+    <div class="classified">${classifiedLine(c.classifiedBy || {})}</div>
     ${seen}
     ${arrivalLine}
     ${news}
     <p class="case-summary">${esc(c.summaryEn)}</p>
     <dl class="facts">${facts.map(([k, v, wide]) => `<div class="${wide || ''}"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
   </article>`;
+}
+
+// What the call's transcript shows about the safety steps, never what was only planned.
+function safetyLine(c) {
+  const { advised = [], closedLocal, closedMain } = c.safetyRecord || {};
+  const who = esc(c.tenant?.name.split(' ')[0] || 'The caller');
+  const valve = closedMain ? 'the main water valve' : closedLocal ? 'a shut-off valve' : '';
+  return [advised.length && 'Safety steps given by phone', valve && `${who} reported closing ${valve}`].filter(Boolean).join('. ');
 }
 
 // The morning briefing: the manager's view of the night once the drafts are approved, built from the case itself.
@@ -145,9 +148,10 @@ function briefing(c, fresh) {
   const where = [c.building?.address?.split(',')[0], c.tenant?.unit?.split(',')[0]].filter(Boolean).join(', ');
   const items = [
     `${esc(c.categoryLabel)}${where ? ` at ${esc(where)}` : ''}${c.tenant ? `, reported by ${esc(c.tenant.name)}` : ''}`,
-    done('safety_steps') && 'Safety steps read to the caller on the phone',
+    safetyLine(c),
     c.eta && `${esc(c.contractor.company)} confirmed for ${esc(c.eta.arrival)}`,
-    done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
+    !c.eta && c.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed') && `${esc(c.contractor.company)} did not confirm an arrival time, please follow up`,
+    c.eta && done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
     done('notify_neighbor') && esc(done('notify_neighbor').label.replace(/^Warn the neighbor below: (.*)$/, 'Neighbor below warned, $1')),
     approved.length > 1 ? 'You approved the owner email and the insurance report' : `You approved: ${esc(approved[0].label)}`,
   ].filter(Boolean);
@@ -193,7 +197,7 @@ function renderAction(c, a) {
         <div class="message ${a.message.subject ? '' : 'sms'} ${preview}" data-message="${esc(a.id)}" data-full="${esc(a.message.body)}" ${preview ? 'title="Click to read all"' : ''}>${esc(preview ? lead(a.message.body) : a.message.body)}</div></details>`
     : '';
   const approve = waiting && canControl ? `<button data-approve="${esc(c.id)}/${esc(a.id)}">Approve</button>` : '';
-  const steps = `<details data-key="${esc(key)}" ${detailsOpen.get(key) ? 'open' : ''}><summary>Steps read to the caller</summary><div class="message">${esc(a.detail)}</div></details>`;
+  const steps = `<details data-key="${esc(key)}" ${detailsOpen.get(key) ? 'open' : ''}><summary>Safety steps for the caller</summary><div class="message">${esc(a.detail)}</div></details>`;
   const before = lastActionState.get(a.id);
   lastActionState.set(a.id, a.state);
   const changed = !firstRender && before !== undefined && before !== a.state ? 'changed' : '';

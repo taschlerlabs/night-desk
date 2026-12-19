@@ -1,3 +1,4 @@
+// Every setting, read from the environment once, with the defaults in .env.example.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,3 +1,4 @@
+// Entry point: npm start.
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 

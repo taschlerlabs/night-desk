@@ -299,21 +299,6 @@ select {
 .live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; animation: ring 1.6s var(--ease) infinite; }
 
 .case.closed::before { background: var(--ok); }
-.resolved { display: flex; align-items: center; gap: 0.9rem; margin: 1rem 0 0; padding: 0.85rem 1.15rem; border-radius: 14px; background: var(--ok-soft); }
-.resolved strong { display: block; font-family: var(--serif); font-size: 1.45rem; font-weight: 650; color: var(--ok); line-height: 1.2; }
-.resolved small { display: block; font-size: 0.82rem; color: var(--text); }
-.resolved-mark { position: relative; flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ok); }
-.resolved-mark::after {
-  content: "";
-  position: absolute;
-  left: 0.74rem;
-  top: 0.45rem;
-  width: 0.5rem;
-  height: 0.95rem;
-  border: solid var(--on-fill);
-  border-width: 0 0.2rem 0.2rem 0;
-  transform: rotate(45deg);
-}
 .classified { margin-top: 0.4rem; font-size: 0.76rem; font-weight: 500; color: var(--muted); text-wrap: pretty; }
 
 .actions { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
@@ -567,7 +552,6 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 @keyframes fill-x { from { transform: scaleX(0); } to { transform: none; } }
 @keyframes grow-y { from { transform: scaleY(0); } to { transform: none; } }
 @keyframes ring { 0% { opacity: 0.5; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(2.6); } }
-@keyframes check { from { opacity: 0; transform: rotate(45deg) scale(0.3); } to { opacity: 1; transform: rotate(45deg); } }
 @keyframes drift { from { transform: translateY(0) rotate(0deg); } to { transform: translateY(-0.6rem) rotate(-6deg); } }
 
 /* Timeline: the newest steps drop in from the top, a short stagger when several arrive at once. */
@@ -601,13 +585,7 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 .action.changed.waiting_approval { animation: rise 0.42s var(--ease) both; }
 .action.changed.waiting_approval button { animation: pop 0.34s var(--ease) 0.15s both; }
 
-/* Case closed: the banner settles, the mark pops, the tick lands, the stripe turns green from the top. */
-.resolved.fresh { animation: rise 0.42s var(--ease) both; }
-.resolved.fresh .resolved-mark { animation: pop 0.4s var(--ease) 0.12s both; }
-.resolved.fresh .resolved-mark::after { animation: check 0.3s var(--ease) 0.34s both; }
-.resolved-mark::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); opacity: 0; }
-.resolved.fresh .resolved-mark::before { animation: ring 0.9s var(--ease) 0.4s 1 both; }
-.case:has(.resolved.fresh)::before { transform-origin: top; animation: grow-y 0.45s var(--ease) 0.1s both; }
+/* Case closed: the last title settles. */
 .entry.kind-closed.fresh .title { animation: rise 0.42s var(--ease) 0.12s both; }
 
 /* Live call badge: a quiet pulse while the line is open. */

@@ -1,10 +1,9 @@
+// Mazed posts JSON for session.completed, transfer.requested, report.generated and deployment.updated.
+// The payload fields are not documented yet, so every body is kept as it came and read with care.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isSessionId, mazedGet } from './mazed-api.js';
-import { demoNow } from './rules.js';
-
-// Mazed posts JSON for session.completed, transfer.requested, report.generated and deployment.updated.
-// The payload fields are not documented yet, so every body is kept as it came and read with care.
+import { readTranscript } from './transcript.js';
 
 const FINISHED = /complet|finish|ended|end$|hangup|hung_up|fail/i;
 // Session states that mean the call is over.
@@ -142,19 +141,3 @@ const clean = (value) => String(value ?? '').replace(/[^\w.-]/g, '').slice(0, 40
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const first = (...values) => values.find((v) => v !== undefined && v !== null && v !== '');
 
-// Accepts a plain string or a list of turns in the usual shapes ({ role, text }, { speaker, content }, ...).
-export function readTranscript(value) {
-  const at = demoNow().toISOString();
-  if (typeof value === 'string') return value.trim() ? [{ role: 'caller', text: value.trim(), at }] : [];
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((turn) => {
-      if (typeof turn === 'string') return { role: 'caller', text: turn, at };
-      const who = String(first(turn?.role, turn?.speaker, turn?.from) || '').toLowerCase();
-      const text = first(turn?.text, turn?.content, turn?.message, turn?.transcript);
-      if (typeof text !== 'string' || !text.trim()) return null;
-      const role = /agent|assistant|bot|ai/.test(who) ? 'agent' : /system|tool/.test(who) ? 'system' : 'caller';
-      return { role, text: text.trim(), at };
-    })
-    .filter(Boolean);
-}

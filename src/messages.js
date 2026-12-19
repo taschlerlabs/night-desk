@@ -1,6 +1,5 @@
-import { categoryLabel, clockTime, shortName, viennaParts } from './rules.js';
-
 // Every text the system writes, always in English. Facts come from the case and the building file, never from a model.
+import { categoryLabel, clockTime, shortName, viennaParts } from './rules.js';
 
 const SENDER = 'Danube View Property Management';
 
@@ -27,36 +26,23 @@ const greeting = (date) => {
 const REPORT_OF = { plumber: "the plumber's report", locksmith: "the locksmith's report", electrician: "the electrician's report" };
 const reportOf = (contractor) => REPORT_OF[contractor?.trade] || "the contractor's report";
 
-// What an insurance report may say about the safety steps: only what the call's transcript shows. `said` finds the
-// agent's advice in its own words. What the caller did counts only when the caller said so.
+// The safety steps as the insurance report names them.
 const SAFETY_ADVICE = {
-  close_local_valve: { said: /\b(close|shut|turn)\b.*\b(shut-?off valve|(valve|tap) under)/i, text: 'to close the shut-off valve under the sink' },
-  close_main_valve: { said: /\bmain (water )?valve\b/i, text: 'to close the main water valve if the water kept coming' },
-  avoid_electrics: { said: /\b(outlets?|sockets?|electrical)\b/i, text: 'to keep clear of outlets near the water' },
-  take_photos: { said: /\b(photos?|pictures?)\b/i, text: 'to take photos' },
-  leave_building: { said: /\bleave the (apartment|building)\b/i, text: 'to leave the apartment' },
-  call_112: { said: /\b(112|one one two)\b/i, text: 'to call 112' },
-  ventilate_no_flames: { said: /\bwindows?\b/i, text: 'to open the windows and use no open flame' },
-  stay_outside: { said: /\b(wait|stay) outside\b/i, text: 'to wait outside' },
+  close_local_valve: 'to close the shut-off valve under the sink',
+  close_main_valve: 'to close the main water valve if the water kept coming',
+  avoid_electrics: 'to keep clear of outlets near the water',
+  take_photos: 'to take photos',
+  leave_building: 'to leave the apartment',
+  call_112: 'to call 112',
+  ventilate_no_flames: 'to open the windows and use no open flame',
+  stay_outside: 'to wait outside',
 };
-const CLOSED = /\b(closed|shut|turned off)\b/i;
-const NOT_CLOSED = /\b(not|never|cannot|if|should|shall|tried|trying|almost)\b|n't\b|\?/i;
 
-// The advice the agent gave and the valves the caller closed, from the recorded lines of the tenant's call.
-export function recordedSafety(codes, lines) {
-  const spoken = (role) => lines.filter((l) => l.role === role).flatMap((l) => String(l.text || '').split(/(?<=[.!?])\s+/));
-  const agent = spoken('agent');
-  const advised = (codes || []).filter((code) => SAFETY_ADVICE[code] && agent.some((t) => SAFETY_ADVICE[code].said.test(t)));
-  const closed = spoken('caller').filter((t) => CLOSED.test(t) && /\bvalve\b/i.test(t) && !NOT_CLOSED.test(t));
-  const isMain = (t) => /\b(main|basement|red wheel)\b/i.test(t);
-  return { advised, closedLocal: closed.some((t) => !isMain(t)), closedMain: closed.some(isMain) };
-}
-
-function immediateAction({ codes, lines, who }) {
-  const { advised, closedLocal, closedMain } = recordedSafety(codes, lines);
+// The report says only what the transcript shows (recordedSafety in transcript.js), never what was planned.
+function immediateAction({ advised = [], closedLocal, closedMain } = {}, who) {
   const valves = [closedLocal && 'a shut-off valve', closedMain && 'the main water valve'].filter(Boolean);
   return [
-    advised.length ? `By phone, we told ${who} ${listOf(advised.map((code) => SAFETY_ADVICE[code].text))}.` : '',
+    advised.length ? `By phone, we told ${who} ${listOf(advised.map((code) => SAFETY_ADVICE[code]))}.` : '',
     valves.length ? `${who[0].toUpperCase()}${who.slice(1)} reported closing ${listOf(valves)}.` : '',
   ].filter(Boolean).join(' ') || 'None recorded';
 }
@@ -116,7 +102,7 @@ export function ownerEmail({ caseRecord, building, tenant, contractor, estimate,
   };
 }
 
-export function insuranceReport({ caseRecord, building, tenant, contractor, lines: spoken = [] }) {
+export function insuranceReport({ caseRecord, building, tenant, contractor }) {
   const created = new Date(caseRecord.createdAt);
   const units = [tenant?.unit, caseRecord.neighborUnit].filter(Boolean).map(unitShort);
   const report = reportOf(contractor);
@@ -130,10 +116,10 @@ export function insuranceReport({ caseRecord, building, tenant, contractor, line
     ['Discovered on', `${dayMonthYear(created)} at ${clockTime(created)}`],
     ['Discovered by', tenant ? `${tenant.name}, tenant` : 'Caller'],
     ['Description', sentence(caseRecord.summaryEn)],
-    ['Immediate action', immediateAction({ codes: caseRecord.safetyCodes, lines: spoken, who: tenant ? 'the tenant' : 'the caller' })],
+    ['Immediate action', immediateAction(caseRecord.safetyRecord, tenant ? 'the tenant' : 'the caller')],
     ['Contractor', contractor ? `${shortName(contractor.company)}${caseRecord.eta ? `, on site from about ${caseRecord.eta.arrival}` : ''}` : 'Not yet assigned'],
     ['Deductible under the policy', `EUR ${building.insurance.deductible_eur}`],
-    ['Documents', tenant && recordedSafety(caseRecord.safetyCodes, spoken).advised.includes('take_photos') ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
+    ['Documents', tenant && caseRecord.safetyRecord?.advised.includes('take_photos') ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
   ];
   return {
     to: shortName(building.insurance.insurer),
@@ -144,10 +130,12 @@ export function insuranceReport({ caseRecord, building, tenant, contractor, line
 
 export function managerSummary({ caseRecord, tenant, building, contractor }) {
   const where = building ? `${street(building.address)}${tenant ? `, ${unitShort(tenant.unit)} (${tenant.name})` : ''}` : 'an unknown address';
+  const failed = caseRecord.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed');
   return [
     `Good morning, Eva. ${categoryLabel(caseRecord.category)} at ${where}.`,
     sentence(caseRecord.summaryEn),
     contractor && caseRecord.eta ? `${shortName(contractor.company)} confirmed arrival at about ${caseRecord.eta.arrival}.` : '',
+    contractor && !caseRecord.eta && failed ? `${shortName(contractor.company)} did not confirm an arrival time, please follow up.` : '',
     caseRecord.actions.some((a) => a.state === 'waiting_approval') ? 'Drafts are waiting for your approval.' : '',
   ]
     .filter(Boolean)

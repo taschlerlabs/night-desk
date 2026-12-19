@@ -1,3 +1,4 @@
+// Classification by Grok on the direct xAI path, with the keyword rules as the fallback.
 import { grokJson } from './xai.js';
 import { CATEGORIES, SAFETY_CODES, TRADES, URGENCIES, classifyByRules, normalizeClassification } from './rules.js';
 

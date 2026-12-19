@@ -1,22 +1,12 @@
-import { mazedGet } from './mazed-api.js';
-import { classifyByRules, demoNow } from './rules.js';
-
 // Watches the tenant agent's live Mazed sessions over Mazed's REST API, so the case never depends on the agent
 // choosing the right tool: GET {MAZED_API_URL}/sessions?agent_id=<tenant agent>&status=active finds the calls,
 // GET {MAZED_API_URL}/sessions/{id} reads each one's transcript while it runs. Read-only GETs, 5 s timeout each,
 // only with MAZED_AUTH_KEY set. The key is never logged.
+import { mazedGet } from './mazed-api.js';
+import { classifyByRules, demoNow } from './rules.js';
+import { seenSentence } from './transcript.js';
 
 const OVER = new Set(['completed', 'abandoned', 'ended', 'failed']);
-// What the agent says when the picture shows the problem: only a sentence that starts with "Yes, I can see",
-// "I can see" or "I see" counts, and only that sentence is shown. "Turn on your camera so I can see" never counts.
-const SEES = /^(?:yes,?\s+)?i (?:can )?see\b(?!,)/i;
-export function seenSentence(text) {
-  for (const sentence of String(text || '').split(/(?<=[.!?…])\s+/)) {
-    const clean = sentence.trim();
-    if (SEES.test(clean)) return clean;
-  }
-  return null;
-}
 // A caller sentence that names no known problem still opens the case after this long, if it has 6 words or more.
 const LOOSE_AFTER_MS = 20000;
 // The watchdog opens a case only within this long of the session start.

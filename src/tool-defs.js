@@ -1,7 +1,6 @@
-import { CATEGORIES, SAFETY_CODES, TRADES, URGENCIES } from './rules.js';
-
 // Function tools in the flat format of xAI's speech-to-speech guide: { type: "function", name, description, parameters }.
 // The same list is served to Mazed over MCP (src/mcp.js).
+import { CATEGORIES, SAFETY_CODES, TRADES, URGENCIES } from './rules.js';
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
