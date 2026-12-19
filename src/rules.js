@@ -254,13 +254,19 @@ const SMALL_TALK = /^(?:(?:and|so|well|yes|no|okay|ok|oh|sorry|but)\s+)*(?:hi|he
 // a part that no reason to wait covers, so a person looks at it.
 function ticketFor(text) {
   const reasons = TICKETS.filter(({ test }) => test(text));
-  if (!reasons.length || has(text, DISTRESS) || has(text, URGENCY)) return null;
+  if (!reasons.length || [DISTRESS, URGENCY, ANOTHER_PERSON].some((worry) => has(text, worry))) return null;
   const parts = withoutAddress(text).split(/[.,;:!?]+(?=\s|$)|\s+(?:and|but|because|und|aber)\s+/).map((p) => p.trim()).filter((p) => p.split(/\s+/).length > 3);
   return parts.every((part) => has(part, SMALL_TALK) || reasons.some(({ topic }) => has(part, topic))) ? reasons[0].ticket : null;
 }
 
+// Nothing but a greeting or a goodbye: the one thing a caller can say that needs no case.
+const GREETING = /^(?:(?:hi|hello|hey|hallo|good (?:morning|afternoon|evening|night|day)|guten \w+|thanks|thank you|danke|bye|goodbye|okay|ok|yes|no|sorry|(?:is )?(?:anybody|anyone|somebody|someone) there|can you hear me|are you there|wrong number)\b[\s,.!?-]*)+$/;
+export const isGreeting = (text) => has(String(text).trim().toLowerCase(), GREETING);
+
 // Words that turn any report into one for a person, whatever else it says.
-const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
+const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|dialysis|insulin|breath\w*|fell|fallen|falling|hiding|lying|sick|dizzy|pregnant|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
+// Somebody else in the report: "My mother is alone in the dark" is more than a power cut.
+const ANOTHER_PERSON = /\b(?:m[ao]n|wom[ae]n|boys?|girls?|bab(?:y|ies)|child(?:ren)?|kids?|son|daughter|dad|father|mom|mum|mother|husband|wife|partner|grand\w+|brother|sister|friend|person|people|vater|mutter|mann)\b/;
 // How fast, not what is wrong. It keeps a report from waiting, but it is no problem of its own.
 const URGENCY = /\b(?:emergency|urgent\w*|quick(?:ly)?|notfall|dringend)\b/;
 
@@ -365,7 +371,7 @@ export function normalizeClassification(raw, fallback) {
   const urgent = Boolean(out.emergency);
   out.emergency = Boolean(own.always || (urgent && own.emergency));
   // An emergency in a category that has none: a person decides.
-  out.needs_person = !out.emergency && (out.category === 'unclear' || (urgent && out.category !== 'fraud_attempt'));
+  out.needs_person = !out.emergency && (out.category === 'unclear' || ((urgent || raw?.needs_person === true) && out.category !== 'fraud_attempt'));
   out.problems = out.emergency ? [out.category] : [];
   if (out.category === 'fraud_attempt') out.contractor_trade = 'none';
   return out;

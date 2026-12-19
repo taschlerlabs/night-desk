@@ -4,7 +4,7 @@ import { factsFor } from './case-facts.js';
 import { createClassifier } from './classifier.js';
 import { createContractorSide } from './contractor-side.js';
 import { classifyCase } from './classify.js';
-import { categoryLabel, classifyByRules, combine, demoNow, euros, isOfficeOpen, mergeClassification, mustLeave, nextOfficeOpening, rulesNow, severity, skipToMorning } from './rules.js';
+import { categoryLabel, classifyByRules, combine, demoNow, euros, isGreeting, isOfficeOpen, mergeClassification, mustLeave, nextOfficeOpening, rulesNow, severity, skipToMorning } from './rules.js';
 import * as text from './messages.js';
 import { tidyPhone } from './privacy.js';
 import { recordedSafety, summaryOf } from './transcript.js';
@@ -188,7 +188,7 @@ export function createOrchestrator({ config, store, directory }) {
       tenantPays: next.tenant_pays,
       ticketDue: null,
       raisedNews: true,
-      sourceText: `${caseRecord.sourceText} ${words}`.replace(/\s+/g, ' ').trim().slice(0, 1000),
+      sourceText: caseRecord.sourceText.includes(words) ? caseRecord.sourceText : `${caseRecord.sourceText}. ${words}`.slice(-2000),
     });
     const title = level > severity(before) ? `Case raised: ${caseRecord.categoryLabel}${next.emergency ? ', emergency' : ''}`
       : `Added to the case: ${added.length ? added.map(categoryLabel).join(', ') : fraud ? categoryLabel('fraud_attempt') : 'something for the manager'}`;
@@ -224,16 +224,17 @@ export function createOrchestrator({ config, store, directory }) {
     return true;
   }
 
-  // Every new line of the caller, alone and together with everything before it. Only a company rule raises the case here:
-  // "thank you" matches none, and is no reason to wake the manager.
+  // Every new line of the caller, alone and together with everything before it. A ticket stays one only as long as the
+  // whole report is harmless. Any other case is raised by a company rule, not by "I turned it off".
   function hearCaller(caseRecord, call) {
     const lines = call.transcript.filter((l) => l.role === 'caller').map((l) => l.text);
     const fresh = lines.slice(call.heard || 0);
     call.heard = lines.length;
-    for (const [i, words] of fresh.entries()) {
-      const all = lines.slice(0, lines.length - fresh.length + i + 1).join(' ');
-      for (const [found, alone] of [[classifyByRules(words), true], [classifyByRules(all), false]]) {
-        if (found.matched) raise(caseRecord, found, { words, call, alone });
+    for (const words of fresh) {
+      caseRecord.sourceText = `${caseRecord.sourceText}. ${words}`.slice(-2000);
+      for (const [found, alone] of [[classifyByRules(words), true], [classifyByRules(caseRecord.sourceText), false]]) {
+        const ticket = severity(caseRecord.classification) === 0;
+        if (found.matched || (ticket && !alone)) raise(caseRecord, found, { words, call, alone });
       }
     }
   }
@@ -606,7 +607,7 @@ export function createOrchestrator({ config, store, directory }) {
   // The caller hung up before a case was open. What was said still counts, unless it was only a greeting.
   function openAfterCall(call) {
     const said = call.transcript.filter((l) => l.role === 'caller').map((l) => l.text).join(' ').trim();
-    if (!said || (!classifyByRules(said).matched && said.split(/\s+/).length < 6)) return;
+    if (!said || isGreeting(said)) return;
     createCase({ description: said }, { callId: call.id, phone: call.from, openedBy: 'Opened by the server: the call ended before a case was open' })
       .then(() => call.caseId && onCallEnded(call))
       .catch((error) => console.error('No case after the call', error));

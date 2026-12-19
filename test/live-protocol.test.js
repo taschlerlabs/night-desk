@@ -229,6 +229,24 @@ test('a company rule overrules Grok too: a smell of gas stays an emergency, and 
   }
 });
 
+test('an emergency that Grok sees in a plain repair alerts the manager', async () => {
+  for (const classifyMode of ['sync', 'background']) {
+    grokSays = { category: 'other_repair', emergency: true, safety_actions: [], contractor_trade: 'none' };
+    const ctx = await liveApp({ classifyMode });
+    try {
+      await post(ctx.base, '/api/intake', { phone: '+43 660 0000007', transcript: 'The bathroom tap drips.' });
+      const c = await waitUntil(async () => {
+        const one = (await get(ctx.base, '/api/state')).body.cases[0];
+        return byKind(one, 'manager_alert')?.state === 'done' ? one : null;
+      }, 3000, `the alert (${classifyMode})`);
+      assert.deepEqual([c.needsPerson, byKind(c, 'ticket')], [true, undefined], classifyMode);
+    } finally {
+      grokSays = {};
+      await ctx.app.close();
+    }
+  }
+});
+
 test('Grok cannot drop the safety steps, the contractor or the owner email of a company rule', async () => {
   grokSays = { safety_actions: [], contractor_trade: 'none', urgency: 'next_working_day', notify: [], tenant_pays: true, estimated_cost_eur: 50 };
   const ctx = await liveApp();

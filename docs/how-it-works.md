@@ -52,10 +52,10 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 Four principles hold for every case:
 
-1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious or add a problem, but never less serious. A disagreement puts a "Manager review" badge on the case.
-2. **Danger comes first.** The rules look for danger to people before anything else, so a fire counts even when the caller also asks about the bank.
-3. **When in doubt, a person decides.** A report becomes a ticket only if every part of it is harmless, such as a dripping tap or a question about a bill. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger.
-4. **A refusal wins.** If the plumber takes back a time, it disappears from the case, the texts and the drafts. The tenant and the manager hear it.
+1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious, but never less serious. They can also add a problem, a model only one that is at least as serious as what the rules found. A disagreement between a model and the rules puts a "Manager review" badge on the case.
+2. **Danger comes first.** The rules look for danger to people before anything else, so a fire gets help first, even when the caller also asks for new bank details. Those are never changed on a call. In the same sentence as an emergency, the request isn't flagged and stays in the transcript. In a later sentence, it is flagged as well.
+3. **When in doubt, a person decides.** A report becomes a ticket only if every part of it is harmless, such as a dripping tap or a question about a bill, and only as long as nothing else comes up on the call. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger. On a case that is already more than a ticket, a later sentence that no rule covers stays in the transcript, unless it names a threat or the agent opens it with `create_case`.
+4. **A refusal wins.** If the plumber takes back a time, it disappears from the case and from drafts that still wait. The tenant gets a new text, and the manager an alert. A draft that was already approved isn't changed, so the alert points to it.
 
 The rules in detail:
 
@@ -67,7 +67,7 @@ The rules in detail:
 - **Reports state what happened.** The insurance report and the morning briefing take the safety steps from the transcript: what the agent said and what the caller reported. A planned step never counts as done.
 - **Nobody on the way** is an alert of its own: if the contractor declines, doesn't answer or gives no time, the manager hears it at once. The tenant gets a text, and the agent says it with its next answer.
 - **Every case can be closed.** Approving the drafts closes a case in which every step is done. A ticket, a case that alerted the manager or a night without a contractor waits for the manager's click on "Close case".
-- **Fraud**: a caller who asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
+- **Fraud**: a caller who only asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
 
 ## How the server protects itself
 
@@ -86,6 +86,7 @@ The rules in detail:
 - A second harmless request on the same call stays in the transcript and gets no step of its own.
 - The board shows the newest case. An older one is still in `/api/state` and can be closed through the API.
 - On Mazed, nothing can be pushed into a running call. The agent says news with its next tool result.
+- Words a caller said before a case was open are lost if the server restarts at that moment.
 - After a server restart, the server no longer follows a contractor call that was under way. The manager is asked to call the contractor, and the contractor's agent can still report a time.
 - The arrival time is read only from clear English statements.
 

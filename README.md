@@ -60,7 +60,7 @@ Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays t
 
 ## Tests
 
-`npm test` runs 157 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, how a case is raised and closed, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
+`npm test` runs 159 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, how a case is raised and closed, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 
