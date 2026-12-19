@@ -8,7 +8,7 @@
   var hint = slide.getAttribute('title');
   var setPresenting = function (on) {
     document.body.classList.toggle('presenting', on);
-    // No hover tooltip on stage or in the recording.
+    // No hover tooltip while presenting.
     if (on) slide.removeAttribute('title'); else slide.setAttribute('title', hint);
     sessionStorage.setItem('nd-present', on ? '1' : '0');
   };

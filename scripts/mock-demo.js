@@ -1,4 +1,4 @@
-// npm run mock: the whole demo story in the terminal, with no API key and no credit.
+// npm run mock: the whole story in the terminal, with no API key.
 // Usage: npm run mock [-- --scenario locked_out] [-- --speed 0.2] [-- --serve]
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../src/config.js';

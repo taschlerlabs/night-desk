@@ -1,22 +1,12 @@
-import { classifyByRules, demoNow } from './rules.js';
-import { mainWater } from './orchestrator.js';
-
 // Watches the tenant agent's live Mazed sessions over Mazed's REST API, so the case never depends on the agent
 // choosing the right tool: GET {MAZED_API_URL}/sessions?agent_id=<tenant agent>&status=active finds the calls,
 // GET {MAZED_API_URL}/sessions/{id} reads each one's transcript while it runs. Read-only GETs, 5 s timeout each,
 // only with MAZED_AUTH_KEY set. The key is never logged.
+import { mazedGet } from './mazed-api.js';
+import { classifyByRules, demoNow } from './rules.js';
+import { seenSentence } from './transcript.js';
 
 const OVER = new Set(['completed', 'abandoned', 'ended', 'failed']);
-// What the agent says when the picture shows the problem: only a sentence that starts with "Yes, I can see",
-// "I can see" or "I see" counts, and only that sentence is shown. "Turn on your camera so I can see" never counts.
-const SEES = /^(?:yes,?\s+)?i (?:can )?see\b(?!,)/i;
-export function seenSentence(text) {
-  for (const sentence of String(text || '').split(/(?<=[.!?…])\s+/)) {
-    const clean = sentence.trim();
-    if (SEES.test(clean)) return clean;
-  }
-  return null;
-}
 // A caller sentence that names no known problem still opens the case after this long, if it has 6 words or more.
 const LOOSE_AFTER_MS = 20000;
 // The watchdog opens a case only within this long of the session start.
@@ -28,21 +18,12 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
   let stopped = true;
   let ticking = false;
 
-  const api = () => String(config.mazedApiUrl || '').replace(/\/+$/, '');
-  async function getJson(path) {
-    const res = await fetch(`${api()}${path}`, {
-      headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-      redirect: 'error',
-      signal: AbortSignal.timeout(5000),
-    });
-    return res.ok ? res.json().catch(() => null) : null;
-  }
-
   // Without a key it only checks the settings, often, so a key set at runtime starts the polls at once.
   // NIGHTDESK_MAZED_SESSION_POLL_MS=0 turns the watchdog off.
   const configured = () => Boolean(config.mazedAuthKey && config.mazedTenantAgent && Number(config.mazedSessionPollMs) !== 0);
   function schedule() {
     if (stopped) return;
+    clearTimeout(timer);
     const every = Math.max(20, Number(config.mazedSessionPollMs) || 2000);
     timer = setTimeout(tick, configured() ? every : Math.min(every, 100));
     timer.unref?.();
@@ -62,12 +43,7 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
   }
 
   async function poll() {
-    let list = null;
-    try {
-      list = await getJson(`/sessions?agent_id=${encodeURIComponent(config.mazedTenantAgent)}&status=active`);
-    } catch {
-      list = null;
-    }
+    const list = await mazedGet(config, `/sessions?agent_id=${encodeURIComponent(config.mazedTenantAgent)}&status=active`);
     const active = Array.isArray(list?.data) ? list.data.filter((s) => s && typeof s.id === 'string' && (!s.status || s.status === 'active')) : null;
     if (active) {
       const ids = new Set(active.map((s) => s.id));
@@ -102,7 +78,7 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
     if (!call) return sessions.delete(id);
     entry.busy = true;
     try {
-      const detail = await getJson(`/sessions/${encodeURIComponent(id)}`).catch(() => null);
+      const detail = await mazedGet(config, `/sessions/${encodeURIComponent(id)}`);
       if (!detail || detail.id !== id) return;
       addLines(call, entry, detail.transcript);
       const status = String(detail.status || '').toLowerCase();
@@ -131,7 +107,9 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
       call.transcript.push({ role, text, at: demoNow().toISOString(), source: 'mazed' });
       added = true;
     }
-    if (added) store.changed();
+    if (!added) return;
+    orchestrator.onTenantLines(call);
+    store.changed();
   }
 
   // One "Seen on camera" line per call from the agent's own words, unless the agent logged one itself.
@@ -150,7 +128,7 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
     const text = said.join(' ');
     const tenant = directory.findTenantByPhone(call.from);
     const loose = Date.now() - entry.startedAt > LOOSE_AFTER_MS && said.some((t) => t.split(/\s+/).filter(Boolean).length >= 6);
-    if (!classifyByRules(text, { language: tenant?.language }).matched && !mainWater(tenant, text, { demo: config.demoScenario }) && !loose) return;
+    if (!classifyByRules(text, { language: tenant?.language }).matched && !loose) return;
     await mcp.openFromServer(call, text, 'Opened by the server from the call transcript');
   }
 
@@ -163,6 +141,7 @@ export function createMazedWatch({ config, store, calls, mcp, orchestrator, dire
     // Reset forgets the watched sessions: a session still active is picked up again as a new call.
     reset() {
       sessions.clear();
+      schedule();
     },
     stop() {
       stopped = true;

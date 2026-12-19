@@ -1,3 +1,4 @@
+// Entry point: npm start.
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 
@@ -9,9 +10,9 @@ const key = config.accessKey ? 'key=***' : '';
 const url = (path, query = '') => `http://localhost:${port}${path}${[query, key].filter(Boolean).length ? `?${[query, key].filter(Boolean).join('&')}` : ''}`;
 
 const MODE_LINE = {
-  mazed: `MAZED mode: no xAI key, ${config.tenantModel} and ${config.plumberModel} on Mazed carry the calls, ${config.reasoningModel} reasons, demo buttons play scripted replays`,
+  mazed: `MAZED mode: no xAI key, ${config.tenantModel} and ${config.plumberModel} on Mazed carry the calls, ${config.reasoningModel} reasons, demo buttons play scripted calls`,
   xai: 'XAI mode: live xAI voice and text API',
-  scripted: 'SCRIPTED mode: NIGHTDESK_MOCK=1, scripted replays only, no xAI calls',
+  scripted: 'SCRIPTED mode: NIGHTDESK_MOCK=1, scripted calls only, nothing is phoned',
 };
 console.log(`Night Desk running in ${MODE_LINE[config.runMode]}`);
 console.log(`  Dashboard        ${url('/')}`);

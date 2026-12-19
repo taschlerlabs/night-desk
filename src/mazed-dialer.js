@@ -1,5 +1,6 @@
 // Places the plumber call as a real Mazed phone call: our backend asks Mazed's REST API to have the plumber agent
 // dial the plumber (POST {MAZED_API_URL}/calls). The agent then reads the case over /mcp/plumber.
+import { isSessionId, mazedGet, mazedUrl } from './mazed-api.js';
 
 // E.164: a leading + stays, spaces, slashes, dashes, dots and brackets go, 00 becomes + and a national 0 becomes +43.
 export function toE164(phone) {
@@ -11,8 +12,8 @@ export function toE164(phone) {
   return digits;
 }
 
-// Guards for real phone calls: only the team's own plumber phone is dialed, and only so often.
-export const ONLY_TEAM_PHONE = 'Only the team plumber phone is dialed in this demo';
+// Guards for real phone calls: only the phone in LIVE_PLUMBER_PHONE is dialed, and only so often.
+export const ONLY_TEAM_PHONE = 'Only the plumber phone in LIVE_PLUMBER_PHONE is dialed';
 export const DIAL_LIMIT = 'Dial limit reached, start the call in Mazed';
 const E164 = /^\+[1-9]\d{6,15}$/;
 
@@ -31,7 +32,6 @@ export function createMazedDialer({ config, store }) {
   const watchers = new Set();
   // Counted per server lifetime, across all cases: every real POST attempt, answered or not.
   const dials = { count: 0, lastAt: -Infinity };
-  const callsUrl = () => `${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/calls`;
 
   // The board is public. A Mazed error must not carry the auth key, even if the body echoes it.
   function forBoard(text) {
@@ -64,30 +64,21 @@ export function createMazedDialer({ config, store }) {
       clearTimeout(w.timer);
       watchers.delete(w);
     };
-    const get = async (url) => {
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => null);
-      return res?.ok ? res.json().catch(() => null) : null;
-    };
     // The call record carries only the session id: the words are in GET /sessions/{id}.
     const sessionOf = (reply) => {
       const id = reply && typeof reply === 'object' ? reply.session_id ?? reply.call?.session_id ?? reply.data?.session_id : null;
-      return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null;
+      return isSessionId(id) ? id : null;
     };
-    const readSession = async (sessionId) => (sessionId ? get(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(sessionId)}`) : null);
     const tick = async () => {
       if (w.stopped) return;
       if (isOver() || Date.now() - started > config.mazedPollMaxMs) return stop();
       try {
-        const reply = await get(`${callsUrl()}/${encodeURIComponent(callId)}`);
+        const reply = await mazedGet(config, `/calls/${encodeURIComponent(callId)}`);
         const raw = reply && typeof reply === 'object' ? reply.status ?? reply.state ?? reply.call?.status ?? reply.data?.status : null;
         const status = String(raw ?? '').toLowerCase().replace(/[^\w-]/g, '').slice(0, 30);
         const sessionId = sessionOf(reply);
         const wantSession = sessionId && (onTranscript || (!w.pickedUp && onPickedUp && !PICKED_UP.has(status)));
-        const session = wantSession ? await readSession(sessionId) : null;
+        const session = wantSession ? await mazedGet(config, `/sessions/${sessionId}`) : null;
         const transcript = Array.isArray(session?.transcript) ? session.transcript : null;
         if (transcript && onTranscript && !w.stopped) onTranscript(transcript);
         if (status && !ACTIVE.has(status) && !w.stopped && !isOver()) {
@@ -148,7 +139,7 @@ export function createMazedDialer({ config, store }) {
         const reason = !agentId ? 'No Mazed plumber agent is set' : 'The plumber number is not a phone number Mazed can dial';
         return fail(action, caseRecord, reason);
       }
-      // The contractors in the demo data are invented: a real call only ever goes to the team's own phone.
+      // The contractors in the demo data are invented: a real call only ever goes to the phone in LIVE_PLUMBER_PHONE.
       const team = toE164(config.livePlumberPhone);
       if (!E164.test(team) || to !== team) return fail(action, caseRecord, ONLY_TEAM_PHONE);
       const gapMs = dialBudget(config.mazedDialMinGapMs, 180000);
@@ -158,7 +149,7 @@ export function createMazedDialer({ config, store }) {
       dials.lastAt = Date.now();
       action.mazedDial = 'sending';
       try {
-        const res = await fetch(callsUrl(), {
+        const res = await fetch(mazedUrl(config, '/calls'), {
           method: 'POST',
           headers: { Authorization: `Bearer ${config.mazedAuthKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ agent_id: agentId, to: team }),

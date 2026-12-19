@@ -196,7 +196,7 @@ test('an unreachable Mazed shows the operator hint within 11 s', { timeout: 1500
   await post(base, `/api/reset?key=${KEY}`);
 });
 
-// Guards for real calls: only the team's own phone, and a global limit on how often Mazed is asked to dial.
+// Guards for real calls: only the phone in LIVE_PLUMBER_PHONE, and a global limit on how often Mazed is asked to dial.
 const plumberCase = (id) => ({ id, actions: [{ kind: 'call_contractor', state: 'running' }] });
 const TEAM = { phone: '+43 660 0000201' };
 const dialerConfig = (url, overrides = {}) => ({ plumberLeg: 'mazed', mazedAuthKey: 'mk-test', mazedApiUrl: url, mazedPlumberAgent: 'agt_plumber', livePlumberPhone: '+43 660 0000201', ...overrides });
@@ -220,7 +220,7 @@ test('a locksmith case never dials the invented locksmith number', async () => {
   assert.match(warn.reason, new RegExp(ONLY_TEAM_PHONE));
 });
 
-test('an empty or invalid team phone never dials', async () => {
+test('an empty or invalid LIVE_PLUMBER_PHONE never dials', async () => {
   const mazed = await fakeMazed(201, { id: 'call_x' });
   for (const livePlumberPhone of ['', 'LIVE_PLUMBER_PHONE', '123']) {
     const dialer = createMazedDialer({ config: dialerConfig(mazed.url, { livePlumberPhone }), store: { log: () => {} } });

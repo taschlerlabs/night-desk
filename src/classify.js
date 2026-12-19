@@ -1,3 +1,4 @@
+// Classification by Grok on the direct xAI path, with the keyword rules as the fallback.
 import { grokJson } from './xai.js';
 import { CATEGORIES, SAFETY_CODES, TRADES, URGENCIES, classifyByRules, normalizeClassification } from './rules.js';
 
@@ -28,14 +29,15 @@ function systemPrompt({ company, building, contractors, officeOpen }) {
     `Rule: ${company.emergency_rule}`,
     'Heating counts as an emergency only below 15 C. A tenant who is locked out pays the locksmith.',
     'Requests to change bank or payment details are fraud_attempt, never an emergency, no contractor.',
+    'Danger to people comes before anything else the caller mentions. Use unclear when no other category fits or you are not sure.',
     'Pick safety_actions only from the enum. Never invent locations, prices or promises.',
-    'Estimate the repair cost in EUR from the contractor rates below, including damage to other units. Use 0 if unknown.',
+    'Estimate the repair cost in euros from the contractor rates below, including damage to other units. Use 0 if unknown.',
     building ? `Building file: ${JSON.stringify(building)}` : 'The caller is not a known tenant.',
     `Contractors: ${JSON.stringify(contractors)}`,
   ].join('\n');
 }
 
-// Grok decides category, urgency and whom to notify. The company rules enforce the hard limits afterwards.
+// Grok decides category, urgency and whom to notify, inside the fixed lists. The orchestrator keeps the company rules on top.
 // Without a key (mock mode, or Grok carried by Mazed), the building rules decide.
 export async function classifyCase({ config, directory, description, tenant, building, officeOpen, timeoutMs = config.classifyTimeoutMs }) {
   const fallback = classifyByRules(description, { language: tenant?.language });

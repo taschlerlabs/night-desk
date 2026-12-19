@@ -1,3 +1,4 @@
+// The phone pages for the direct xAI path: the tenant's phone and the contractor's.
 import { api, esc, onState, query, wsUrl } from './common.js';
 import { createAudioContext, createPlayer, startMic, startRingtone } from './audio.js';
 
@@ -88,7 +89,7 @@ function finish() {
   if (role === 'contractor') show('answer', false);
 }
 
-// Matthias plays both roles: he mutes the tenant phone while he talks to the agent on the plumber phone.
+// One person can play both roles: mute the tenant phone while talking to the agent on the plumber phone.
 $('mute').addEventListener('click', () => {
   muted = !muted;
   $('mute').textContent = muted ? 'Unmute' : 'Mute';

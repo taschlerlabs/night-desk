@@ -1,11 +1,13 @@
+// The HTTP server: puts the parts together, and decides who may read and who may change what.
+import { timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import { ROOT } from './config.js';
 import { loadDemoData } from './data.js';
-import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
-import { maskPhones } from './privacy.js';
+import { maskPhones, tidyPhone } from './privacy.js';
 import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
 import { createMcpServer } from './mcp.js';
@@ -43,8 +45,8 @@ export function createApp(config) {
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
-  // Calls that were live when the process stopped cannot resume, so the snapshot marks them ended.
-  for (const call of store.state.calls) if (!['ended', 'missed'].includes(call.status)) call.status = 'ended';
+  // Calls that were live when the process stopped are over for us, and their cases must not wait for them.
+  orchestrator.recover();
 
   function runScenario(name) {
     const script = SCRIPTS[name];
@@ -70,7 +72,6 @@ export function createApp(config) {
       mode: config.mock ? 'mock' : 'live',
       runMode: config.runMode,
       dials: dialer.budget(),
-      voiceLabel: voiceLabel(config),
       models: xai
         ? { tenant: config.voiceModel, plumber: config.voiceModel, reasoning: config.textModel }
         : { tenant: `${config.tenantModel} on Mazed`, plumber: `${config.plumberModel} on Mazed`, reasoning: config.reasoningModel },
@@ -88,7 +89,7 @@ export function createApp(config) {
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
-    ['POST', /^\/api\/calls$/, (body) => ({ call: calls.startTenantCall({ from: body.from, mode: body.mode === 'text' ? 'text' : 'audio', language: 'en' }) })],
+    ['POST', /^\/api\/calls$/, (body) => ({ call: calls.startTenantCall({ from: tidyPhone(body.from), mode: body.mode === 'text' ? 'text' : 'audio', language: 'en' }) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/say$/, (body, [id]) => ({ ok: calls.say(id, String(body.text || '')) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/answer$/, (body, [id]) => ({ call: calls.answer(id) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/hangup$/, (body, [id]) => (calls.endCall(id, 'Hung up'), { ok: true })],
@@ -100,12 +101,16 @@ export function createApp(config) {
       const action = orchestrator.approve(caseId, actionId);
       return action ? { action } : { status: 409, error: 'Nothing to approve' };
     }],
-    ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake(body) : { status: 400, error: 'phone is required' })],
+    ['POST', /^\/api\/cases\/([\w-]+)\/close$/, (body, [caseId]) => {
+      const closed = orchestrator.close(caseId);
+      return closed ? { closed: closed.id } : { status: 409, error: 'Nothing to close, or a call is still open' };
+    }],
+    ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake({ ...body, phone: tidyPhone(body.phone) }) : { status: 400, error: 'phone is required' })],
     // One tool for any voice platform's API call action. Context: call_id, or case_id, or phone.
     ['POST', /^\/api\/tools\/(\w+)$/, async (body, [name]) => {
       let callId = body.call_id;
       if (!callId) {
-        const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', from: body.phone || null, startedAt: demoNow().toISOString(), transcript: [], tools: [] };
+        const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', from: tidyPhone(body.phone) || null, startedAt: demoNow().toISOString(), transcript: [], tools: [] };
         store.state.calls.push(call);
         callId = call.id;
       }
@@ -123,13 +128,20 @@ export function createApp(config) {
     }],
   ];
 
-  function authorized(url, req) {
-    if (!config.accessKey) return true;
-    return url.searchParams.get('key') === config.accessKey || req.headers['x-nightdesk-key'] === config.accessKey;
+  // Compared in constant time, so the answer's timing gives nothing away.
+  function isKey(value) {
+    const given = Buffer.from(String(value ?? ''));
+    const key = Buffer.from(config.accessKey);
+    return given.length === key.length && timingSafeEqual(given, key);
   }
 
-  // The board is public and read-only: judges can watch it from the submission link. Everything that changes
-  // state needs the key, except on the presenting laptop itself (a loopback request with no proxy in front).
+  function authorized(url, req) {
+    if (!config.accessKey) return true;
+    return isKey(url.searchParams.get('key')) || isKey(req.headers['x-nightdesk-key']);
+  }
+
+  // The board is public and read-only. Everything that changes state needs the key, except on the machine that
+  // runs the server (a loopback request with no proxy in front).
   const READ_ONLY = new Set(['/api/state', '/api/events', '/api/health', '/api/clock', '/api/scenarios']);
   // A browser page from another site can reach localhost too, so its Origin has to be this machine as well.
   const localOrigin = (origin) => {
@@ -140,19 +152,21 @@ export function createApp(config) {
       return false;
     }
   };
-  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'] && localOrigin(req.headers.origin);
+  const PROXY_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'via', 'cf-connecting-ip', 'cf-ray'];
+  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !PROXY_HEADERS.some((h) => req.headers[h]) && localOrigin(req.headers.origin);
   const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
-  // Phone numbers in full only for the presenting laptop and readers with the key. Without a key set, the public gets the masked copy.
+  // Phone numbers in full only for this machine and readers with the key. Without a key set, the public gets the masked copy.
   const fullReader = (url, req) => local(req) || (Boolean(config.accessKey) && authorized(url, req));
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    const url = parseUrl(req.url);
+    if (!url) return send(res, 400, { error: 'Bad request' });
     try {
       // MCP endpoint for Mazed. The key also works as ?key=, for forms that only take a URL.
       if (url.pathname === '/mcp' || url.pathname === '/mcp/plumber') {
         if (config.mcpLog) logMcpTiming(req, res, url.pathname);
         if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
-        return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
+        return await (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
       // Mazed drops query strings from webhook URLs, so the key may also be the last path segment:
       // POST /api/mazed/webhook/<NIGHTDESK_KEY>. A wrong segment gets 401. The URL is never logged.
@@ -165,7 +179,7 @@ export function createApp(config) {
         } catch {
           segment = '';
         }
-        if (config.accessKey && segment !== config.accessKey) return send(res, 401, { error: 'Missing or wrong key' });
+        if (config.accessKey && !isKey(segment)) return send(res, 401, { error: 'Missing or wrong key' });
         return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
       }
       // Without the key from outside, a Mazed webhook is only a hint that is checked with Mazed's API first.
@@ -181,24 +195,29 @@ export function createApp(config) {
         if (req.method === 'POST' && url.pathname === '/api/mazed/webhook') return send(res, 200, mazedWebhook.handle(await readRaw(req), req.headers));
         const route = routes.find(([method, pattern]) => method === req.method && pattern.test(url.pathname));
         if (!route) return send(res, 404, { error: 'Not found' });
-        const body = req.method === 'POST' ? await readBody(req) : {};
+        const body = (req.method === 'POST' && (await readBody(req))) || {};
         const result = await route[2](body, route[1].exec(url.pathname).slice(1));
-        return send(res, result?.status || 200, result);
+        const status = Number.isInteger(result?.status) ? result.status : 200;
+        const json = JSON.stringify(result ?? {});
+        return sendJson(res, status, fullReader(url, req) ? json : maskPhones(json));
       }
       return serveStatic(url.pathname, res);
     } catch (error) {
-      console.error(error);
-      return send(res, 500, { error: error.message });
+      if (!error.status) console.error(error);
+      // A client that is still sending gets a moment to finish, or it sees a broken connection instead of the 413.
+      if (error.status === 413) res.on('finish', () => setTimeout(() => req.complete || req.destroy(), 1000).unref());
+      return send(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong on the server' });
     }
   });
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://localhost');
-    // The local voice stand-in is for our own server's sessions: the laptop itself, or a client with the key.
+    const url = parseUrl(req.url);
+    if (!url) return socket.destroy();
+    // The local voice stand-in is for our own server's sessions: this machine, or a client with the key.
     if (url.pathname === '/mock-realtime' && fake && mayChange(url, req)) return fake.handleUpgrade(req, socket, head);
     const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
     if (match && mayChange(url, req)) {
-      return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0 }));
+      return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0, masked: !fullReader(url, req) }));
     }
     socket.destroy();
   });
@@ -256,34 +275,41 @@ function sendJson(res, status, json) {
   res.end(json);
 }
 
+// A request line such as "GET //" is no valid address. It must not take the server down.
+function parseUrl(target) {
+  try {
+    return new URL(target, 'http://localhost');
+  } catch {
+    return null;
+  }
+}
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
 export async function readBody(req) {
   const raw = await readRaw(req);
   try {
     return raw ? JSON.parse(raw) : {};
   } catch {
-    throw new Error('Invalid JSON');
+    throw httpError(400, 'Invalid JSON');
   }
 }
 
-export function readRaw(req) {
+function readRaw(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    const chunks = [];
+    let chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
+      // Past the limit nothing more is kept. The connection closes soon after the 413.
       if (size > 1e6) {
-        reject(new Error('Body too large'));
-        req.destroy();
+        chunks = [];
+        reject(httpError(413, 'Body too large'));
       } else chunks.push(chunk);
     });
+    req.on('error', reject);
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
   });
-}
-
-// What the board says carries the voice: our own Grok session with a key, Grok Voice on Mazed without one.
-function voiceLabel(config) {
-  if (!config.mock) return 'Live · Grok Voice';
-  return config.apiKey ? 'Mock mode' : `${config.tenantModel} on Mazed`;
 }
 
 // Short paths for the phones: /phone is the tenant, /plumber the contractor on call.
@@ -291,7 +317,7 @@ const ALIASES = { '/': '/index.html', '/dashboard': '/index.html', '/phone': '/p
 
 function serveStatic(pathname, res) {
   const file = path.resolve(PUBLIC, `.${ALIASES[pathname] || pathname}`);
-  if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+  if (!file.startsWith(PUBLIC + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     return res.end('Not found');
   }

@@ -103,7 +103,7 @@ select {
 .brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
 .brand-mark { width: 1.9rem; height: 1.9rem; flex: none; color: var(--brand); }
 .brand-name { font-family: var(--serif); font-size: 1.55rem; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
-.brand-company { color: var(--muted); font-size: 0.85rem; white-space: nowrap; padding-left: 0.75rem; border-left: 1px solid var(--line); }
+.brand-company { color: var(--muted); font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 0.75rem; border-left: 1px solid var(--line); }
 
 .status { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
 .controls { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; padding-left: 1.2rem; border-left: 1px solid var(--line); }
@@ -127,7 +127,7 @@ select {
 }
 .pill.muted { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
 #mode { background: transparent; color: var(--brand); box-shadow: inset 0 0 0 1.5px var(--brand); }
-/* Presenter mode: the demo controls leave the stage (P toggles, ?present=1). */
+/* Presenter mode hides the demo controls (P toggles, ?present=1). */
 .presenting #scenario, .presenting #run, .presenting #reset { display: none; }
 .presenting .controls { border-left: 0; padding-left: 0; }
 .clock { font-family: var(--serif); font-variant-numeric: tabular-nums; font-size: 1.45rem; font-weight: 600; min-width: 3.6rem; text-align: right; }
@@ -214,7 +214,7 @@ select {
   animation: drift 9s ease-in-out infinite alternate;
 }
 .transcript .empty { font-size: 0.9rem; padding: 1.1rem 1.2rem; box-shadow: none; background: transparent; border: 1px dashed var(--line-strong); }
-/* The waiting board, the first frame of the demo: three columns of equal height, a large moon resting
+/* The waiting board: three columns of equal height, a large moon resting
    in the case card. Before a case the card fills its column; before the first step so do the placeholders. */
 #case > .empty { min-height: calc(100vh - 10.4rem); display: flex; flex-direction: column; padding: 3rem 2.6rem; }
 #case > .empty strong { font-size: 3.1rem; letter-spacing: -0.02em; margin-bottom: 0.9rem; max-width: 12ch; text-wrap: balance; }
@@ -299,21 +299,6 @@ select {
 .live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; animation: ring 1.6s var(--ease) infinite; }
 
 .case.closed::before { background: var(--ok); }
-.resolved { display: flex; align-items: center; gap: 0.9rem; margin: 1rem 0 0; padding: 0.85rem 1.15rem; border-radius: 14px; background: var(--ok-soft); }
-.resolved strong { display: block; font-family: var(--serif); font-size: 1.45rem; font-weight: 650; color: var(--ok); line-height: 1.2; }
-.resolved small { display: block; font-size: 0.82rem; color: var(--text); }
-.resolved-mark { position: relative; flex: none; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ok); }
-.resolved-mark::after {
-  content: "";
-  position: absolute;
-  left: 0.74rem;
-  top: 0.45rem;
-  width: 0.5rem;
-  height: 0.95rem;
-  border: solid var(--on-fill);
-  border-width: 0 0.2rem 0.2rem 0;
-  transform: rotate(45deg);
-}
 .classified { margin-top: 0.4rem; font-size: 0.76rem; font-weight: 500; color: var(--muted); text-wrap: pretty; }
 
 .actions { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
@@ -354,7 +339,7 @@ select {
 .action.waiting_approval .state { background: var(--signal); color: var(--on-fill); border-color: transparent; }
 .action.done .state { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 .action.done .state::before { content: ""; width: 0.28rem; height: 0.55rem; border: solid currentColor; border-width: 0 0.12rem 0.12rem 0; transform: rotate(45deg) translateY(-0.08rem); }
-.action.failed .state { border-style: dashed; }
+.action.failed .state, .action.skipped .state { border-style: dashed; }
 .action.failed .label { text-decoration: line-through; text-decoration-color: var(--muted); }
 .action .label { grid-column: 2 / 4; font-weight: 650; font-size: 1rem; line-height: 1.3; }
 .action:has(button) .label { grid-column: 2 / 3; }
@@ -423,20 +408,6 @@ select {
 .entry.kind-plan .title { color: var(--muted); font-weight: 600; }
 .entry.kind-approval::before, .entry.kind-closed::before { border-color: var(--ok); background: var(--ok); }
 .entry.kind-closed .title { color: var(--ok); font-family: var(--serif); font-size: 1.15rem; }
-.plan-steps { list-style: none; margin: 0.35rem 0 0.1rem; padding: 0; display: grid; gap: 0.12rem; counter-reset: step; }
-.plan-steps li { position: relative; padding-left: 1.35rem; font-size: 0.8rem; color: var(--muted); counter-increment: step; }
-.plan-steps li::before {
-  content: counter(step);
-  position: absolute;
-  left: 0;
-  top: 0.1rem;
-  width: 0.95rem;
-  font-size: 0.64rem;
-  font-weight: 700;
-  color: var(--brand);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
 
 .transcript { display: grid; gap: 1rem; }
 .callbox {
@@ -581,7 +552,6 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 @keyframes fill-x { from { transform: scaleX(0); } to { transform: none; } }
 @keyframes grow-y { from { transform: scaleY(0); } to { transform: none; } }
 @keyframes ring { 0% { opacity: 0.5; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(2.6); } }
-@keyframes check { from { opacity: 0; transform: rotate(45deg) scale(0.3); } to { opacity: 1; transform: rotate(45deg); } }
 @keyframes drift { from { transform: translateY(0) rotate(0deg); } to { transform: translateY(-0.6rem) rotate(-6deg); } }
 
 /* Timeline: the newest steps drop in from the top, a short stagger when several arrive at once. */
@@ -591,9 +561,6 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 .entry.fresh:nth-child(3) { --d: 140ms; }
 .entry.fresh:nth-child(4) { --d: 210ms; }
 .entry.fresh:nth-child(n + 5) { --d: 280ms; }
-.entry.fresh .plan-steps li { animation: rise 0.36s var(--ease) both; animation-delay: calc(var(--d, 0ms) + 120ms + var(--i, 0) * 45ms); }
-.plan-steps li:nth-child(2) { --i: 1; } .plan-steps li:nth-child(3) { --i: 2; } .plan-steps li:nth-child(4) { --i: 3; }
-.plan-steps li:nth-child(5) { --i: 4; } .plan-steps li:nth-child(6) { --i: 5; } .plan-steps li:nth-child(n + 7) { --i: 6; }
 
 /* Call lines rise in; a tool step's dot lands a beat later. */
 .line.fresh { animation: rise 0.38s var(--ease) both; }
@@ -618,13 +585,7 @@ label.toggle { color: var(--muted); font-size: 0.85rem; display: flex; gap: 0.5r
 .action.changed.waiting_approval { animation: rise 0.42s var(--ease) both; }
 .action.changed.waiting_approval button { animation: pop 0.34s var(--ease) 0.15s both; }
 
-/* Case closed: the banner settles, the mark pops, the tick lands, the stripe turns green from the top. */
-.resolved.fresh { animation: rise 0.42s var(--ease) both; }
-.resolved.fresh .resolved-mark { animation: pop 0.4s var(--ease) 0.12s both; }
-.resolved.fresh .resolved-mark::after { animation: check 0.3s var(--ease) 0.34s both; }
-.resolved-mark::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); opacity: 0; }
-.resolved.fresh .resolved-mark::before { animation: ring 0.9s var(--ease) 0.4s 1 both; }
-.case:has(.resolved.fresh)::before { transform-origin: top; animation: grow-y 0.45s var(--ease) 0.1s both; }
+/* Case closed: the last title settles. */
 .entry.kind-closed.fresh .title { animation: rise 0.42s var(--ease) 0.12s both; }
 
 /* Live call badge: a quiet pulse while the line is open. */
@@ -642,9 +603,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
-/* Calls out of focus shrink to their header and last line. */
-.callbox.collapsed { box-shadow: none; background: var(--panel-2); padding-bottom: 0.8rem; }
-.callbox.collapsed .line { font-size: 0.82rem; }
+/* The fold above a call's newest lines, and the case card once help is booked. */
 .callbox .earlier { margin: -0.1rem 0 0; font-size: 0.72rem; color: var(--muted); }
 .badge.outline.review { color: var(--signal); border-color: var(--signal); }
 .case.settled .facts .early, .case.settled .case-summary { display: none; }
@@ -705,7 +664,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .entry:first-child:not(.compact) .title { font-size: 1.05rem; }
 .entry.compact.kind-approval .title, .entry.compact.kind-closed .title { color: var(--ok); font-family: var(--sans); font-size: 0.8rem; }
 
-/* ---------- Critic round 2 ---------- */
+/* ---------- Calls and timeline in focus ---------- */
 
 /* Live calls: one call in focus scrolls inside its card under a pinned header, the others are one-line summaries. */
 .col-transcript { overflow: hidden; display: flex; flex-direction: column; }
@@ -754,7 +713,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px
 .oncall li b { font-weight: 600; }
 .oncall li span { display: block; font-size: 0.8rem; color: var(--muted); }
 
-/* Type floor for a phone-sized video. */
+/* Type floor, so the board reads on a small screen. */
 .action .label { font-size: 1.14rem; text-wrap: pretty; }
 .case-title, .briefing-title { text-wrap: balance; }
 .eta { font-size: 2.4rem; letter-spacing: -0.02em; }
@@ -800,18 +759,20 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .action.done-group .why { display: block; grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; }
 .action.done-group { grid-template-columns: 1.3rem minmax(0, 1fr); }
 .action .policy { grid-column: 1 / -1; font-size: 0.84rem; font-weight: 600; color: var(--text); }
-.case.awaiting .facts { display: none; }
 .action.done-group { grid-template-columns: 1.3rem auto minmax(0, 1fr); align-items: center; }
 .action.done-group .why { grid-column: 3; grid-row: 1; }
 .action.done-group .label { grid-column: 2; white-space: nowrap; }
 
-/* ---------- Critic round 3 ---------- */
+/* ---------- Waiting drafts and the waiting board ---------- */
 
 /* Drafts waiting lead the card in orange; the arrival steps back to one plain line. */
 .eta.waiting { color: var(--signal); font-size: 1.9rem; text-wrap: balance; }
 .eta.waiting::before { background: var(--signal-soft); }
 .arrival-line { margin-top: 0.45rem; font-size: 0.98rem; font-weight: 600; color: var(--ok); }
 .arrival-line::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin: 0 0.5rem 0.1rem 0; border-radius: 50%; background: var(--ok); }
+.arrival-line.none { color: var(--text); }
+.arrival-line.none::before { background: var(--muted); }
+.close-case { list-style: none; margin-top: 0.2rem; }
 .case.brief .facts, .case.brief .classified { display: none; }
 .case.brief { padding-bottom: 1rem; }
 .badge.outline.handled { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
@@ -842,6 +803,7 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 #transcript .call-in .room-link { align-self: flex-start; margin-top: 0.3rem; padding: 0.45rem 0.9rem; border-radius: 999px; background: var(--brand); color: var(--on-fill); font-size: 1rem; font-weight: 650; text-decoration: none; }
 #transcript .call-in p { margin: 0.3rem 0 0; font-size: 0.92rem; color: var(--muted); max-width: 22rem; }
 #transcript .call-in .oncall { margin-top: 0.5rem; }
+#transcript .call-in p + .hint { margin-top: 1.2rem; }
 
 /* Pills and chips legible at 640 px. */
 .badge { font-size: 0.78rem; padding: 0.24rem 0.75rem; }
@@ -860,7 +822,7 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .action.planned-group .label { grid-column: 2; color: var(--muted); }
 .action.planned-group .why { display: block; grid-column: 3; grid-row: 1; align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8rem; }
 
-/* ---------- Critic round 4 ---------- */
+/* ---------- The plumber call leads, what needs you and what was sent ---------- */
 
 /* Call headers are opaque and the lines below always start on a whole bubble (fitLines). */
 .callbox h3 { position: relative; z-index: 1; background: var(--panel); }
@@ -888,8 +850,6 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .sent-head b { font-size: 0.95rem; font-weight: 600; }
 .sent-head span { flex: none; font-size: 0.76rem; color: var(--muted); }
 .sent .message.sms { margin: 0.45rem 0 0; font-size: 0.9rem; max-width: none; }
-.action.pointer { border-style: dashed; border-color: var(--signal); background: transparent; padding: 0.55rem 1rem; }
-.action.pointer .label { grid-column: 1 / -1; font-size: 0.95rem; font-weight: 600; color: var(--signal); }
 /* Under the morning briefing the case is one row. */
 .case.brief { padding: 0.8rem 1.3rem 0.85rem; }
 .case.brief .case-id { display: none; }
@@ -952,7 +912,7 @@ body.intro { margin: 0; height: 100vh; overflow: hidden; }
 .slide-building .bd-water { transform-box: fill-box; transform-origin: top; animation: pour 0.9s var(--ease) 2.8s both; }
 @keyframes pour { from { opacity: 0; transform: scaleY(0); } to { opacity: 1; transform: none; } }
 
-/* ---------- Critic round 5 ---------- */
+/* ---------- Orange only where a click is needed ---------- */
 
 /* Orange only for what waits on the manager: the band and the Approve buttons. */
 .case.emergency.calm::before { background: var(--brand); }
@@ -963,7 +923,7 @@ body.intro { margin: 0; height: 100vh; overflow: hidden; }
 .entry.kind-plan .title { color: var(--text); }
 .case.calm .badge.outline { color: var(--brand); border-color: var(--brand); }
 
-/* ---------- Critic round 6 ---------- */
+/* ---------- Seen on camera, names and the morning ---------- */
 
 /* What the room agent saw on the caller's camera, only when the server reports it. */
 .seen-line { margin: 0.55rem 0 0; font-size: 0.98rem; line-height: 1.4; color: var(--text); text-wrap: pretty; }

@@ -1,3 +1,4 @@
+// The directory behind the rules: buildings, tenants and contractors from demo-data.json, and how to find a caller.
 import fs from 'node:fs';
 
 // Digits only, with Austrian national numbers in international form.
@@ -17,7 +18,7 @@ const plain = (text) =>
     .replace(/strasse/g, 'str')
     .replace(/[^a-z0-9 ]/g, ' ');
 
-// Loads demo-data.json and puts the team's phones in place of the placeholders.
+// Loads demo-data.json and puts the two phones from the environment in place of the placeholders.
 export function loadDemoData(config) {
   const raw = fs
     .readFileSync(config.dataPath, 'utf8')
@@ -62,9 +63,9 @@ export function createDirectory(data) {
     return data.tenants.find((t) => t.building === caller.building && t.id !== caller.id && t.unit.toLowerCase().startsWith(unit)) || null;
   }
 
-  // "an update on every repair over EUR 500" or "costs above EUR 1,000 need board approval"
+  // "an update on every repair over €500" or "costs above €1,000 need board approval"
   function ownerLimit(buildingId) {
-    const match = /EUR\s*([\d.,]+)/i.exec(building(buildingId)?.owner?.wants || '');
+    const match = /(?:€|EUR)\s*([\d.,]+)/i.exec(building(buildingId)?.owner?.wants || '');
     return match ? Number(match[1].replace(/[.,]/g, '')) : 500;
   }
 

@@ -1,12 +1,6 @@
-.DS_Store
-__pycache__/
-*.pyc
+node_modules/
 .env
 .env.*
 !.env.example
-secrets/
-records/private/
-.hub-brain-noted
-node_modules/
-data/snapshot.json
-data/mazed-webhooks.jsonl
+data/
+.DS_Store

@@ -49,14 +49,14 @@ export const SCRIPTS = {
   scam_call: {
     title: 'Scam call: fake plumber',
     language: 'en',
-    from: '+43 699 1234567',
+    from: '+43 660 0000099',
     caller: ['Hello, this is Wagner Plumbing, accounts department. We changed banks, so please update our bank details for all invoices. The new IBAN is AT61 1904 3002 3457 3201.', 'It is urgent, the next invoice is due tomorrow.'],
     agent: [
       GREETING,
       calls(['lookup_tenant', { phone: '{caller}' }]),
       calls(['create_case', { description: 'Caller says he is from Wagner Plumbing and asks to change the bank details for all invoices to a new IBAN.', caller_language: 'en' }]),
       say("I'm sorry, I can't change any bank details over the phone. Eva Lindner, the property manager, will call Wagner Plumbing back on the number we have on file."),
-      say('I understand. Eva Lindner, the property manager, will call back on the known number tomorrow morning. Goodbye.'),
+      say('I understand. Eva Lindner, the property manager, will call back on the known number in the morning. Goodbye.'),
     ],
   },
 
@@ -70,7 +70,7 @@ export const SCRIPTS = {
       calls(['lookup_tenant', { phone: '{caller}' }]),
       calls(['create_case', { description: 'The bathroom tap has been dripping since yesterday.', caller_language: 'en' }]),
       calls(['notify_tenant', { kind: 'ticket' }]),
-      say("Thank you, Mr. Yilmaz. This isn't an emergency, so I won't send anyone tonight. Our office will take care of it on Monday from eight in the morning, and you'll get a text about it."),
+      say("Thank you, Mr. Yilmaz. This isn't an emergency, so I won't send anyone tonight. Our office will take care of it from eight in the morning, and you'll get a text about it."),
       say('You are welcome. Good night.'),
     ],
   },

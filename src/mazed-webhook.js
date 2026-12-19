@@ -1,16 +1,16 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { demoNow } from './rules.js';
-
 // Mazed posts JSON for session.completed, transfer.requested, report.generated and deployment.updated.
 // The payload fields are not documented yet, so every body is kept as it came and read with care.
+import fs from 'node:fs';
+import path from 'node:path';
+import { isSessionId, mazedGet } from './mazed-api.js';
+import { readTranscript } from './transcript.js';
 
 const FINISHED = /complet|finish|ended|end$|hangup|hung_up|fail/i;
 // Session states that mean the call is over.
 const OVER = ['completed', 'abandoned', 'ended', 'failed', 'error', 'timeout'];
 
 export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
-  // A finished plumber call ends before the tenant's: the demo plays it that way, so it is matched first.
+  // The plumber call usually ends before the tenant's, so it is matched first.
   function liveCall(sessionId) {
     const live = [...(plumberMcp?.liveCalls() || []), ...mcp.liveCalls()];
     return live.find((c) => sessionId && c.mazedSessionId === sessionId) || plumberMcp?.liveCalls().at(-1) || mcp.liveCalls().at(-1) || null;
@@ -91,26 +91,15 @@ export function createMazedWebhook({ config, store, calls, mcp, plumberMcp }) {
 
   async function verifyAndFinish(raw) {
     const { body, sessionId } = parse(raw);
-    const id = typeof sessionId === 'string' && /^[\w-]{1,64}$/.test(sessionId) ? sessionId : null;
+    const id = isSessionId(sessionId) ? sessionId : null;
     if (!id) return ignored('The event names no session');
     if (!config.mazedAuthKey) return ignored('No Mazed key is set to check the session');
     while (recent.length && Date.now() - recent[0] > 60000) recent.shift();
     if (verifying.has(id) || recent.length >= 30) return ignored('Too many unverified events');
     verifying.add(id);
     recent.push(Date.now());
-    let session = null;
-    try {
-      const res = await fetch(`${String(config.mazedApiUrl || '').replace(/\/+$/, '')}/sessions/${encodeURIComponent(id)}`, {
-        headers: { Authorization: `Bearer ${config.mazedAuthKey}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-      });
-      session = res.ok ? await res.json().catch(() => null) : null;
-    } catch {
-      session = null;
-    } finally {
-      verifying.delete(id);
-    }
+    const session = await mazedGet(config, `/sessions/${id}`);
+    verifying.delete(id);
     if (!isObject(session) || session.id !== id) return ignored('Mazed does not know this session');
     const status = String(session.status || '').toLowerCase();
     if (!OVER.includes(status)) return ignored(`The session is ${clean(status) || 'not over'}`);
@@ -152,19 +141,3 @@ const clean = (value) => String(value ?? '').replace(/[^\w.-]/g, '').slice(0, 40
 const isObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const first = (...values) => values.find((v) => v !== undefined && v !== null && v !== '');
 
-// Accepts a plain string or a list of turns in the usual shapes ({ role, text }, { speaker, content }, ...).
-export function readTranscript(value) {
-  const at = demoNow().toISOString();
-  if (typeof value === 'string') return value.trim() ? [{ role: 'caller', text: value.trim(), at }] : [];
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((turn) => {
-      if (typeof turn === 'string') return { role: 'caller', text: turn, at };
-      const who = String(first(turn?.role, turn?.speaker, turn?.from) || '').toLowerCase();
-      const text = first(turn?.text, turn?.content, turn?.message, turn?.transcript);
-      if (typeof text !== 'string' || !text.trim()) return null;
-      const role = /agent|assistant|bot|ai/.test(who) ? 'agent' : /system|tool/.test(who) ? 'system' : 'caller';
-      return { role, text: text.trim(), at };
-    })
-    .filter(Boolean);
-}
