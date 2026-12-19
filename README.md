@@ -31,16 +31,13 @@ Speed matters here: in Germany, the average claim for water damage from pipes in
 ## How it works
 
 ```mermaid
-flowchart TB
-    tenant(["Tenant<br/>video call"]) <--> percept["Agent on Mazed<br/>Percept 1 + Grok 4.5"]
-    plumber(["Plumber<br/>phone call"]) <--> voice["Agent on Mazed<br/>Grok Voice 3.0"]
-    percept <-->|MCP tools| server
-    voice <-->|MCP tools| server
-    subgraph server["Night Desk server (Node.js)"]
-        rules["Company rules<br/>and building file"] --> plan["Case, plan,<br/>texts and drafts"]
-    end
-    server -->|live events| board["Board"]
-    manager(["Manager"]) -->|Approve| board
+flowchart LR
+    tenant(["Tenant"]) <-->|video call| percept["Percept 1 + Grok 4.5<br/>on Mazed"]
+    percept <-->|MCP| server["<b>Night Desk server</b><br/>company rules, building file,<br/>case, plan, drafts"]
+    server <-->|MCP| voice["Grok Voice 3.0<br/>on Mazed"]
+    voice <-->|phone call| plumber(["Plumber"])
+    server -->|live| board["Board"]
+    board <-->|approves| manager(["Manager"])
 ```
 
 [Mazed](https://mazed.ai) carries both conversations. The server follows the live call, so it opens the case and starts every step as soon as the caller has said what happened, without waiting for the agent to pick a tool. With an xAI key, it can also run the calls itself through the Grok Voice API. [How it works](docs/how-it-works.md) has the details.
