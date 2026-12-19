@@ -149,10 +149,31 @@ test('the insurance report states only safety steps the transcript shows', async
   assert.equal(action([agent('Close the shut-off valve under the sink.')]), 'By phone, we told the tenant to close the shut-off valve under the sink.', 'told, not done');
   assert.equal(action([agent('Close the shut-off valve under the sink.'), caller('Okay, I closed the valve.')]), 'By phone, we told the tenant to close the shut-off valve under the sink. The tenant reported closing a shut-off valve.');
   assert.match(action([caller('I shut the main valve in the basement.')]), /^The tenant reported closing the main water valve\.$/);
-  for (const text of ["I can't get the main valve closed.", 'Should the main valve be closed?', 'I have not closed the valve.', 'The main valve is in the basement, right.']) {
+  // Nothing the caller did not clearly report, whatever the speech recognizer writes.
+  for (const text of [
+    "I can't get the main valve closed.", 'I can’t get the valve closed.', 'The valve isn’t closed.', 'The valve won’t stay shut.', 'I have not closed the valve.',
+    'Nobody has closed the main valve.', 'I am unable to get the main valve shut.', 'No valve is closed.', 'Should the main valve be closed?',
+    'How do I get the valve closed', 'I need to get the main valve closed', 'I want the main valve closed now.', 'I will have the valve closed in a minute.',
+    'When the valve is closed the water stops.', 'I closed the kitchen door, the valve is stuck.', 'The main valve is behind a door that is shut.',
+    'The basement is closed, so I have no way to the valve.', 'The main valve is in the basement, right.', 'I think I closed the valve.', 'I closed the valve and then I opened it again.',
+  ]) {
     const { closedLocal, closedMain } = recordedSafety(codes, [caller(text)]);
     assert.deepEqual([closedLocal, closedMain], [false, false], text);
   }
+  const done = (text) => { const { closedLocal, closedMain } = recordedSafety(codes, [caller(text)]); return [closedLocal, closedMain]; };
+  assert.deepEqual(done('I closed the valve under the sink but the main valve is stuck.'), [true, false]);
+  assert.deepEqual(done('Yes, we’ve just turned off the main water valve.'), [false, true]);
+  assert.deepEqual(done('Okay, the valve under the sink is closed now.'), [true, false]);
+  // Nor any advice the agent did not give: questions, negations and other meanings.
+  const all = [...codes, 'call_112', 'leave_building', 'ventilate_no_flames'];
+  for (const text of [
+    'Do you know where the main water valve is?', 'Don’t close the main water valve yet.', 'The plumber will close the main valve when he arrives.',
+    'Have you already closed the shut-off valve under the sink?', 'I can see the picture now, thank you.', 'Your camera picture is dark.', 'I see water close to an outlet.',
+    'Did you call 112?', "You don't need to call 112.", 'Is a window open?', 'Can you leave the apartment?', 'If it gets worse, call 112.',
+  ]) assert.deepEqual(recordedSafety(all, [agent(text)]).advised, [], text);
+  // What the server gives the agent to read out counts in full.
+  assert.deepEqual(recordedSafety(codes, [agent(safetySteps(codes, building).join(' '))]).advised, ['close_local_valve', 'close_main_valve_if_needed', 'avoid_electrics', 'take_photos']);
+  assert.deepEqual(recordedSafety(['leave_building', 'ventilate_no_flames', 'call_112'], [agent(safetySteps(['leave_building', 'ventilate_no_flames', 'call_112'], building).join(' '))]).advised, ['leave_building', 'ventilate_no_flames', 'call_112']);
 });
 
 test("the manager's summary says it when the contractor never confirmed", () => {
@@ -160,4 +181,16 @@ test("the manager's summary says it when the contractor never confirmed", () => 
   const summary = (state, eta) => managerSummary({ ...input, caseRecord: { category: 'water_damage', summaryEn: 'A pipe burst', eta, actions: [{ kind: 'call_contractor', state }] } });
   assert.match(summary('failed', null), /Wagner Plumbing did not confirm an arrival time, please follow up\.$/);
   assert.match(summary('done', { arrival: '03:20' }), /Wagner Plumbing confirmed arrival at about 03:20\.$/);
+});
+
+test('emergencies in plain words are no next-day ticket, and a bank next door is no fraud', () => {
+  for (const [text, category] of [
+    ['Someone broke into my apartment', 'break_in'], ['There was a break in', 'break_in'], ['Somebody has broken in', 'break_in'],
+    ['The elevator stopped and I am inside', 'elevator_stuck'], ['It is 12 degrees in here, the heater is dead', 'heating_failure'],
+    ['There is water under my sink', 'water_damage'], ['The toilet overflows', 'water_damage'], ['The bank next door has a water leak, it comes into my flat', 'water_damage'],
+  ]) {
+    const c = classifyByRules(text);
+    assert.deepEqual([c.category, c.emergency], [category, true], text);
+  }
+  for (const text of ['We changed banks, please update our bank details', 'Our bank has changed', 'Please use the new IBAN']) assert.equal(classifyByRules(text).category, 'fraud_attempt', text);
 });

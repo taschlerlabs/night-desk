@@ -85,28 +85,65 @@ export function seenSentence(text) {
   return null;
 }
 
-// What the transcript shows about the safety steps: the advice the agent gave in its own words, and the valves the
-// caller said were closed. A planned step, a question or a failed attempt never counts as done.
+// What the transcript shows about the safety steps: the advice the agent gave, and the valves the caller closed.
+// An insurer reads the result, so only a clear statement counts: an instruction from the agent ("Close the valve under
+// the sink"), a report from the caller ("I closed the main valve"). A question, a negation, a plan or anything unclear
+// is left out, because a missing line does less harm than a false one.
+const LEAD_IN = String.raw`^(?:(?:okay|ok|yes|yeah|good|alright|right|so|and|then|first|now|next|also|please)\s+)*`;
+const INSTRUCTION = String.raw`${LEAD_IN}(?:you (?:should|must|need to|have to)\s+|i need you to\s+|make sure (?:to|you)\s+|remember to\s+)?(?:please\s+)?`;
+const instruction = (words) => new RegExp(INSTRUCTION + words, 'i');
 const ADVICE = {
-  close_local_valve: /\b(close|shut|turn)\b.*\b(shut-?off valve|(valve|tap) under)/i,
-  close_main_valve: /\bmain (water )?valve\b/i,
-  avoid_electrics: /\b(outlets?|sockets?|electrical)\b/i,
-  take_photos: /\b(photos?|pictures?)\b/i,
-  leave_building: /\bleave the (apartment|building)\b/i,
-  call_112: /\b(112|one one two)\b/i,
-  ventilate_no_flames: /\bwindows?\b/i,
-  stay_outside: /\b(wait|stay) outside\b/i,
+  close_local_valve: instruction(String.raw`(?:close|shut|turn off) the (?:[\w-]+ ){0,3}valve under (?:the|your) sink\b`),
+  close_main_valve: instruction(String.raw`(?:close|shut|turn off) the main (?:water )?valve\b`),
+  avoid_electrics: instruction(String.raw`(?:stay|keep) (?:well )?(?:away from|clear of) .*\b(?:outlets?|sockets?|electric\w*)\b`),
+  take_photos: instruction(String.raw`take (?:a |some |a few |a couple of )?(?:photos?|pictures?)\b`),
+  leave_building: instruction(String.raw`leave the (?:apartment|building)\b`),
+  call_112: instruction(String.raw`(?:call|dial) (?:the emergency number )?(?:112|one one two)\b`),
+  ventilate_no_flames: instruction(String.raw`open (?:the|all the|your) windows?\b`),
+  stay_outside: instruction(String.raw`(?:wait|stay) outside\b`),
 };
-const CLOSED = /\b(closed|shut|turned off)\b/i;
-const NOT_CLOSED = /\b(not|never|cannot|if|should|shall|tried|trying|almost)\b|n't\b|\?/i;
+const MAIN_VALVE_PLACE = /^the main (?:water )?valve is (?:here|in|at|behind)\b/i;
+const IF_WATER = /\bif (?:the )?water\b/i;
+const I_CLOSED = new RegExp(String.raw`${LEAD_IN}(?:i|we)(?:'ve| have)?(?: just| now| already)? (?:closed|shut|turned off) (?:the|that|this) (?:[\w-]+ ){0,3}valve\b`, 'i');
+const IS_CLOSED = new RegExp(String.raw`${LEAD_IN}the (?:[\w-]+ ){0,3}valve(?: under the sink| in the basement)? is (?:now |already )?(?:closed|shut)(?: now| already)?$`, 'i');
+const OPENED = /\b(?:re-?)?open(?:ed)?\b/i;
+const UNCLEAR = /\b(?:not|never|no|nobody|cannot|almost|nearly|half\w*|part\w*|wrong|try|tried|trying|think|maybe|if|when|until|later|yesterday)\b|n't\b/i;
+
+// Sentences without a question mark, each with its clauses.
+function statements(lines, role) {
+  return lines
+    .filter((l) => l.role === role)
+    .flatMap((l) => String(l.text || '').replace(/[\u2018\u2019]/g, "'").split(/(?<=[.!?])\s+/))
+    .filter((sentence) => !sentence.includes('?'))
+    .map((sentence) => ({ sentence, clauses: sentence.split(/[,;:.!]+|\s+but\s+|\s+and\s+(?=(?:then |i |we |close|shut|turn|stay|keep|take|leave|call|dial|open|wait))/i).map((c) => c.trim()).filter(Boolean) }));
+}
+
 export function recordedSafety(codes, lines) {
-  const spoken = (role) => lines.filter((l) => l.role === role).flatMap((l) => String(l.text || '').split(/(?<=[.!?])\s+/));
-  const agent = spoken('agent');
-  const closed = spoken('caller').filter((t) => CLOSED.test(t) && /\bvalve\b/i.test(t) && !NOT_CLOSED.test(t));
-  const isMain = (t) => /\b(main|basement|red wheel)\b/i.test(t);
-  return {
-    advised: (codes || []).filter((code) => ADVICE[code] && agent.some((t) => ADVICE[code].test(t))),
-    closedLocal: closed.some((t) => !isMain(t)),
-    closedMain: closed.some(isMain),
-  };
+  const advised = new Set();
+  for (const { sentence, clauses } of statements(lines, 'agent')) {
+    // "If the water keeps coming, close the main valve" is advice with a condition. Any other condition is unclear.
+    const ifWater = IF_WATER.test(sentence);
+    const conditional = /\bif\b(?! you can)/i.test(sentence);
+    for (const clause of clauses) {
+      if (ADVICE.close_main_valve.test(clause) || (ifWater && MAIN_VALVE_PLACE.test(clause))) {
+        if (ifWater) advised.add('close_main_valve_if_needed');
+        else if (!conditional) advised.add('close_main_valve');
+      }
+      if (conditional) continue;
+      for (const [code, pattern] of Object.entries(ADVICE)) if (code !== 'close_main_valve' && pattern.test(clause)) advised.add(code);
+    }
+  }
+  let closedLocal = false;
+  let closedMain = false;
+  for (const { clauses } of statements(lines, 'caller')) {
+    for (const clause of clauses) {
+      if (OPENED.test(clause)) closedLocal = closedMain = false;
+      else if ((I_CLOSED.test(clause) || IS_CLOSED.test(clause)) && !UNCLEAR.test(clause)) {
+        if (/\b(?:main|basement|red wheel)\b/i.test(clause)) closedMain = true;
+        else closedLocal = true;
+      }
+    }
+  }
+  const planned = (codes || []).flatMap((code) => (code === 'close_main_valve' ? ['close_main_valve', 'close_main_valve_if_needed'] : [code]));
+  return { advised: planned.filter((code) => advised.has(code)), closedLocal, closedMain };
 }

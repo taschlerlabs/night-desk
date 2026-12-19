@@ -54,7 +54,6 @@ const CALL_STATUS = { connecting: 'Connecting', answered: 'Connecting', live: 'L
 function classifiedLine(by) {
   if (by.source === 'grok') return `Classified by Grok (${esc(by.model)}) in ${(by.ms / 1000).toFixed(1)} s`;
   if (by.source === 'agent') return `Classified on the call by the agent (${esc(by.model || models.reasoning)} reasoning${by.platform === 'mazed' || !by.platform ? ' on Mazed' : ''}), checked against company rules`;
-  if (by.overruled) return "Classified by the company rules, the agent's choice was overruled";
   return `Classified by the company rules${by.note ? `, ${esc(by.note)}` : ''}`;
 }
 
@@ -339,7 +338,7 @@ const duration = (call) => {
   return `<span class="elapsed"${live}>${mmss(Date.now() + clockOffset - start)}</span>`;
 };
 
-// A phone number as the public board shows it. Same rule as src/privacy.js: prefix and the last two digits.
+// A phone number as the public board shows it, in the form of src/privacy.js: prefix and the last two digits.
 // A number that is already masked, or not a phone number, is left unchanged.
 function maskPhone(n) {
   const value = String(n || '');

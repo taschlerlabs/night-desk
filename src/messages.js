@@ -29,12 +29,13 @@ const reportOf = (contractor) => REPORT_OF[contractor?.trade] || "the contractor
 // The safety steps as the insurance report names them.
 const SAFETY_ADVICE = {
   close_local_valve: 'to close the shut-off valve under the sink',
-  close_main_valve: 'to close the main water valve if the water kept coming',
-  avoid_electrics: 'to keep clear of outlets near the water',
+  close_main_valve: 'to close the main water valve',
+  close_main_valve_if_needed: 'to close the main water valve if the water kept coming',
+  avoid_electrics: 'to stay away from anything electrical near the water',
   take_photos: 'to take photos',
   leave_building: 'to leave the apartment',
   call_112: 'to call 112',
-  ventilate_no_flames: 'to open the windows and use no open flame',
+  ventilate_no_flames: 'to open the windows',
   stay_outside: 'to wait outside',
 };
 

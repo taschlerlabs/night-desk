@@ -127,7 +127,7 @@ export function classifyByRules(description, { language } = {}) {
   // Every specific branch below is a real match. Only the plain fallback leaves the decision open.
   const hit = (fields) => ({ ...base, ...fields, safety_actions: [...(fields.safety_actions || [])], matched: true });
 
-  if (has(text, /(bank|iban|account details|konto|bankverbindung|ueberweis|überweis|payment details)/)) {
+  if (has(text, /(iban|\bbank (details|data|account|transfer)|\bchang\w*\b.{0,20}\bbanks?\b|\bnew bank\b|\bbank\b.{0,20}\bchang|account (details|number)|konto\b|bankverbindung|bankdaten|ueberweis|überweis|payment details)/)) {
     return hit({ category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern, so they are never changed on a call.' });
   }
   if (has(text, /(\bgas\b|gasgeruch|smell of gas)/)) {
@@ -146,7 +146,8 @@ export function classifyByRules(description, { language } = {}) {
   const personTrapped = /(trapped|eingeschlossen|eingesperrt)/.test(text)
     || (/\b(stuck|stecke|stecken|steckt)\b/.test(text)
       && /\b(someone|somebody|person|people|neighbor|neighbour|child|children|jemand|nachbar\w*|i am stuck|i'm stuck|we are stuck|we're stuck|ich stecke|wir stecken)\b/.test(text));
-  if (has(text, inElevator) && personTrapped) {
+  const insideStopped = /\b(i am|i'm|we are|we're|(someone|somebody) is|people are)\b.{0,20}\binside\b/.test(text) && /\b(stopped|stuck|broken|not moving|won't (move|open))\b/.test(text);
+  if (has(text, inElevator) && (personTrapped || insideStopped)) {
     return hit({ category: 'elevator_stuck', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.elevator_stuck, notify: ['tenant_text', 'manager_alert'], summary_en: 'A person is stuck in the elevator', reasoning: 'A person trapped in the elevator is an emergency under the company rules.' });
   }
   const tap = has(text, /(tap|faucet|wasserhahn|hahn|toilet|wc|spülung)/) && has(text, /(drip|tropf|runs|rinnt)/);
@@ -155,15 +156,15 @@ export function classifyByRules(description, { language } = {}) {
     return hit({ contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water waits for the next working day under the company rules.' });
   }
   // A bill or no hot water is not water damage. A floor or a wall in that sentence is a place, not a leak.
-  const activeLeak = /(\bleak|\bburst|\bflood(?:ing|ed|s)?\b|drip|\bpipe|everywhere|pouring|gushing|spraying|coming out|running out|keeps coming|tropf|geplatzt|undicht|überall|überschwemm|rohr)/;
-  const wetPlace = /(floor|boden|wall|wand|ceiling|decke)/;
+  const activeLeak = /(\bleak|\bburst|\bflood(?:ing|ed|s)?\b|drip|\bpipe|everywhere|pouring|gushing|spraying|coming out|running out|keeps coming|overflow|tropf|geplatzt|undicht|überall|überschwemm|rohr)/;
+  const wetPlace = /(floor|boden|wall|wand|ceiling|decke|under (the|my|our) (sink|kitchen))/;
   if (has(text, /(bill|invoice|rechnung|abrechnung)/) && !has(text, activeLeak)) {
     return hit({ category: 'general_question', summary_en: 'Question about a bill', reasoning: 'A billing question waits for the office on the next working day.' });
   }
   if (has(text, /(hot water|warm water|warmwasser|warmes wasser)/) && !has(text, activeLeak)) {
     return hit({ contractor_trade: 'plumber', summary_en: 'No hot water', reasoning: 'No hot water is a repair for the next working day under the company rules.' });
   }
-  const strongLeak = has(text, /(burst pipe|pipe (has )?burst|pipe is leaking|leaking pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|rohrbruch|undicht|geplatzt|überschwemm)/);
+  const strongLeak = has(text, /(burst pipe|pipe (has )?burst|pipe is leaking|leaking pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|overflow|rohrbruch|undicht|geplatzt|überschwemm)/);
   if ((has(text, /(water|wasser)/) && (has(text, activeLeak) || has(text, wetPlace))) || strongLeak) {
     return hit({
       category: 'water_damage',
@@ -177,13 +178,13 @@ export function classifyByRules(description, { language } = {}) {
       reasoning: 'Running water outside office hours is an emergency under the company rules.',
     });
   }
-  if (has(text, /(break-in|broken into|burglar|einbruch|eingebrochen)/)) {
+  if (has(text, /(break[- ]in\b|\bbroken? in(to)?\b|burglar|einbruch|eingebrochen)/)) {
     return hit({ category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.break_in, contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency under the company rules.' });
   }
   if (has(text, /(locked out|lock(ed)? (myself|herself|himself|themselves|ourselves) out|locked myself|lost my keys?|keys? (is|are) (still )?inside|ausgesperrt|schlüssel|schluessel)/)) {
     return hit({ category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Being locked out is an emergency under the company rules, and the tenant pays the locksmith.' });
   }
-  if (has(text, /(heating|heizung|radiator|heizkörper)/)) {
+  if (has(text, /(heating|\bheater|no heat\b|heizung|radiator|heizkörper)/)) {
     const degrees = /(\d{1,2})\s*(°|grad|degrees)/.exec(text);
     const cold = (degrees && Number(degrees[1]) < 15) || has(text, /(freezing|eiskalt|no heat)/);
     return hit({ category: 'heating_failure', emergency: Boolean(cold), urgency: cold ? 'immediate' : 'next_working_day', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: cold ? 'A heating failure below 15 C is an emergency under the company rules.' : 'A heating problem above 15 C waits for the next working day.' });

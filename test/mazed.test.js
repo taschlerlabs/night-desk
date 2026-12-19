@@ -1429,3 +1429,13 @@ test('an unknown caller who gives name and address later gets the building file,
   await tool(session, 'lookup_tenant', { name: 'Nikolas Taschler', address: 'Margaretenstrasse 42' }, '?phone=');
   assert.equal((await state()).cases[0].actions.length, MAIN_PLAN.length);
 });
+
+test('a gas alert gets its address as soon as the caller is identified', async () => {
+  const { session } = await connect('?phone=');
+  await tool(session, 'create_case', { description: 'There is a strong smell of gas' }, '?phone=');
+  assert.match(byKind((await state()).cases[0], 'manager_alert').detail, /address not known yet/);
+  await tool(session, 'lookup_tenant', { name: 'Nikolas Taschler', address: 'Margaretenstrasse 42' }, '?phone=');
+  const s = await state();
+  assert.match(byKind(s.cases[0], 'manager_alert').detail, /^Gas smell at Margaretenstrasse 42, 1050 Vienna, Apt 7/);
+  assert.ok(s.timeline.some((e) => e.title === 'Manager alerted with the address'));
+});

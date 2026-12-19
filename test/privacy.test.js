@@ -104,3 +104,14 @@ test('a phone number from the settings is tidied into a form that gets masked', 
     if (tidy) assert.match(maskPhones(tidy), /••• •• 07$/);
   }
 });
+
+test('numbers in other forms are masked too, and no foreign country code is guessed', () => {
+  for (const raw of ['436600000007', '(0660) 000 00 07', '0660.000.0007']) {
+    for (const json of [JSON.stringify({ detail: raw }), JSON.stringify({ text: `Call me on ${raw} please` })]) {
+      assert.match(maskPhones(json), /660 ••• •• 07/, json);
+      assert.ok(!maskPhones(json).includes(raw));
+    }
+  }
+  for (const raw of ['6600000007', '660 0000007', '4155550123']) assert.equal(tidyPhone(raw), raw, 'never dialed abroad by a guess');
+  for (const keep of ['{"date":"2026-12-18"}', '{"at":1766079600000}', '{"ms":0.0431234567}', '{"time":"03:20"}', '{"cost":"EUR 4.600"}']) assert.equal(maskPhones(keep), keep);
+});

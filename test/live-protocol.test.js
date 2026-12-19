@@ -223,7 +223,7 @@ test('a company rule overrules Grok too: a smell of gas stays an emergency, and 
     const c = state.cases[0];
     assert.deepEqual([c.category, c.emergency, c.classifiedBy.source, c.classifiedBy.overruled], ['gas', true, 'rules', true]);
     assert.deepEqual(c.flags, ['review']);
-    assert.ok(state.timeline.some((e) => e.reason === 'The agent said Water damage, emergency yes. The manager should review the plan'));
+    assert.ok(state.timeline.some((e) => e.title.startsWith('Rules overruled Grok') && e.reason === 'Grok said Water damage, emergency yes. The manager should review the plan'));
   } finally {
     await ctx.app.close();
   }

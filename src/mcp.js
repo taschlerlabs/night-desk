@@ -84,17 +84,15 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   // Fallback for calls that end without end_call or a webhook: after three quiet minutes the call counts as over.
   // A tenant call without a case waits 10 minutes, the caller may still be explaining. No call ends this way while
   // its plumber call is still open.
-  // A Mazed plumber call ends after mazedPlumberIdleEndMs without tools. The tenant waits for its plumber call only
-  // while that call rings or its agent used a tool lately, and its own quiet time counts from the plumber call's end.
+  // A Mazed plumber call ends after mazedPlumberIdleEndMs without tools.
   const idleTimer = setInterval(() => {
     for (const call of liveMazedCalls()) {
       const plumberCalls = role === 'tenant' && call.caseId ? store.state.calls.filter((c) => c.role === 'contractor' && c.caseId === call.caseId) : [];
       const limit = role === 'contractor' ? config.mazedPlumberIdleEndMs : !call.caseId ? config.mazedEmptyIdleEndMs : config.mazedIdleEndMs;
       const since = Math.max(call.lastToolAt || 0, ...plumberCalls.map((c) => c.endedAtMs || 0));
       if (Date.now() - since < limit) continue;
-      const open = (c) => !['ended', 'missed'].includes(c.status);
-      const plumberBusy = plumberCalls.some((c) => c.status === 'ringing' || (open(c) && (c.channel !== 'mazed' || Date.now() - (c.lastToolAt || 0) < config.mazedPlumberIdleEndMs)));
-      if (plumberBusy) continue;
+      // An open plumber call ends by its own timer first. The tenant's quiet time then counts from that end.
+      if (plumberCalls.some((c) => !['ended', 'missed'].includes(c.status))) continue;
       call.idleEnded = true;
       call.idleEndedAt = Date.now();
       calls.endCall(call.id, `No activity for ${Math.round(limit / 1000)} s, treated as hung up`);

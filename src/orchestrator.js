@@ -2,6 +2,7 @@
 import { classifyCase } from './classify.js';
 import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
 import * as text from './messages.js';
+import { tidyPhone } from './privacy.js';
 import { etaSystemMessage } from './prompts.js';
 import { minutesFromTranscript, recordedSafety, summaryOf } from './transcript.js';
 
@@ -58,7 +59,7 @@ export function createOrchestrator({ config, store, directory }) {
     const tenant = directory.findTenantByPhone(phone || call?.from) || (name ? directory.findTenantByName(name, address) : null);
     if (!tenant) {
       // Logged once per call, however often the agent asks again.
-      if (!call?.notFoundLogged) store.log({ kind: 'case', title: 'Caller not in the tenant list', detail: phone || call?.from, callId: ctx.callId });
+      if (!call?.notFoundLogged) store.log({ kind: 'case', title: 'Caller not in the tenant list', detail: tidyPhone(phone || call?.from), callId: ctx.callId });
       if (call) call.notFoundLogged = true;
       const byName = Boolean(name || address);
       return { found: false, message: byName ? 'No tenant with that name and address. Ask again, or go on without.' : 'No tenant with this number. Ask for name and address, then call lookup_tenant again.' };
@@ -90,6 +91,7 @@ export function createOrchestrator({ config, store, directory }) {
   }
 
   const OVERRULED = "the agent's choice was overruled";
+  const GROK_OVERRULED = "Grok's choice was overruled";
   const verdict = ({ category, emergency }) =>
     `${CATEGORIES.includes(category) ? categoryLabel(category) : 'an unknown category'}, emergency ${emergency === undefined ? 'not given' : emergency ? 'yes' : 'no'}`;
 
@@ -101,7 +103,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (source !== 'grok' || !rules.matched) return classified;
     const merged = mergeClassification(result, rules);
     if (result.category !== rules.category || result.emergency !== rules.emergency) {
-      return { ...classified, result: merged, source: 'rules', note: OVERRULED, overruled: true, said: verdict(result) };
+      return { ...classified, result: merged, source: 'rules', note: GROK_OVERRULED, overruled: true, by: 'Grok', said: verdict(result) };
     }
     const { summary_en, reasoning, estimated_cost_eur, caller_language } = result;
     return { ...classified, result: { ...merged, summary_en, reasoning, estimated_cost_eur, caller_language } };
@@ -130,7 +132,7 @@ export function createOrchestrator({ config, store, directory }) {
   function howClassified({ source, ms, note }, caseRecord) {
     if (source === 'grok') return `Grok (${config.textModel}) classified it in ${(ms / 1000).toFixed(1)} s`;
     if (source === 'agent') return `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`;
-    return note === OVERRULED ? `Classified by the company rules, ${OVERRULED}` : note;
+    return [OVERRULED, GROK_OVERRULED].includes(note) ? `Classified by the company rules, ${note}` : note;
   }
 
   const newAction = (a, call) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() });
@@ -185,6 +187,7 @@ export function createOrchestrator({ config, store, directory }) {
     Object.assign(caseRecord, place);
     const safety = actionOf(caseRecord, 'safety_steps');
     if (safety) safety.detail = caseRecord.safety.join(' ');
+    alertManager(caseRecord, call?.id, { title: 'Manager alerted with the address' });
     const added = plan.filter((a) => !actionOf(caseRecord, a.kind)).map((a) => newAction(a, call));
     const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
     caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, ...added);
@@ -270,7 +273,7 @@ export function createOrchestrator({ config, store, directory }) {
     log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason, callId: ctx.callId });
     if (classified.overruled) {
       caseRecord.flags.push('review');
-      log(caseRecord, { kind: 'warn', title: `Rules overruled the agent: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `The agent said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
+      log(caseRecord, { kind: 'warn', title: `Rules overruled ${classified.by || 'the agent'}: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `${classified.by || 'The agent'} said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
     }
     for (const action of caseRecord.actions) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
 
@@ -326,14 +329,17 @@ export function createOrchestrator({ config, store, directory }) {
       log(caseRecord, { kind: 'action', title: 'Manager alerted', detail: alert.detail, reason: alert.reason });
       return;
     }
-    // Gas, fire, a person stuck in the elevator, a break-in: the manager hears now, not in the morning.
+    alertManager(caseRecord, ctx.callId);
+  }
+
+  // Gas, fire, a person stuck in the elevator, a break-in: the manager hears now, not in the morning.
+  function alertManager(caseRecord, callId, { title = 'Manager alerted' } = {}) {
     const alert = actionOf(caseRecord, 'manager_alert');
-    if (alert) {
-      const where = caseRecord.building ? `${caseRecord.building.address}${caseRecord.tenant ? `, ${caseRecord.tenant.unit}` : ''}` : 'address not known yet';
-      const detail = `${caseRecord.categoryLabel} at ${where}. ${caseRecord.summaryEn}.`.replace(/\.\.$/, '.');
-      setAction(caseRecord, alert, 'done', { detail, by: 'system' });
-      log(caseRecord, { kind: 'action', title: 'Manager alerted', detail, reason: alert.reason, callId: ctx.callId });
-    }
+    if (!alert) return;
+    const where = caseRecord.building ? `${caseRecord.building.address}${caseRecord.tenant ? `, ${caseRecord.tenant.unit}` : ''}` : 'address not known yet';
+    const detail = `${caseRecord.categoryLabel} at ${where}. ${caseRecord.summaryEn}.`.replace(/\.\.$/, '.');
+    setAction(caseRecord, alert, 'done', { detail, by: 'system' });
+    log(caseRecord, { kind: 'action', title, detail, reason: alert.reason, callId });
   }
 
   // What the voice agent hears back from create_case.
