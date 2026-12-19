@@ -269,6 +269,14 @@ test('a later hazard raises a ticket, an ordinary answer does not', async () => 
     callerSays(text);
     assert.equal(byKind(await theCase(), 'ticket').state, 'done', text);
   }
+  await tool('create_case', { description: 'The bathroom tap drips.' });
+  for (const text of ['Is somebody coming over tomorrow?', "I'm coming down to open the door.", 'No, nothing is loose.']) callerSays(text);
+  assert.equal(byKind(await theCase(), 'ticket').state, 'done');
+  await post(ctx.base, '/api/reset');
+  const heating = await agent();
+  await heating('create_case', { description: 'The heating only gets to 18 degrees.' });
+  for (const text of ["I'll be home tomorrow.", 'You can reach me on this number.', 'Have a good night.']) callerSays(text);
+  assert.equal(byKind(await theCase(), 'ticket').state, 'done', 'a heating ticket too');
   callerSays('And the balcony railing came loose and is hanging over the street');
   const c = await theCase();
   assert.deepEqual([c.needsPerson, byKind(c, 'ticket')], [true, undefined]);
@@ -317,18 +325,27 @@ test('arrival time: each clause counts for itself, and anything unclear is asked
   for (const text of ["All right, I won't be long", "Tell him he can't use the water until I'm there", "I can't park in front of the house", "I won't need the key"]) assert.deepEqual(answer(text), {}, text);
   for (const text of ["I can't say exactly, about 40 minutes", "40 minutes, I can't make it any faster", "I won't be long, 40 minutes", "I'll leave now and be there in 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
   for (const text of ["Sorry, my car broke down, I'm out", "Actually forget it, I don't have time", "I won't be able to come"]) assert.deepEqual(answer(text), { refused: true }, text);
-  for (const text of ['Give me 10 minutes, I will call you back', 'An hour, maybe two', "I can't get there in less than 40 minutes", 'An hour or two', 'An hour or more']) assert.deepEqual(answer(text), { unclear: true }, text);
+  for (const text of ['Give me 10 minutes, I will call you back', "I'll finish here in 20 minutes and then come over.", "I'll leave in 15 minutes and come right over.", 'An hour, maybe two', "I can't get there in less than 40 minutes", 'An hour or two', 'An hour or more']) assert.deepEqual(answer(text), { unclear: true }, text);
   for (const text of ["I can't come tonight, I'll call you in 30 minutes", "I can't come, but I'll let you know in 10 minutes", "I'm not going to come after all", "I'm not going to make it tonight"]) assert.deepEqual(answer(text), { refused: true }, text);
   for (const text of ["I can't make it in 20 minutes", "I can't do 20 minutes", "20 minutes won't work", '20 minutes is not possible', 'No way I can do 20 minutes']) assert.deepEqual(answer(text), { unclear: true, not: 20 }, text);
-  for (const text of ["I'll come in 40 minutes and ring the bell", "40 minutes, I'll call you when I'm close", "Text me the address and I'll come in 40 minutes", "I can't come right now. I can do 40 minutes.", "I can't come right now, give me 40 minutes", 'Let me check, yes, 40 minutes', "I'm not going to need help, 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
+  for (const text of ["I'll come in 40 minutes and ring the bell", "40 minutes, I'll call you when I'm close", "Text me the address and I'll come in 40 minutes", "I can't come right now. I can do 40 minutes.", "I can't come right now, give me 40 minutes", 'Let me check, yes, 40 minutes', "I'm not going to need help, 40 minutes", 'See you in 40 minutes.', "Tell the tenant I'll see her in 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
   for (const text of ["I'm not going to be able to make it", "Sorry, I'm afraid I can't"]) assert.deepEqual(answer(text), { refused: true }, text);
-  assert.deepEqual(answer("I'll call you back in 30 minutes"), {}, 'no arrival time, and nothing to guess from');
+  for (const text of ["I'll call you back in 30 minutes", "I'll call you in 10 minutes when I know if I can come.", "I'll know in 10 minutes if I can be there"]) assert.deepEqual(answer(text), {}, text);
+  assert.deepEqual(answer("I can't come tonight. I'll call you in 30 minutes if a colleague can come"), { refused: true });
   assert.deepEqual(answer("I'm not going to be long, 40 minutes"), { minutes: 40 });
   assert.deepEqual(answer('An hour or so'), { minutes: 60 });
   const p = (text) => ({ role: 'caller', text });
   assert.equal(takesBack([p('40 minutes'), p("I'm not going to come after all"), { role: 'agent', text: 'So the 40 minutes no longer work?' }, p('Right, sorry')], 40), true, 'the agent only repeats the old time');
   assert.equal(takesBack([p('40 minutes'), p("Sorry, I can't make it in 40 minutes")], 40), true);
   assert.equal(arrivalFrom([p('40 minutes'), p("I'll call you in 10 minutes, when I'm close")]).minutes, 40);
+  for (const lines of [
+    [p('40 minutes'), p("Sorry, I can't come right now after all.")],
+    [p('40 minutes'), p("Oh, actually I can't come right now, I have an emergency at home")],
+    [p('40 minutes'), p("I can't make it at the moment, sorry")],
+    [p('40 minutes'), { role: 'agent', text: "Do you need the tenant's phone number?" }, p("Actually, sorry, I can't after all.")],
+    [p('40 minutes'), { role: 'agent', text: 'Anything else you need?' }, p("Oh wait, I can't. Sorry.")],
+    [p('40 minutes'), p("I'm not going to make it in 40 minutes after all")],
+  ]) assert.equal(takesBack(lines, 40), true, lines.at(-1).text);
   // Kept: no refusal of this time, or a new agreement after it.
   const g = (text) => ({ role: 'agent', text });
   for (const lines of [

@@ -233,7 +233,8 @@ export function createOrchestrator({ config, store, directory }) {
     for (const words of fresh) {
       caseRecord.sourceText = `${caseRecord.sourceText}. ${words}`.slice(-2000);
       for (const [found, alone] of [[classifyByRules(words), true], [classifyByRules(caseRecord.sourceText), false]]) {
-        if (found.matched) raise(caseRecord, found, { words, call, alone });
+        // Together, only an emergency counts: "18 degrees" and "I'll be home tomorrow" add up to nothing new.
+        if (found.matched && (alone || found.emergency)) raise(caseRecord, found, { words, call, alone });
       }
     }
   }

@@ -265,7 +265,7 @@ const GREETING = /^(?:(?:hi|hello|hey|hallo|good (?:morning|afternoon|evening|ni
 export const isGreeting = (text) => has(String(text).trim().toLowerCase(), GREETING);
 
 // Words that turn any report into one for a person, whatever else it says.
-const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|dialysis|insulin|breath\w*|fell|fallen|falling|hiding|lying|crying|sick|dizzy|pregnant|loose|crack\w*|(?:coming|came|hanging) (?:down|over|off)|broke off|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
+const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|dialysis|insulin|breath\w*|fell|fallen|falling|hiding|lying|crying|sick|dizzy|pregnant|(?<!nothing is |not )loose|crack\w*|(?:is|are|it's) coming (?:down|off)(?! (?:the|my|to))|came (?:down|off)|hanging (?:over|down|off)|broke off|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
 // Somebody else in the report: "My mother is alone in the dark" is more than a power cut.
 const ANOTHER_PERSON = /\b(?:m[ao]n|wom[ae]n|boys?|girls?|bab(?:y|ies)|child(?:ren)?|kids?|son|daughter|dad|father|mom|mum|mother|husband|wife|partner|grand\w+|brother|sister|friend|person|people|someone|somebody|vater|mutter|mann)\b|\b(?:he|she) (?:can't|cannot|needs|won't|isn't|is not)\b/;
 // How fast, not what is wrong. It keeps a report from waiting, but it is no problem of its own.

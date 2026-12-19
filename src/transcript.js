@@ -58,8 +58,9 @@ const REFUSAL = new RegExp([
   String.raw`\b(?:have to|must|need to|got to) cancel\b|\bforget it\b|\b(?:don't|do not) have (?:the |any )?time\b|\bno time (?:tonight|today)\b`,
   String.raw`\b(?:car|van|truck) (?:broke|has broken|is broken|won't start)\b|\b(?:find|call|ask|try|get|need) (?:someone|somebody|another) (?:else|plumber|firm|company)\b`,
 ].join('|'));
-// "I can't." alone answers the question before it. "I can't right now" leaves open when.
+// "I can't." alone answers the question before it. "I can't right now" leaves open when, as long as no time was named.
 const BARE_NO = /\b(?:i|we) (?:really |just )?(?:can't|cannot|won't)(?: (?:sorry|after all|then|actually))*$/;
+const CHANGED_MIND = /\b(?:after all|actually|(?:oh|no|but) wait)\b/;
 const NOT_NOW = /\b(?:right now|just now|at the moment|immediately|just yet|yet)\b/;
 // "I can come tomorrow" is a no for tonight. "I have another job tomorrow" says nothing.
 const LATER = String.raw`(?:tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`;
@@ -67,15 +68,15 @@ const ANOTHER_DAY = new RegExp(String.raw`^(?:(?:yes|no|maybe|only|not before|ac
 const NOT_THE_WAY = /\bago\b|\b(?:job|repair|work|fix)\b.*\btakes?\b/;
 
 // When a clause with a time in it is no clear arrival time.
-const ARRIVES = /\b(?:be there|i'm there|be with you|be at|arrive|get there|at the door|at your|come|coming)\b/;
+const ARRIVES = /\b(?:be there|i'm there|be with you|be at|arrive|get there|at the door|at your|(?:come|coming)(?: over| by)? (?:in|within)|see (?:you|him|her|them) in)\b/;
 const NEGATED = /n't\b|\b(?:cannot|not|never|no way|unable|impossible|no longer)\b/;
-const RULED_OUT = /\b(?:can't|cannot|won't|not able to|no way (?:i|we) can) (?:do|make|manage|be there|get there|come)\b(?: it| there)?(?: in)?(?: the| those)? \d|\d+ (?:minutes?|mins?|hours?) (?:won't|doesn't|don't|isn't|aren't|is not|are not|is no longer|no longer)\b/;
+const RULED_OUT = /\b(?:can't|cannot|won't|not able to|not going to(?: be able to)?|no way (?:i|we) can) (?:do|make|manage|be there|get there|come)\b(?: it| there)?(?: in)?(?: the| those)? \d|\d+ (?:minutes?|mins?|hours?) (?:won't|doesn't|don't|isn't|aren't|is not|are not|is no longer|no longer)\b/;
 // Minutes until the plumber leaves, finishes or has driven are not the minutes until the arrival.
 const ONE_LEG = /\b(?:leave|leaving|head out|set off|get going|start|drive|driving|finish\w*|done here|wrap up)\b/;
 const OPEN_END = /\bhours? or (?:\d|more|longer)\b|^(?:or|maybe|perhaps|could be|even) (?:\d+|more|longer)$/;
 // "I'll call you in 30 minutes" and "I'll know in 10" are no arrival. "I'll call you when I'm close" changes nothing.
 const CALLBACK = /\b(?:call|ring|text|phone|message) (?:you|him|her|them|back)\b|\btell you\b|\bget back to\b|\blet you know\b/;
-const NOT_YET_SURE = /\b(?:know|check|ask|see)\b/;
+const NOT_YET_SURE = /\b(?:know|check|ask)\b/;
 const COURTESY = /\b(?:when|once|before|if)\b/;
 // After "I can't come" in the same breath, only a clause like this names a new time.
 const OFFER = new RegExp(String.raw`${ARRIVES.source}|\b(?:i can|i could|we can|make it|works?|possible)\b`);
@@ -109,6 +110,8 @@ function answerIn(text, said, index) {
   const statements = text.split(/(?<=[.!?])\s+/).filter((t) => !NOT_THE_WAY.test(t) && (!t.includes('?') || /\b(ok|okay|fine|all ?right|good)\b/.test(t)));
   const clauses = statements.flatMap((t) => t.split(/[;.!?]+(?=\s|$)|,\s+|\s+(?=but\b)|\s+and (?=i'll (?:call|text|ring|phone)\b)/)).map((t) => t.trim()).filter(Boolean);
   const callsBack = clauses.some((c) => CALLBACK.test(c) && !COURTESY.test(c) && !ARRIVES.test(c));
+  const arriving = (clause) => ARRIVES.test(clause) && !/\b(?:if|whether)\b/.test(clause);
+  const changed = CHANGED_MIND.test(text) || said.slice(0, index).some((l) => isPlumber(l) && (durationsIn(plainText(l.text)).length || BARE_ANSWER.test(plainText(l.text))));
   let refused = false;
   let unclear = false;
   let not = null;
@@ -119,15 +122,15 @@ function answerIn(text, said, index) {
     if (!named.length && bare) named.push(Number(bare));
     if (!named.length) {
       if (OPEN_END.test(clause) && times.length) unclear = true;
-      const no = REFUSAL.test(clause) || ANOTHER_DAY.test(clause) || (BARE_NO.test(clause) && answersAboutComing(said, index));
-      if (no && !NOT_NOW.test(clause)) {
+      const no = REFUSAL.test(clause) || ANOTHER_DAY.test(clause) || (BARE_NO.test(clause) && (CHANGED_MIND.test(text) || answersAboutComing(said, index)));
+      if (no && (changed || !NOT_NOW.test(clause))) {
         refused = true;
         unclear = false;
         times = [];
       }
       continue;
     }
-    const arrives = ARRIVES.test(clause);
+    const arrives = arriving(clause);
     if (NEGATED.test(clause)) {
       if (RULED_OUT.test(clause)) [not] = named;
       else unclear = true;
