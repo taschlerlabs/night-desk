@@ -158,7 +158,8 @@ export function createOrchestrator({ config, store, directory }) {
     const known = !summary || caseRecord.summaryEn.includes(summary);
     // A fraud attempt, or one more thing that only a person can judge, counts next to any other problem.
     const fraud = found.category === 'fraud_attempt' && !caseRecord.flags.includes('fraud');
-    const doubt = alone && found.needs_person && !known;
+    // Urgency alone is no new problem, and neither is what a suspected fraudster adds, unless a rule finds a danger in it.
+    const doubt = alone && found.needs_person && !known && !found.only_urgent && (found.matched || before.category !== 'fraud_attempt');
     if (level === severity(before) && !added.length && !fraud && !doubt) return false;
     // An unclear report turns out to be a fraud attempt.
     if (fraud && !next.emergency) Object.assign(next, { category: found.category, reasoning: found.reasoning, safety_actions: [], contractor_trade: 'none' });

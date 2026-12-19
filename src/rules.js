@@ -254,13 +254,15 @@ const SMALL_TALK = /^(?:(?:and|so|well|yes|no|okay|ok|oh|sorry|but)\s+)*(?:hi|he
 // a part that no reason to wait covers, so a person looks at it.
 function ticketFor(text) {
   const reasons = TICKETS.filter(({ test }) => test(text));
-  if (!reasons.length || has(text, DISTRESS)) return null;
+  if (!reasons.length || has(text, DISTRESS) || has(text, URGENCY)) return null;
   const parts = withoutAddress(text).split(/[.,;:!?]+(?=\s|$)|\s+(?:and|but|because|und|aber)\s+/).map((p) => p.trim()).filter((p) => p.split(/\s+/).length > 3);
   return parts.every((part) => has(part, SMALL_TALK) || reasons.some(({ topic }) => has(part, topic))) ? reasons[0].ticket : null;
 }
 
 // Words that turn any report into one for a person, whatever else it says.
-const DISTRESS = /\b(?:emergency|urgent\w*|danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|quick(?:ly)?|locked in(?:side)?|collapsed|hilfe|notfall|gefahr)\b/;
+const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
+// How fast, not what is wrong. It keeps a report from waiting, but it is no problem of its own.
+const URGENCY = /\b(?:emergency|urgent\w*|quick(?:ly)?|notfall|dringend)\b/;
 
 // Keyword classifier: the company rules for what a caller reports. matched says that a rule covers the report.
 // needs_person says that the manager is alerted tonight, although it is no known emergency.
@@ -294,6 +296,7 @@ export function classifyByRules(description, { language } = {}) {
   if (ticket) return { ...base, ...ticket };
   if (has(text, HEATING)) return forPerson({ ...base, category: 'heating_failure', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: 'Nobody said how cold it is, so the manager decides whether it can wait.' });
   if (has(text, DISTRESS)) return forPerson({ ...base, category: 'unclear', summary_en: 'Unclear report, the caller sounds in trouble', reasoning: 'The caller sounds in trouble, so the manager is alerted now.' });
+  if (has(text, URGENCY)) return forPerson({ ...base, category: 'unclear', only_urgent: true, summary_en: 'Unclear report, the caller says it is urgent', reasoning: 'The caller says it is urgent, so the manager is alerted now.' });
   return forPerson({ ...base, category: 'unclear', matched: false, summary_en: 'Unclear report', reasoning: 'No company rule covers this report, so the manager is alerted now.' });
 }
 

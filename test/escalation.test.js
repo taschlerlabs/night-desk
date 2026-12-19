@@ -188,6 +188,27 @@ test('next to any problem, a threat or a fraud attempt still reaches the manager
   assert.equal((await theCase()).category, 'fraud_attempt');
 });
 
+test('urgency alone raises a ticket, and adds nothing once the manager is alerted or help is on the way', async () => {
+  const tool = await agent();
+  await tool('create_case', { description: 'The bathroom tap drips.' });
+  callerSays('It is urgent, please hurry');
+  assert.equal((await theCase()).needsPerson, true);
+  for (const opening of ['Please use our new IBAN for all invoices.', PIPE]) {
+    await post(ctx.base, '/api/reset');
+    const other = await agent();
+    await other('create_case', { description: opening });
+    const before = await state();
+    callerSays('It is urgent, the next invoice is due tomorrow.');
+    const after = await state();
+    assert.equal(after.timeline.length, before.timeline.length, opening);
+    assert.equal(after.cases[0].summaryEn, before.cases[0].summaryEn);
+  }
+  await post(ctx.base, '/api/reset');
+  await (await agent())('create_case', { description: 'Please use our new IBAN for all invoices.' });
+  callerSays('And now there is smoke in my kitchen');
+  assert.equal((await theCase()).category, 'fire', 'a danger still counts, whoever calls');
+});
+
 test('a model adds a problem that is just as serious', async () => {
   const stuck = mergeClassification({ category: 'medical', emergency: true }, classifyByRules('My mother is stuck in the elevator, she feels strange'));
   assert.deepEqual(new Set(stuck.problems), new Set(['medical', 'elevator_stuck']));

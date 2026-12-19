@@ -157,6 +157,10 @@ test('backup: the scam call is refused and flagged, nothing is called or sent', 
   assert.equal(state.calls.filter((c) => c.role === 'contractor').length, 0);
   assert.match(byKind(caseRecord, 'manager_alert').detail, /Wagner Plumbing back on the number on file, \+43 660 0000201/);
   assert.ok(state.timeline.some((e) => e.kind === 'fraud'));
+  // Pressure is part of the scam ("It is urgent"): still one flag, one alert and the first report.
+  assert.equal(state.timeline.filter((e) => e.title === 'Manager alerted').length, 1);
+  assert.ok(!state.timeline.some((e) => /^(Added to the case|Case raised)/.test(e.title)));
+  assert.doesNotMatch(caseRecord.summaryEn, /urgent/);
   // The caller is not on file, so the log doesn't call them a tenant.
   assert.ok(state.timeline.some((e) => e.title === 'Call ended'));
   assert.ok(!state.timeline.some((e) => /Tenant call ended/.test(`${e.title} ${e.reason}`)));
