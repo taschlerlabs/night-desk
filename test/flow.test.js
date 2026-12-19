@@ -71,7 +71,12 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
   assert.match(byKind(caseRecord, 'owner_email').message.body, /^Dear Dr\. Berger,\n\nOn December 18 at \d\d:\d\d, our tenant Nikolas Taschler called us from Apt 7\./);
   assert.equal(byKind(caseRecord, 'insurance_report').state, 'waiting_approval');
-  assert.match(byKind(caseRecord, 'insurance_report').message.body, /Policy number: WH-2291-0042/);
+  const report = byKind(caseRecord, 'insurance_report').message.body;
+  assert.match(report, /Policy number: WH-2291-0042/);
+  // The tenant closed the valve under the sink and never the main one, so the report says exactly that.
+  assert.match(report, /Immediate action: By phone, we told the tenant to close the shut-off valve under the sink, to close the main water valve if the water kept coming, .*\. The tenant reported closing a shut-off valve\.\n/);
+  assert.doesNotMatch(report, /reported closing .*main/);
+  assert.match(report, /Documents: Photos from the tenant and the plumber's report to follow/);
   assert.equal(byKind(caseRecord, 'manager_summary').state, 'done');
 
   // Each tool ran once, although the stand-in sends every call in both documented event forms

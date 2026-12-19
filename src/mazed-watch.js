@@ -22,7 +22,7 @@ const LOOSE_AFTER_MS = 20000;
 // The watchdog opens a case only within this long of the session start.
 const OPEN_WITHIN_MS = 5 * 60000;
 
-export function createMazedWatch({ config, store, calls, mcp, directory }) {
+export function createMazedWatch({ config, store, calls, mcp, orchestrator, directory }) {
   const sessions = new Map(); // Mazed session id -> { callId, missing, startedAt, busy }
   let timer = null;
   let stopped = true;
@@ -117,7 +117,9 @@ export function createMazedWatch({ config, store, calls, mcp, directory }) {
       call.transcript.push({ role, text, at: demoNow().toISOString(), source: 'mazed' });
       added = true;
     }
-    if (added) store.changed();
+    if (!added) return;
+    orchestrator.onTenantLines(call);
+    store.changed();
   }
 
   // One "Seen on camera" line per call from the agent's own words, unless the agent logged one itself.

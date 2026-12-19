@@ -27,17 +27,39 @@ const greeting = (date) => {
 const REPORT_OF = { plumber: "the plumber's report", locksmith: "the locksmith's report", electrician: "the electrician's report" };
 const reportOf = (contractor) => REPORT_OF[contractor?.trade] || "the contractor's report";
 
-// What the caller was talked through on the phone, for the insurance report.
-const SAFETY_DONE = {
-  close_local_valve: 'closing the shut-off valve',
-  close_main_valve: 'closing the main water valve',
-  avoid_electrics: 'keeping clear of outlets',
-  take_photos: 'taking photos',
-  leave_building: 'leaving the apartment',
-  call_112: 'calling 112',
-  ventilate_no_flames: 'opening the windows with no open flame',
-  stay_outside: 'waiting outside',
+// What an insurance report may say about the safety steps: only what the call's transcript shows. `said` finds the
+// agent's advice in its own words. What the caller did counts only when the caller said so.
+const SAFETY_ADVICE = {
+  close_local_valve: { said: /\b(close|shut|turn)\b.*\b(shut-?off valve|(valve|tap) under)/i, text: 'to close the shut-off valve under the sink' },
+  close_main_valve: { said: /\bmain (water )?valve\b/i, text: 'to close the main water valve if the water kept coming' },
+  avoid_electrics: { said: /\b(outlets?|sockets?|electrical)\b/i, text: 'to keep clear of outlets near the water' },
+  take_photos: { said: /\b(photos?|pictures?)\b/i, text: 'to take photos' },
+  leave_building: { said: /\bleave the (apartment|building)\b/i, text: 'to leave the apartment' },
+  call_112: { said: /\b(112|one one two)\b/i, text: 'to call 112' },
+  ventilate_no_flames: { said: /\bwindows?\b/i, text: 'to open the windows and use no open flame' },
+  stay_outside: { said: /\b(wait|stay) outside\b/i, text: 'to wait outside' },
 };
+const CLOSED = /\b(closed|shut|turned off)\b/i;
+const NOT_CLOSED = /\b(not|never|cannot|if|should|shall|tried|trying|almost)\b|n't\b|\?/i;
+
+// The advice the agent gave and the valves the caller closed, from the recorded lines of the tenant's call.
+export function recordedSafety(codes, lines) {
+  const spoken = (role) => lines.filter((l) => l.role === role).flatMap((l) => String(l.text || '').split(/(?<=[.!?])\s+/));
+  const agent = spoken('agent');
+  const advised = (codes || []).filter((code) => SAFETY_ADVICE[code] && agent.some((t) => SAFETY_ADVICE[code].said.test(t)));
+  const closed = spoken('caller').filter((t) => CLOSED.test(t) && /\bvalve\b/i.test(t) && !NOT_CLOSED.test(t));
+  const isMain = (t) => /\b(main|basement|red wheel)\b/i.test(t);
+  return { advised, closedLocal: closed.some((t) => !isMain(t)), closedMain: closed.some(isMain) };
+}
+
+function immediateAction({ codes, lines, who }) {
+  const { advised, closedLocal, closedMain } = recordedSafety(codes, lines);
+  const valves = [closedLocal && 'a shut-off valve', closedMain && 'the main water valve'].filter(Boolean);
+  return [
+    advised.length ? `By phone, we told ${who} ${listOf(advised.map((code) => SAFETY_ADVICE[code].text))}.` : '',
+    valves.length ? `${who[0].toUpperCase()}${who.slice(1)} reported closing ${listOf(valves)}.` : '',
+  ].filter(Boolean).join(' ') || 'None recorded';
+}
 const listOf = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0] || '');
 const sentence = (text) => {
   const t = String(text || '').trim();
@@ -94,9 +116,8 @@ export function ownerEmail({ caseRecord, building, tenant, contractor, estimate,
   };
 }
 
-export function insuranceReport({ caseRecord, building, tenant, contractor }) {
+export function insuranceReport({ caseRecord, building, tenant, contractor, lines: spoken = [] }) {
   const created = new Date(caseRecord.createdAt);
-  const steps = (caseRecord.safetyCodes || []).map((code) => SAFETY_DONE[code]).filter(Boolean);
   const units = [tenant?.unit, caseRecord.neighborUnit].filter(Boolean).map(unitShort);
   const report = reportOf(contractor);
   const lines = [
@@ -109,10 +130,10 @@ export function insuranceReport({ caseRecord, building, tenant, contractor }) {
     ['Discovered on', `${dayMonthYear(created)} at ${clockTime(created)}`],
     ['Discovered by', tenant ? `${tenant.name}, tenant` : 'Caller'],
     ['Description', sentence(caseRecord.summaryEn)],
-    ['Immediate action', steps.length ? `By phone, we guided ${tenant ? 'the tenant' : 'the caller'} through ${listOf(steps)}.` : 'None'],
+    ['Immediate action', immediateAction({ codes: caseRecord.safetyCodes, lines: spoken, who: tenant ? 'the tenant' : 'the caller' })],
     ['Contractor', contractor ? `${shortName(contractor.company)}${caseRecord.eta ? `, on site from about ${caseRecord.eta.arrival}` : ''}` : 'Not yet assigned'],
     ['Deductible under the policy', `EUR ${building.insurance.deductible_eur}`],
-    ['Documents', tenant ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
+    ['Documents', tenant && recordedSafety(caseRecord.safetyCodes, spoken).advised.includes('take_photos') ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
   ];
   return {
     to: shortName(building.insurance.insurer),

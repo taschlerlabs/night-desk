@@ -138,3 +138,20 @@ test('arrival minutes from a plumber call transcript: the plumber, not the agent
   assert.equal(minutesFromTranscript([p('500 minutes')]), null, 'above 240');
   assert.equal(minutesFromTranscript(undefined), null);
 });
+
+test('the insurance report states only safety steps the transcript shows', async () => {
+  const { insuranceReport, recordedSafety } = await import('../src/messages.js');
+  const codes = ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos'];
+  const agent = (text) => ({ role: 'agent', text });
+  const caller = (text) => ({ role: 'caller', text });
+  const building = directory.building('MG42');
+  const action = (lines) => /Immediate action: (.*)/.exec(insuranceReport({ caseRecord: { createdAt: '2026-12-18T02:40:00+01:00', category: 'water_damage', safetyCodes: codes }, building, tenant: directory.tenant('T-MG42-07'), contractor: null, lines }).body)[1];
+  assert.equal(action([]), 'None recorded', 'a planned step is no action');
+  assert.equal(action([agent('Close the shut-off valve under the sink.')]), 'By phone, we told the tenant to close the shut-off valve under the sink.', 'told, not done');
+  assert.equal(action([agent('Close the shut-off valve under the sink.'), caller('Okay, I closed the valve.')]), 'By phone, we told the tenant to close the shut-off valve under the sink. The tenant reported closing a shut-off valve.');
+  assert.match(action([caller('I shut the main valve in the basement.')]), /^The tenant reported closing the main water valve\.$/);
+  for (const text of ["I can't get the main valve closed.", 'Should the main valve be closed?', 'I have not closed the valve.', 'The main valve is in the basement, right.']) {
+    const { closedLocal, closedMain } = recordedSafety(codes, [caller(text)]);
+    assert.deepEqual([closedLocal, closedMain], [false, false], text);
+  }
+});

@@ -38,7 +38,7 @@ export function createApp(config) {
   const mcp = createMcpServer({ config, store, orchestrator, calls, directory });
   const plumberMcp = createMcpServer({ config, store, orchestrator, calls, directory, role: 'contractor' });
   const mazedWebhook = createMazedWebhook({ config, store, calls, mcp, plumberMcp });
-  const mazedWatch = createMazedWatch({ config, store, calls, mcp, directory });
+  const mazedWatch = createMazedWatch({ config, store, calls, mcp, orchestrator, directory });
   mazedWatch.start();
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });

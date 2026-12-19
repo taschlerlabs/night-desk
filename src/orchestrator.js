@@ -533,11 +533,19 @@ export function createOrchestrator({ config, store, directory }) {
       contractor: directory.contractor(caseRecord.contractorId),
       estimate: caseRecord.estimate,
       ownerLimit: caseRecord.ownerLimit,
+      // The report says only what was said on the tenant's call.
+      lines: caseRecord.callIds.map((id) => store.getCall(id)).filter((c) => c?.role === 'tenant').flatMap((c) => c.transcript),
     };
     return kind === 'owner_email' ? text.ownerEmail(input) : text.insuranceReport(input);
   }
 
-  // Waiting drafts follow the case: the arrival time and Grok's summary go into them before anyone approves.
+  // New words on the tenant's call: the waiting insurance report follows what was really said and done.
+  function onTenantLines(call) {
+    const caseRecord = call.role === 'tenant' && call.caseId ? store.getCase(call.caseId) : null;
+    if (caseRecord) refreshDrafts(caseRecord);
+  }
+
+  // Waiting drafts follow the case: the arrival time, Grok's summary and the call go into them before anyone approves.
   function refreshDrafts(caseRecord) {
     for (const kind of ['owner_email', 'insurance_report']) {
       const d = actionOf(caseRecord, kind);
@@ -649,6 +657,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (call.role === 'tenant') {
       runRemaining(caseRecord, 'Tenant call ended');
       managerSummary(caseRecord);
+      refreshDrafts(caseRecord);
       return;
     }
     const action = actionOf(caseRecord, 'call_contractor');
@@ -728,6 +737,7 @@ export function createOrchestrator({ config, store, directory }) {
     intake,
     onCallEnded,
     arrivalFromTranscript,
+    onTenantLines,
     onContractorAnswered,
     onContractorMissed,
     clearTimers() {
