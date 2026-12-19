@@ -200,7 +200,8 @@ export function createApp(config) {
       return serveStatic(url.pathname, res);
     } catch (error) {
       if (!error.status) console.error(error);
-      if (error.status === 413) res.on('finish', () => req.destroy());
+      // A client that is still sending gets a moment to finish, or it sees a broken connection instead of the 413.
+      if (error.status === 413) res.on('finish', () => setTimeout(() => req.complete || req.destroy(), 1000).unref());
       return send(res, error.status || 500, { error: error.status ? error.message : 'Something went wrong on the server' });
     }
   });
@@ -296,7 +297,7 @@ function readRaw(req) {
     let chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      // Past the limit nothing more is kept. The connection closes once the 413 is out.
+      // Past the limit nothing more is kept. The connection closes soon after the 413.
       if (size > 1e6) {
         chunks = [];
         reject(httpError(413, 'Body too large'));

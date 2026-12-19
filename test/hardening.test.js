@@ -102,6 +102,24 @@ test('a malformed request gets an error and the server stays up', async () => {
   assert.equal((await fetch(`${ctx.base}/api/health`)).status, 200);
 });
 
+test('a client that is still sending an oversized body reads the 413, and one that never stops is cut off', async () => {
+  const send = (rest) => new Promise((resolve, reject) => {
+    let answer = '';
+    const socket = net.connect(ctx.port, '127.0.0.1', () => {
+      socket.write('POST /api/reset HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 3000000\r\n\r\n');
+      socket.write('x'.repeat(1.5e6));
+    });
+    socket.on('data', (chunk) => {
+      if (!answer && rest) setTimeout(() => socket.end('x'.repeat(rest)), 100);
+      answer += chunk;
+    });
+    socket.on('close', () => resolve(answer.split('\r\n')[0]));
+    socket.on('error', reject);
+  });
+  assert.match(await send(1.5e6), /^HTTP\/1\.1 413/, 'the rest of the body goes through');
+  assert.match(await send(0), /^HTTP\/1\.1 413/, 'the connection closes without the rest');
+});
+
 test('without a key, broken MCP and phone messages cannot stop the server, and remote answers mask phone numbers', async () => {
   const open = await startApp({ mock: true });
   const post = (path, body) => fetch(`${open.base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...REMOTE }, body: JSON.stringify(body) });
