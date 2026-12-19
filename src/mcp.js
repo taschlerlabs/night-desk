@@ -121,6 +121,11 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
           call = [...store.state.calls].reverse().find((c) => c.role === 'contractor' && c.caseId === waiting.id && c.status === 'ringing') || null;
         }
       }
+      // The call goes on after a server restart.
+      if (!call) {
+        call = store.state.calls.findLast((c) => c.cutOff) || null;
+        if (call) Object.assign(resume(call, 'The plumber agent used a tool again'), { cutOff: false });
+      }
       if (!call) return null;
       if (call.status === 'ringing') calls.answer(call.id, { by: 'mazed' });
       call.channel = 'mazed';
@@ -294,7 +299,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     call.tools.push({ name, args, at: demoNow().toISOString() });
     store.changed();
     // Before a case opens, the caller's own words from Mazed join the agent's description.
-    if (!call.caseId && !['lookup_tenant', END_TOOL.name].includes(name)) await callerWords(call);
+    if (!call.caseId && name !== 'lookup_tenant') await callerWords(call);
     // The case must not depend on the agent choosing create_case: the first other tool opens it the same way.
     const opened = await openForAgent(call, name, args);
     const own = await tenantTool(call, name, args);

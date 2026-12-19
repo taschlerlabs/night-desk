@@ -1,5 +1,5 @@
 // What the voice agent hears back once a case is open. The caller hears it next, so every word comes from the case.
-import { safetySteps } from './rules.js';
+import { mustLeave, safetySteps } from './rules.js';
 
 export function createAnswers({ store, directory }) {
   const actionOf = (caseRecord, kind) => caseRecord.actions.find((a) => a.kind === kind);
@@ -59,12 +59,15 @@ export function createAnswers({ store, directory }) {
   // At most three short sentences: the first safety steps (112 always among them), then what is under way.
   function sayForMazed(caseRecord) {
     const state = (kind) => actionOf(caseRecord, kind)?.state;
-    const calling = ['running', 'done'].includes(state('call_contractor'));
+    const calling = ['running', 'done'].includes(state('call_contractor')) && !mustLeave(caseRecord.problems);
     const warned = state('notify_neighbor') === 'done';
     const after = [];
     if (calling) {
       after.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}, you'll get a text with the arrival time.`);
       if (caseRecord.tenantPays) after.push(`The callout costs ${caseRecord.contractor.callout} euros plus ${caseRecord.contractor.hourly} euros per hour, which you pay yourself.`);
+      // The firm on its way can't solve the worse problem.
+      const needed = caseRecord.classification.contractor_trade;
+      if (alerted(caseRecord) && needed !== 'none' && needed !== caseRecord.contractor.trade) after.push(ALERTED);
     } else if (!caseRecord.emergency && caseRecord.ticketDue) {
       after.push(`Our office will take care of it on ${caseRecord.ticketDue.en}, you'll get a text with the details.`);
     } else if (alerted(caseRecord)) after.push(ALERTED);

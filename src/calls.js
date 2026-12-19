@@ -307,6 +307,16 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     dialNow(caseId) {
       pendingDials.get(caseId)?.();
     },
+    // A plumber call that still waits for its delay is taken back before anybody is dialed.
+    cancelDial(caseId) {
+      const call = pendingDials.has(caseId) && store.state.calls.find((c) => c.role === 'contractor' && c.caseId === caseId && c.dialPending);
+      if (!call) return false;
+      pendingDials.delete(caseId);
+      for (const key of [`dial-${call.id}`, `ring-${call.id}`]) clearTimeout(timers.get(key));
+      call.dialPending = false;
+      setStatus(call, 'missed');
+      return true;
+    },
     closeAll() {
       dialer?.stopAll?.();
       pendingDials.clear();

@@ -37,23 +37,31 @@ export function summaryOf(text) {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-// A length of time in minutes: "40 minutes", "half an hour", "1 hour 30 minutes", "1.5 hours". null without one.
-function durationIn(text) {
-  if (/\b(three|3) quarters of an hour\b/.test(text)) return 45;
-  if (/\bquarter (of an|an) hour\b/.test(text)) return 15;
-  if (/\bhalf (an|a) hour\b/.test(text) && !/\bhour and (a )?half\b/.test(text)) return 30;
-  const hours = /\b(\d{1,2}(?:[.,]\d)?|an?)( and a half)? hours?\b( and a half)?(?:(?: and)? (\d{1,2})\s*(?:minutes?|mins?)\b)?/.exec(text);
-  if (hours) return Math.round((/^an?$/.test(hours[1]) ? 1 : Number(hours[1].replace(',', '.'))) * 60) + (hours[2] || hours[3] ? 30 : 0) + Number(hours[4] || 0);
-  // "30 to 40 minutes" counts as 40: the tenant should not wait longer than told.
-  const minutes = /(?<![\d.,:])(\d{1,3})\s*(?:minutes?|mins?)\b/.exec(text);
-  return minutes ? Number(minutes[1]) : null;
+// Every length of time in a text, in minutes: "40 minutes", "half an hour", "1 hour 30 minutes", "1.5 hours".
+// "30 to 40 minutes" counts as 40: the tenant should not wait longer than told.
+const DURATION = /\b(?:three|3) quarters of an hour\b|\bquarter (?:of an|an) hour\b|\bhalf (?:an|a) hour\b|\b(\d{1,2}(?:[.,]\d)?|an?)( and a half)? hours?\b( and a half)?(?:(?: and)? (\d{1,2})\s*(?:minutes?|mins?)\b)?|(?<![\d.,:])(\d{1,3})\s*(?:minutes?|mins?)\b/g;
+function durationsIn(text) {
+  return [...text.matchAll(DURATION)].map(([whole, hours, half, halfAfter, extra, minutes]) => {
+    if (minutes) return Number(minutes);
+    if (hours) return Math.round((/^an?$/.test(hours) ? 1 : Number(hours.replace(',', '.'))) * 60) + (half || halfAfter ? 30 : 0) + Number(extra || 0);
+    return whole.startsWith('half') ? 30 : whole.startsWith('quarter') ? 15 : 45;
+  });
 }
 
-const REFUSAL = /\b(?:can't|cannot|can not|won't|unable|not able|not available|unavailable|no chance|not tonight|not today|not coming|have to cancel|must cancel|need to cancel|no longer|someone else|somebody else|another (?:plumber|firm|company))\b/;
+// A refusal is about coming. "I can't park in front of the house" and "I can't make it any faster" are none.
+const COMING = String.raw`(?:come|coming|make it|be there|get there|get to you|do it|do this|do that|help|take (?:it|the job|this)|drive|go there)`;
+const REFUSAL = new RegExp([
+  String.raw`\b(?:can't|cannot|can not|won't|will not|couldn't|(?:not|un)able to|no longer)\b(?:(?:\s+\w+){0,3}?\s+${COMING}|\s+(?:right now|tonight|today|any ?more))\b(?! (?:any |much )?(?:faster|sooner|earlier|quicker|before))`,
+  String.raw`\bi(?:'m| am) (?:out|not (?:coming|available|working|on duty))\b|\bnot coming\b|^(?:not available|unavailable|no chance|not tonight|not today)\b`,
+  String.raw`^(?:(?:no|oh|sorry|actually|unfortunately|then|but)\s+)*(?:i|we) (?:really |just )?(?:can't|cannot|won't)(?: (?:sorry|after all|then|actually))*$`,
+  String.raw`\b(?:have to|must|need to|got to) cancel\b|\bforget it\b|\b(?:don't|do not) have (?:the |any )?time\b|\bno time (?:tonight|today)\b`,
+  String.raw`\b(?:car|van|truck) (?:broke|has broken|is broken|won't start)\b|\b(?:find|call|ask|try|get|need) (?:someone|somebody|another) (?:else|plumber|firm|company)\b`,
+].join('|'));
 // "I can come tomorrow" is a no for tonight. "I have another job tomorrow" says nothing.
 const LATER = String.raw`(?:tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`;
 const ANOTHER_DAY = new RegExp(String.raw`^(?:(?:yes|no|maybe|only|not before|actually|sorry)[\s,]+)*${LATER}|\b(?:come|coming|be there|make it|do it|earliest|not before|better)\b.{0,20}\b${LATER}`);
 const OFFER = /^but\b|\b(?:i can|i could|i'll|i will|we can|we'll|works?|possible|be there)\b/;
+const ARRIVES = /\b(?:be there|be with you|be at|arrive|get there|at the door|at your)\b/;
 const NOT_THE_WAY = /\bago\b|\b(?:job|repair|work|fix)\b.*\btakes?\b/;
 // Minutes until the plumber leaves, finishes or has driven are not the minutes until the arrival.
 const ONE_LEG = /\b(?:leave|leaving|head out|set off|get going|start|drive|driving|finish\w*|done here|wrap up)\b/;
@@ -86,8 +94,10 @@ function answerIn(text, asked) {
   let refused = false;
   let times = [];
   for (const clause of clauses) {
-    const minutes = durationIn(clause) ?? Number(BARE_OFFER.exec(clause)?.[1] || NaN);
-    const hasTime = Number.isFinite(minutes);
+    const named = durationsIn(clause);
+    const bare = BARE_OFFER.exec(clause)?.[1];
+    if (!named.length && bare) named.push(Number(bare));
+    const hasTime = named.length > 0;
     if (REFUSAL.test(clause) || ANOTHER_DAY.test(clause)) {
       // "I can't make it in 20 minutes" rules out that time only. Without a time, it takes back all of them.
       if (!hasTime) {
@@ -96,7 +106,7 @@ function answerIn(text, asked) {
       }
     } else if (hasTime && (!refused || OFFER.test(clause))) {
       refused = false;
-      times.push(ONE_LEG.test(clause) ? NaN : minutes);
+      times.push(...(ONE_LEG.test(clause) && !ARRIVES.test(clause) ? [NaN] : named));
     }
   }
   if (refused) return { refused: true };
@@ -115,7 +125,9 @@ function answerIn(text, asked) {
 export function takesBack(lines, minutes) {
   const last = arrivalFrom(lines);
   if (!last?.refused) return false;
-  const named = lines.findLastIndex((l) => typeof l?.text === 'string' && l.role !== 'system' && durationIn(plainText(l.text)) === minutes);
+  const names = (line, i) => line?.role !== 'system' && typeof line?.text === 'string'
+    && (durationsIn(plainText(line.text)).includes(minutes) || new RegExp(`^\\W*${minutes}\\b`).test(plainText(line.text)) || (({ index, minutes: m }) => index === i && m === minutes)(arrivalFrom(lines.slice(0, i + 1)) || {}));
+  const named = lines.findLastIndex(names);
   return named >= 0 && named < last.index;
 }
 

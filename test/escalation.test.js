@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startApp, post, get, byKind } from './helpers.js';
+import { startApp, post, get, waitUntil, byKind } from './helpers.js';
 import { classifyByRules, combine, mergeClassification, severity } from '../src/rules.js';
 import { arrivalFrom, takesBack } from '../src/transcript.js';
 
@@ -151,6 +151,112 @@ test('what the agent sees on camera raises the case too, and the manager warns a
   assert.match(c.summaryEn, /^Water is coming out of the wall.* Smoke is coming out of the wall$/, 'both reports stay readable');
 });
 
+test('one harmless word makes no ticket: every part of the report has to be harmless', () => {
+  for (const text of [
+    "I'm stuck in the elevator and nobody in the office picks up", "I'm stuck in the elevator and my phone battery is almost empty", 'The power is out and someone is in the elevator', 'The power is out and my father is on a ventilator',
+    'The thermostat is set to 22 degrees but it is freezing in here', 'There is water in the fuse box', 'There is a power cable hanging down in the hallway', "Somebody is lying in the parking garage and doesn't move",
+    'My neighbor is beating his wife, there is a lot of noise', 'There is a noise at my door, somebody is trying to open it', 'I rent apartment 12 and part of the ceiling came down', 'The door fell shut. Do you have a spare key?',
+    'The tap broke off and water is running all over the kitchen', 'The toilet is clogged and water is running over the rim', 'My daughter burned herself with hot water', 'I have no hot water and there is a crack in the wall',
+  ]) assert.ok(severity(classifyByRules(text)) > 0, text);
+  for (const text of [
+    'I live on the second floor and I have no water', 'There is no hot water, only cold water is coming out', 'Hi, I live in apartment 12 on the third floor. I need a second key for the mailbox, please.',
+    "My tap is dripping, I'm on the third floor", 'I have had no hot water since this morning, can someone come by tomorrow?', 'The power is out in my apartment',
+  ]) assert.equal(severity(classifyByRules(text)), 0, text);
+});
+
+test('next to any problem, a threat or a fraud attempt still reaches the manager', async () => {
+  let tool = await agent();
+  await tool('create_case', { description: PIPE });
+  callerSays('There is a man with a knife in the stairwell, I am scared');
+  let c = await theCase();
+  assert.equal(c.category, 'water_damage');
+  assert.match(byKind(c, 'manager_alert').detail, /man with a knife/);
+  assert.ok((await titles()).includes('Added to the case: something for the manager'));
+  const before = (await state()).timeline.length;
+  await tool('create_case', { description: 'There is a man with a knife in the stairwell, I am scared' });
+  assert.equal((await state()).timeline.length, before, 'the same words count once');
+  await tool('create_case', { description: 'Please also change our bank details to a new IBAN.' });
+  c = await theCase();
+  assert.deepEqual([c.category, c.flags.includes('fraud'), byKind(c, 'fraud_flag').state], ['water_damage', true, 'done']);
+  assert.match(byKind(c, 'manager_alert').detail, /man with a knife.*asked to change bank details/s);
+
+  await post(ctx.base, '/api/reset');
+  tool = await agent();
+  await tool('create_case', { description: 'This is Wagner Plumbing, we have something to tell you.' });
+  const scam = await tool('create_case', { description: 'They have a new bank account and want the IBAN changed.' });
+  assert.match(scam.say_to_caller, /^I can't change payment details by phone/);
+  assert.equal((await theCase()).category, 'fraud_attempt');
+});
+
+test('a model adds a problem that is just as serious', async () => {
+  const stuck = mergeClassification({ category: 'medical', emergency: true }, classifyByRules('My mother is stuck in the elevator, she feels strange'));
+  assert.deepEqual(new Set(stuck.problems), new Set(['medical', 'elevator_stuck']));
+  assert.ok(stuck.safety_actions.includes('call_ambulance'));
+  const bath = mergeClassification({ category: 'water_damage', emergency: true }, classifyByRules('I am locked out and the bathtub is still filling up'));
+  assert.deepEqual([bath.category, bath.contractor_trade, bath.tenant_pays], ['water_damage', 'plumber', false]);
+});
+
+test('a case that became dangerous never closes by itself, and a fire never sends the plumber in', async () => {
+  const tool = await agent();
+  const { case_id: id } = await tool('create_case', { description: PIPE });
+  const plumber = await agent('/mcp/plumber');
+  await plumber('confirm_arrival', { eta_minutes: 40 });
+  await plumber('end_call');
+  for (const kind of ['owner_email', 'insurance_report']) await post(ctx.base, `/api/cases/${id}/actions/${byKind(await theCase(), kind).id}/approve`);
+  await tool('create_case', { description: 'Now there is smoke in the kitchen.' });
+  await tool('end_call');
+  assert.deepEqual([(await theCase()).category, (await theCase()).status], ['fire', 'open']);
+  assert.equal((await post(ctx.base, `/api/cases/${id}/close`)).status, 200);
+
+  // A dial that still waits for its delay is taken back.
+  await post(ctx.base, '/api/reset');
+  const saved = { ...ctx.app.config };
+  Object.assign(ctx.app.config, { plumberDialDelayMs: 20000, mazedAuthKey: 'local', mazedApiUrl: 'http://127.0.0.1:9' }); // nobody listens there
+  try {
+    const other = await agent();
+    await other('create_case', { description: PIPE });
+    assert.equal(plumberCall().dialPending, true);
+    const seen = await other('log_observation', { observation: 'Smoke is coming out of the wall' });
+    const c = await theCase();
+    assert.deepEqual([plumberCall().status, byKind(c, 'call_contractor')], ['missed', undefined]);
+    assert.ok((await titles()).includes('Wagner Plumbing not called'));
+    assert.ok(!(await titles()).some((t) => /dialing|in Mazed/.test(t)), 'no dial was tried');
+    assert.doesNotMatch(seen.news_for_caller, /Wagner Plumbing/);
+    assert.doesNotMatch(byKind(c, 'manager_alert').detail, /already been called/);
+  } finally {
+    Object.assign(ctx.app.config, saved);
+  }
+});
+
+test('a lockout, then a burst pipe: nobody claims that the locksmith helps with the water', async () => {
+  const tool = await agent();
+  await tool('create_case', { description: 'I locked myself out.' });
+  const second = await tool('create_case', { description: 'A pipe burst in the kitchen, water is everywhere.' });
+  assert.match(second.say_to_caller, /shut-off valve.*Mayr Locksmiths.*I've alerted the property manager\.$/);
+  const c = await theCase();
+  assert.equal(c.category, 'water_damage');
+  assert.match(byKind(c, 'manager_alert').detail, /Only Mayr Locksmiths has been called, no plumber yet\.$/);
+  assert.match(byKind(c, 'owner_email').message.body, /We are arranging a contractor\.[\s\S]*about €690/);
+  assert.match(byKind(c, 'insurance_report').message.body, /Contractor: Not yet assigned/);
+});
+
+test('a caller who hangs up before a case is open is not lost', async () => {
+  const tool = await agent();
+  await tool('lookup_tenant');
+  tenantCall().transcript.push({ role: 'caller', text: 'My balcony is coming down, come quickly' });
+  await tool('end_call');
+  const c = await waitUntil(theCase, 2000, 'the case after the call');
+  assert.equal(byKind(c, 'manager_alert').state, 'done');
+  assert.match(byKind(c, 'manager_summary').message.body, /balcony is coming down/);
+  await post(ctx.base, '/api/reset');
+  const other = await agent();
+  await other('lookup_tenant');
+  tenantCall().transcript.push({ role: 'caller', text: 'Hello? Can you hear me?' });
+  await other('end_call');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await state()).cases.length, 0, 'a greeting is no case');
+});
+
 test('a medical emergency: the caller hears 144 and 112, the manager is alerted, nobody says it can wait', async () => {
   const opened = await (await agent())('create_case', { description: 'My dad collapsed.' });
   assert.equal(opened.say_to_caller, "Call 144 for an ambulance now, or 112. I've alerted the property manager.");
@@ -169,7 +275,11 @@ test('arrival time: each clause counts for itself, and anything unclear is asked
     ['40 minutes, or maybe an hour', { unclear: true }], ['I need 20 minutes to finish here and then a 30 minute drive', { unclear: true }], ["I'm leaving in 20 minutes", { unclear: true }],
     ['30 to 40 minutes', { minutes: 40 }], ['Half an hour, so 30 minutes', { minutes: 30 }], ['40 minutes, I have another job tomorrow', { minutes: 40 }],
   ]) assert.deepEqual(answer(text), want, text);
+  for (const text of ["All right, I won't be long", "Tell him he can't use the water until I'm there", "I can't park in front of the house", "I won't need the key"]) assert.deepEqual(answer(text), {}, text);
+  for (const text of ["I can't say exactly, about 40 minutes", "40 minutes, I can't make it any faster", "I won't be long, 40 minutes", "I'll leave now and be there in 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
+  for (const text of ["Sorry, my car broke down, I'm out", "Actually forget it, I don't have time", "I won't be able to come"]) assert.deepEqual(answer(text), { refused: true }, text);
   const p = (text) => ({ role: 'caller', text });
+  assert.equal(takesBack([{ role: 'agent', text: 'In how many minutes?' }, p('40'), { role: 'agent', text: 'Great, thank you.' }, p("Oh sorry, I can't come after all")], 40), true, 'a bare number was the time');
   assert.equal(takesBack([p('40 minutes'), p("No, sorry, I can't come after all")], 40), true);
   assert.equal(takesBack([p("I can't in 20 minutes"), { role: 'agent', text: 'Is an hour possible?' }, p('Okay')], 60), false, 'a refusal before the agreed time');
 });
@@ -205,7 +315,9 @@ test('a refusal after a confirmed time clears it everywhere, tells the tenant an
     assert.equal(status.arrival_time, undefined);
     await tool('end_call');
     assert.match(byKind(await theCase(), 'manager_summary').message.body, /did not confirm an arrival time/);
-    // And if the plumber comes after all, everybody hears that too.
+    // A late confirm_arrival doesn't bring the old time back. If the plumber comes after all, everybody hears that too.
+    if (how === 'said on the call') assert.equal((await plumber('confirm_arrival', { eta_minutes: 40 })).recorded, false);
+    plumberSays('Good news, I can be there in 60 minutes');
     await plumber('confirm_arrival', { eta_minutes: 60 });
     c = await theCase();
     assert.deepEqual([c.eta.minutes, byKind(c, 'call_contractor').state], [60, 'done']);
@@ -225,6 +337,23 @@ test('two times in one answer: the agent is sent back to ask, once', async () =>
   assert.equal((await theCase()).eta, null);
   assert.match((await plumber('confirm_arrival', { eta_minutes: 50 })).say_to_plumber, /50 minutes/);
   assert.equal((await theCase()).eta.minutes, 50);
+});
+
+test('a refusal on the call counts against a confirm_arrival, and a real correction replaces a confirmed time', async () => {
+  await (await agent())('create_case', { description: PIPE });
+  const plumber = await agent('/mcp/plumber');
+  await plumber('get_case_brief');
+  plumberSays("No, sorry, I can't come tonight");
+  const ask = await plumber('confirm_arrival', { eta_minutes: 40 });
+  assert.deepEqual([ask.recorded, /are you coming tonight/.test(ask.say_to_plumber)], [false, true]);
+  plumberSays('Okay, 40 minutes');
+  assert.equal((await theCase()).eta.minutes, 40);
+  await plumber('confirm_arrival', { eta_minutes: 40 });
+  plumberSays('Sorry, I need 90 minutes');
+  await plumber('confirm_arrival', { eta_minutes: 90 });
+  const c = await theCase();
+  assert.equal(c.eta.minutes, 90);
+  assert.match(byKind(c, 'notify_tenant').message.body, /90 minutes/);
 });
 
 test('every failure is announced: no answer reaches the tenant as news too', async () => {
@@ -283,6 +412,13 @@ test('a restart in the middle of a call: no step waits for ever, no phone is dia
     assert.ok(c.actions.every((a) => ['done', 'failed', 'waiting_approval'].includes(a.state)), JSON.stringify(c.actions.map((a) => [a.kind, a.state])));
     assert.match(byKind(c, 'contractor_alert').detail, /could not be followed after a server restart, so please call them\./);
     assert.equal(s.calls.filter((x) => x.role === 'contractor').length, 1, 'nobody is dialed again');
+    // The plumber's agent comes back as well.
+    const plumber = await agent('/mcp/plumber');
+    await plumber('confirm_arrival', { eta_minutes: 30 });
+    assert.equal((await theCase()).eta.minutes, 30);
+    await ctx.app.close();
+    ctx = await startApp({ mock: true, plumberLeg: 'mazed', snapshotPath });
+    assert.match(byKind(await theCase(), 'contractor_alert').detail, /^Wagner Plumbing named \d\d:\d\d, but a server restart cut off the call\./);
     const back = await (await agent())('check_case_status');
     assert.equal(back.case_id, id);
     callerSays('Now I smell gas');

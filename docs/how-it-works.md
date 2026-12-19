@@ -54,7 +54,7 @@ Four principles hold for every case:
 
 1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious or add a problem, but never less serious. A disagreement puts a "Manager review" badge on the case.
 2. **Danger comes first.** The rules look for danger to people before anything else, so a fire counts even when the caller also asks about the bank.
-3. **When in doubt, a person decides.** Only a clear harmless reason becomes a ticket, such as a dripping tap or a question about a bill. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger.
+3. **When in doubt, a person decides.** A report becomes a ticket only if every part of it is harmless, such as a dripping tap or a question about a bill. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger.
 4. **A refusal wins.** If the plumber takes back a time, it disappears from the case, the texts and the drafts. The tenant and the manager hear it.
 
 The rules in detail:
@@ -66,7 +66,7 @@ The rules in detail:
 - **Costs** above the owner's limit go to the owner as a draft, never as a decision.
 - **Reports state what happened.** The insurance report and the morning briefing take the safety steps from the transcript: what the agent said and what the caller reported. A planned step never counts as done.
 - **Nobody on the way** is an alert of its own: if the contractor declines, doesn't answer or gives no time, the manager hears it at once. The tenant gets a text, and the agent says it with its next answer.
-- **Every case can be closed.** Approving both drafts closes a finished case. A ticket, an alert or a night without a contractor is closed by the manager with "Close case".
+- **Every case can be closed.** Approving the drafts closes a case in which every step is done. A ticket, a case that alerted the manager or a night without a contractor waits for the manager's click on "Close case".
 - **Fraud**: a caller who asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
 
 ## How the server protects itself
@@ -83,9 +83,10 @@ The rules in detail:
 - The rules are keyword patterns in English, with a few in German. They can miss an unusual sentence and can raise a false alarm. That is why an unclear report goes to a person.
 - The alert to the manager appears on the board only. Like the texts and emails, it isn't sent anywhere.
 - A case has one contractor. A second problem, such as a lockout during a burst pipe, alerts the manager instead of calling a second firm.
-- A second harmless request on the same call, or a bank question next to an emergency, stays in the transcript and gets no step of its own.
+- A second harmless request on the same call stays in the transcript and gets no step of its own.
+- The board shows the newest case. An older one is still in `/api/state` and can be closed through the API.
 - On Mazed, nothing can be pushed into a running call. The agent says news with its next tool result.
-- After a server restart, a contractor call that was under way is not followed any further. The manager is asked to call the contractor.
+- After a server restart, the server no longer follows a contractor call that was under way. The manager is asked to call the contractor, and the contractor's agent can still report a time.
 - The arrival time is read only from clear English statements.
 
 ## The code

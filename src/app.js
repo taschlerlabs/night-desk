@@ -45,12 +45,7 @@ export function createApp(config) {
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
-  // Calls that were live when the process stopped are over for us, and their cases must not wait for them. A Mazed
-  // caller who is still on the line comes back to the case with the agent's next tool, as after a silence.
-  for (const call of store.state.calls) {
-    if (['ended', 'missed'].includes(call.status) && call.endedAt !== null) continue;
-    Object.assign(call, { status: 'ended', endedAt: demoNow().toISOString(), ...(call.channel === 'mazed' && call.role === 'tenant' ? { idleEnded: true, idleEndedAt: Date.now() } : {}) });
-  }
+  // Calls that were live when the process stopped are over for us, and their cases must not wait for them.
   orchestrator.recover();
 
   function runScenario(name) {

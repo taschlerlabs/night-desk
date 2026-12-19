@@ -138,16 +138,16 @@ function isFire(text) {
   return has(rest, /\b(?:fire|smoke|smoky|smoking|flames|burning|explosion|exploded|rauch|feuer|brennt)\b|\bsmell\w* (?:like |of )?(?:something )?(?:burn\w*|scorch\w*)\b|\bburnt? (?:smell|plastic)\b/);
 }
 
-const isMedical = (text) => has(text, /\b(?:unconscious|passed out|fainted|(?:not|isn't|stopped) breathing|can't breathe|cannot breathe|heart attack|having a stroke|seizure|overdose|chest pains?|bleeding|ambulance|choking|allergic reaction|suicid\w*|kill (?:myself|himself|herself)|electrocuted|bewusstlos|herzinfarkt|verletzt)\b/)
-  || has(text, new RegExp(String.raw`\b${PERSON}\b.{0,25}\b(?:collapsed|injured|unresponsive|not responding|won't wake up|isn't waking up|badly hurt|is hurt|got hurt|zusammengebrochen)\b`))
+const isMedical = (text) => has(text, /\b(?:unconscious|passed out|fainted|(?:not|isn't|stopped) breathing|can't breathe|cannot breathe|heart attack|having a stroke|seizure|overdose|chest pains?|bleeding|ambulance|choking|allergic reaction|trouble breathing|ventilator|burn(?:ed|t) (?:myself|himself|herself|themselves)|suicid\w*|kill (?:myself|himself|herself)|electrocuted|bewusstlos|herzinfarkt|verletzt)\b/)
+  || has(text, new RegExp(String.raw`\b${PERSON}\b.{0,25}\b(?:collapsed|injured|unresponsive|not responding|lying (?:on|in)\b.{0,30}\b(?:not|doesn't|isn't) mov\w*|won't wake up|isn't waking up|badly hurt|is hurt|got hurt|zusammengebrochen)\b`))
   || has(text, new RegExp(String.raw`\b${PERSON}\b.{0,12}\b(?:fell|has fallen)\b.{0,40}\b(?:stairs|ladder|hurt|can't get up|cannot get up|can't move|not moving)\b`));
 
 // A person in the cabin. "The elevator is stuck, nobody is inside" is a repair, "give me a lift" is neither.
-const EMPTY_CABIN = /\b(?:nobody|no one)(?:'s| is| was)? (?:in|inside)\b|\bempty\b|\bniemand\b/;
+const EMPTY_CABIN = /\b(?:nobody|no one)(?:'s| is| was)? (?:in (?:it|there|the (?:elevator|lift|cabin))|inside)\b|\b(?:elevator|lift|cabin) (?:is|was) empty\b|\bniemand (?:ist )?(?:drin|im)\b/;
 function isStuckInElevator(text) {
   if (!has(text, /\b(?:elevator|aufzug|fahrstuhl)\b|\b(?:in|inside|of) (?:the |a |this )?lift\b|\b(?:the|our) lift (?:is|has|got|stopped|broke|won't|doesn't)\b/)) return false;
-  if (has(text, EMPTY_CABIN)) return false;
   if (has(text, /\b(?:trapped|eingeschlossen|eingesperrt)\b/)) return true;
+  if (has(text, EMPTY_CABIN)) return false;
   const halted = has(text, /\b(?:stuck|stopped|stops|halted|caught|not moving|won't move|doesn't move|won't (?:open|go)|doesn't open|don't open|between (?:the )?(?:\w+ )?floors|broke down|can't get out|cannot get out|get (?:me|us|him|her|them) out|steckt?|stecken)\b/);
   const somebody = has(text, new RegExp(String.raw`\b(?:${PERSON}|we|us|me|people|children|kids|them|jemand|ich|wir)\b|\bi'm\b|\bwe're\b|\binside\b|\bin it\b`));
   return halted && somebody;
@@ -165,31 +165,36 @@ const BREAK_IN = new RegExp([
 ].join('|'));
 
 // Sparks, a shock or a hot socket. A dead socket alone is a repair.
-const isElectricalDanger = (text) => has(text, /\bspark(?:s|ing|ed)?\b|\belectric(?:al)? shock|\b(?:got|get|gave me|gives me|getting) (?:a )?(?:shock|shocked|zapped)\b|\belectrocuted\b|\bfunken\b|\bstromschlag\b|\b(?:sockets?|outlets?|plugs?|switch(?:es)?|cables?|wires?|wiring|fuse box)\b.{0,25}\b(?:hot|melt\w*|buzzing|crackling|scorched|burnt)\b/);
+const isElectricalDanger = (text) => has(text, /\bspark(?:s|ing|ed)?\b|\belectric(?:al)? shock|\b(?:got|get|gave me|gives me|getting) (?:a )?(?:shock|shocked|zapped)\b|\belectrocuted\b|\bfunken\b|\bstromschlag\b|\b(?:sockets?|outlets?|plugs?|switch(?:es)?|cables?|wires?|wiring|fuse box)\b.{0,25}\b(?:hot|melt\w*|buzzing|crackling|scorched|burnt|hanging|exposed)\b|\b(?:water|wet|buzzing|crackling)\b.{0,25}\b(?:fuse box|fuses?|sockets?|outlets?)\b/);
 
-const LEAK = /\bleak|\bburst|\bflood|drip|\bpipe|everywhere|pouring|gushing|spraying|overflow|tropf|geplatzt|undicht|überschwemm|rohr/;
+const LEAK = /\bleak|\bburst|\bflood|drip|\bpipe|everywhere|pouring|gushing|spraying|overflow|tropf|geplatzt|undicht|überschwemm|rohr|running (?:all )?(?:over|down|through|into|onto)\b/;
 const ACTIVE_LEAK = new RegExp(String.raw`${LEAK.source}|coming out|running out|keeps coming|überall`);
 const WET_PLACE = /floor|boden|wall|wand|ceiling|decke|under (?:the|my|our) (?:sink|kitchen)/;
 const STRONG_LEAK = /break in the (?:water )?pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|overflow|rohrbruch|undicht|geplatzt|überschwemm/;
 const WET_CEILING = /\bceiling\b.{0,30}\b(?:drip\w*|wet|soaked|bulging|pouring)\b|\b(?:drip\w*|pouring|raining)\b.{0,20}\b(?:ceiling|walls?|roof|lamp)\b|\braining in(?:side|to)?\b/;
 const NO_WATER = /\b(?:no|without any) (?:running |cold |tap )?water\b|\bwater (?:isn't|is not|doesn't|does not|won't|stopped) (?:com|run|flow|work)\w*|\bkein wasser\b/;
-const HOT_WATER = /hot water|warm water|warmwasser|warmes wasser/;
+const NO_HOT_WATER = /\b(?:no|without|any) (?:hot|warm) water\b|\b(?:hot|warm) water (?:is|isn't|doesn't|does not|stopped|went|has|won't|supply|boiler)\b|\b(?:only|just) (?:cold|lukewarm) water\b|\bwater\b.{0,15}\b(?:cold|lukewarm)\b|\bkein warm\w*\b/;
 const BILL = /\b(?:bills?|invoices?)\b|rechnung/;
 const BELOW = /below|downstairs|flat under|apartment under|unten|darunter|unter mir|nachbar/;
-// "On the third floor" is an address, not a wet floor.
-const FLOOR_NUMBER = /\b(?:ground|top|\w+(?:st|nd|rd|th)) floor\b|\bfloor \d+\b/g;
+// "I live on the third floor" is an address, not a wet floor.
+const withoutAddress = (text) => text
+  .replace(/\b(?:live|living|am|i'm|we're|apartment|apt|flat|unit)\b[^.;!?]{0,20}?\b(?:ground|top|\w+(?:st|nd|rd|th)) floor\b/g, ' ')
+  .replace(/\bfloor \d+\b/g, ' ');
 
-function isDrippingTap(text) {
-  const spreads = has(text.replace(FLOOR_NUMBER, ' '), /floor|boden|wall|wand|ceiling|decke/) || has(text, STRONG_LEAK) || has(text, BELOW);
+function isDrippingTap(report) {
+  const text = withoutAddress(report);
+  const spreads = has(text, /floor|boden|wall|wand|ceiling|decke|running (?:all )?(?:over|down|through|into|onto)\b|\bbroke/) || has(text, STRONG_LEAK) || has(text, BELOW);
   return has(text, /tap|faucet|wasserhahn|hahn|toilet|wc|spülung/) && has(text, /drip|tropf|runs|running|rinnt/) && !spreads;
 }
 
 // Running water. A bill, no hot water, a dry tap and a dripping one are not: a floor or a wall in such a sentence is a
 // place, not a leak. Any sign of a leak in the same report still counts.
-function isWaterDamage(text) {
+function isWaterDamage(report) {
+  const text = withoutAddress(report);
   if (has(text, STRONG_LEAK) || has(text, WET_CEILING)) return true;
   if (!has(text, /water|wasser/) || isDrippingTap(text)) return false;
-  if ((has(text, BILL) || has(text, HOT_WATER)) && !has(text, ACTIVE_LEAK)) return false;
+  if (has(text, BILL) && !has(text, ACTIVE_LEAK)) return false;
+  if (has(text, NO_HOT_WATER) && !has(text, LEAK)) return false;
   if (has(text, NO_WATER) && !has(text, LEAK) && !has(text, WET_PLACE)) return false;
   return has(text, ACTIVE_LEAK) || has(text, WET_PLACE);
 }
@@ -197,6 +202,7 @@ function isWaterDamage(text) {
 // The lowest room temperature a report names, null without one: "20 degrees yesterday and now it's 11" is 11.
 function lowestDegrees(text) {
   const t = withDigits(text)
+    .replace(/\bset (?:to|at) \d{1,2}(?:[.,]\d+)?\s*(?:°c?|degrees?)?/g, ' ')
     .replace(/\bby \d{1,2}(?:[.,]\d+)?\s*(?:°|degrees?)/g, ' ')
     .replace(/\d{1,2}(?:[.,]\d+)?\s*(?:°c?|degrees?) (?:outside|outdoors|warmer|colder|higher|lower)\b/g, ' ');
   if (!has(t, /°|\bgrad\b|\bdegrees?\b/)) return null;
@@ -207,12 +213,9 @@ function lowestDegrees(text) {
 }
 const COLD_BELOW = 15;
 const HEATING = /heating|\bheaters?\b|no heat\b|heizung|radiator|heizkörper/;
-const isCold = (text) => {
-  const degrees = lowestDegrees(text);
-  return degrees === null ? has(text, /\bfreezing\b|eiskalt|\bno heat\b/) : degrees < COLD_BELOW;
-};
+const isCold = (text) => has(text, /\bfreezing\b|\bice[- ]cold\b|eiskalt|\bno heat\b/) || (lowestDegrees(text) ?? COLD_BELOW) < COLD_BELOW;
 
-const isLockedOut = (text) => has(text, /locked out|lock(?:ed)? (?:myself|herself|himself|themselves|ourselves) out|locked myself|lost my keys?|keys? (?:is|are) (?:still )?inside|\bkey (?:broke|snapped)\b|can't get (?:back )?into my (?:apartment|flat|home)|ausgesperrt|schlüssel|schluessel/);
+const isLockedOut = (text) => has(text, /locked out|lock(?:ed)? (?:myself|herself|himself|themselves|ourselves) out|locked myself|lost my keys?|keys? (?:is|are) (?:still )?inside|\bkey (?:broke|snapped)\b|can't get (?:back )?into my (?:apartment|flat|home)|left my keys? (?:in|inside|at)\b|door (?:fell|slammed|blew) shut|ausgesperrt|schlüssel|schluessel/);
 
 // The emergencies of the company rules, dangers to people first: the first one names the case.
 const EMERGENCIES = [
@@ -230,21 +233,34 @@ const EMERGENCIES = [
 
 const FRAUD = /iban|\bbank (?:details|data|account|transfer)|\bchang\w*\b.{0,20}\bbanks?\b|\bnew bank\b|\bbank\b.{0,20}\bchang|account (?:details|number)|konto\b|bankverbindung|bankdaten|ueberweis|überweis|payment details/;
 
-// The clear reasons to wait for the office.
+// The clear reasons to wait for the office: what they match, the words that belong to them, and the ticket.
 const TICKETS = [
-  [(text) => has(text, BILL), { category: 'general_question', summary_en: 'Question about a bill', reasoning: 'A billing question waits for the office on the next working day.' }],
-  [isDrippingTap, { contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water waits for the next working day under the company rules.' }],
-  [(text) => has(text, HOT_WATER), { contractor_trade: 'plumber', summary_en: 'No hot water', reasoning: 'No hot water is a repair for the next working day under the company rules.' }],
-  [(text) => has(text, NO_WATER), { contractor_trade: 'plumber', summary_en: 'No running water', reasoning: 'No running water is a repair for the next working day under the company rules.' }],
-  [(text) => has(text, HEATING) && lowestDegrees(text) !== null, { category: 'heating_failure', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: 'A heating problem above 15 C waits for the next working day.' }],
-  [(text) => has(text, /\b(?:smoke|fire) (?:detectors?|alarms?)\b/) && has(text, /\bbatter/), { summary_en: 'Detector needs a battery', reasoning: 'A new battery waits for the next working day.' }],
-  [(text) => has(text, /\b(?:elevator|lift|aufzug)\b/) && has(text, EMPTY_CABIN), { summary_en: 'Elevator out of order, nobody inside', reasoning: 'An empty elevator waits for the next working day.' }],
-  [(text) => has(text, /\b(?:power|strom|stromausfall|sockets?|steckdose|electric\w*|fuses?|sicherung)\b/), { category: 'electrical', contractor_trade: 'electrician', summary_en: 'Electrical fault', reasoning: 'An electrical fault without danger waits for the office on the next working day.' }],
-  [(text) => has(text, /\b(?:second|spare|extra|another) keys?\b|\b(?:mailbox|parking|garbage|trash|recycling|internet|wi-?fi|light ?bulb|doorbell|appointment|inspection|meter reading|rent|lease|deposit|noise|noisy|loud music|mou?ld)\b|\bsmoking on\b/), { summary_en: 'Request for the office', reasoning: 'This request waits for the office on the next working day.' }],
+  { test: (text) => has(text, BILL), topic: BILL, ticket: { category: 'general_question', summary_en: 'Question about a bill', reasoning: 'A billing question waits for the office on the next working day.' } },
+  { test: isDrippingTap, topic: /drip|tap|faucet|toilet|hahn/, ticket: { contractor_trade: 'plumber', summary_en: 'Dripping tap, no damage', reasoning: 'A dripping tap without spreading water waits for the next working day under the company rules.' } },
+  { test: (text) => has(text, NO_HOT_WATER), topic: /\b(?:hot|warm|cold|lukewarm) water\b|shower|boiler/, ticket: { contractor_trade: 'plumber', summary_en: 'No hot water', reasoning: 'No hot water is a repair for the next working day under the company rules.' } },
+  { test: (text) => has(text, NO_WATER), topic: /water|wasser|\btap\b/, ticket: { contractor_trade: 'plumber', summary_en: 'No running water', reasoning: 'No running water is a repair for the next working day under the company rules.' } },
+  { test: (text) => has(text, HEATING) && lowestDegrees(text) !== null, topic: /heat|radiator|heiz|degrees?|°/, ticket: { category: 'heating_failure', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: 'A heating problem above 15 C waits for the next working day.' } },
+  { test: (text) => has(text, /\b(?:smoke|fire) (?:detectors?|alarms?)\b/) && has(text, /\bbatter/), topic: /detector|alarm|batter|beep/, ticket: { summary_en: 'Detector needs a battery', reasoning: 'A new battery waits for the next working day.' } },
+  { test: (text) => has(text, /\b(?:elevator|lift|aufzug)\b/) && has(text, EMPTY_CABIN), topic: /elevator|lift|aufzug|inside|\bin it\b|niemand/, ticket: { summary_en: 'Elevator out of order, nobody inside', reasoning: 'An empty elevator waits for the next working day.' } },
+  { test: (text) => has(text, /\b(?:power|electricity|strom) (?:is |went |has gone )?(?:out|off|cut|weg)\b|\bno (?:power|electricity)\b|\bkein strom\b|\bstromausfall\b|\bpower (?:cut|outage)\b|\bfuse (?:blew|tripped|is out)\b|\b(?:sockets?|outlets?|light switch|steckdose)\b.{0,20}\b(?:doesn't|don't|isn't|not|stopped|dead|broken|geht nicht)\b/), topic: /power|electric|strom|fuse|socket|outlet|switch|steckdose|\bdark\b|\blights?\b/, ticket: { category: 'electrical', contractor_trade: 'electrician', summary_en: 'Electrical fault', reasoning: 'An electrical fault without danger waits for the office on the next working day.' } },
+  ...[/\b(?:second|spare|extra|another) keys?\b|\bmailbox\b|\bparking (?:space|spot|permit|place)\b|\bmeter reading\b|\b(?:my|the) (?:rent|lease|deposit)\b|\bmou?ld\b/, /\blight ?bulb\b|\b(?:garbage|trash|recycling|internet|wi-?fi|doorbell|appointment|inspection|laundry room)\b|\bloud music\b|\btoo loud\b|\bsmoking on\b/]
+    .map((topic) => ({ test: (text) => has(text, topic), topic, ticket: { summary_en: 'Request for the office', reasoning: 'This request waits for the office on the next working day.' } })),
 ];
 
+// A greeting, a name, an address, thanks or a plain question around the report.
+const SMALL_TALK = /^(?:(?:and|so|well|yes|no|okay|ok|oh|sorry|but)\s+)*(?:hi|hello|hey|good (?:morning|evening|night|day)|this is|my name|i'm calling|i am calling|i live|i'm (?:in|from|the) (?:apartment|apt|tenant|unit)|(?:apartment|apt|unit) \d|the tenant in|thanks?|please|can (?:you|i|somebody|someone)|could (?:you|i|somebody|someone)|when|where|what|how|who|since|i have a question|i wanted|i think (?:it|that)|that's|it's (?:been|not|only|just)|hallo|guten|ich bin|mein name|danke|bitte)\b/;
+
+// A report waits for the office only if every part of it is harmless. "The power is out and my father is on oxygen" has
+// a part that no reason to wait covers, so a person looks at it.
+function ticketFor(text) {
+  const reasons = TICKETS.filter(({ test }) => test(text));
+  if (!reasons.length || has(text, DISTRESS)) return null;
+  const parts = withoutAddress(text).split(/[.,;:!?]+(?=\s|$)|\s+(?:and|but|because|und|aber)\s+/).map((p) => p.trim()).filter((p) => p.split(/\s+/).length > 3);
+  return parts.every((part) => has(part, SMALL_TALK) || reasons.some(({ topic }) => has(part, topic))) ? reasons[0].ticket : null;
+}
+
 // Words that turn any report into one for a person, whatever else it says.
-const DISTRESS = /\b(?:emergency|urgent\w*|danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|trapped|locked in(?:side)?|collapsed|hilfe|notfall|gefahr)\b/;
+const DISTRESS = /\b(?:emergency|urgent\w*|danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|quick(?:ly)?|locked in(?:side)?|collapsed|hilfe|notfall|gefahr)\b/;
 
 // Keyword classifier: the company rules for what a caller reports. matched says that a rule covers the report.
 // needs_person says that the manager is alerted tonight, although it is no known emergency.
@@ -274,10 +290,10 @@ export function classifyByRules(description, { language } = {}) {
   if (has(text, FRAUD)) {
     return { ...base, category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern, so they are never changed on a call.' };
   }
-  const ticket = TICKETS.find(([test]) => test(text));
-  if (ticket && !has(text, DISTRESS)) return { ...base, ...ticket[1] };
+  const ticket = ticketFor(text);
+  if (ticket) return { ...base, ...ticket };
   if (has(text, HEATING)) return forPerson({ ...base, category: 'heating_failure', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: 'Nobody said how cold it is, so the manager decides whether it can wait.' });
-  if (has(text, DISTRESS)) return forPerson({ ...base, ...ticket?.[1], category: 'unclear', summary_en: 'Unclear report, the caller sounds in trouble', reasoning: 'The caller sounds in trouble, so the manager is alerted now.' });
+  if (has(text, DISTRESS)) return forPerson({ ...base, category: 'unclear', summary_en: 'Unclear report, the caller sounds in trouble', reasoning: 'The caller sounds in trouble, so the manager is alerted now.' });
   return forPerson({ ...base, category: 'unclear', matched: false, summary_en: 'Unclear report', reasoning: 'No company rule covers this report, so the manager is alerted now.' });
 }
 
@@ -311,7 +327,9 @@ const TRADE_ORDER = ['plumber', 'locksmith', 'electrician'];
 // Two findings about one case. The more serious one names it, and nothing the other one found is lost. So a case is
 // only ever raised. Where everybody has to leave, the other steps and the contractor give way.
 export function combine(a, b) {
-  const [top, other] = severity(b) > severity(a) ? [b, a] : [a, b];
+  const order = (c) => EMERGENCIES.findIndex(([category]) => category === c.category);
+  const above = severity(b) - severity(a) || (b.emergency ? order(a) - order(b) : 0);
+  const [top, other] = above > 0 ? [b, a] : [a, b];
   const problems = union(top.problems, other.problems);
   const evacuate = mustLeave(problems);
   const trades = problems.map((p) => CATEGORY[p].trade);
@@ -350,13 +368,14 @@ export function normalizeClassification(raw, fallback) {
   return out;
 }
 
-// A model's classification against the company rules: it may raise a case over a rule, never lower it. Where no rule
-// covers the report, its category stands, and the manager is alerted all the same.
+// A model's classification against the company rules: it may raise a case over a rule or add a problem that is just as
+// serious, never lower it. Where no rule covers the report, its category stands, and the manager is alerted all the same.
 export function mergeClassification(given, rules) {
   const own = normalizeClassification(given, rules);
   let out = { ...rules, safety_actions: [...rules.safety_actions], notify: [...rules.notify] };
   if (severity(own) > severity(rules)) out = own.emergency ? asEmergency(own) : forPerson(own);
   else if (!rules.matched) out = own.category === 'fraud_attempt' ? { ...own, notify: ['manager_alert'], urgency: 'immediate', safety_actions: [] } : forPerson({ ...own, contractor_trade: 'none' });
+  else if (own.emergency && severity(own) === severity(rules)) out = combine(out, asEmergency(own));
   if (given?.affects_other_unit === true) out.affects_other_unit = true;
   if (out.affects_other_unit && out.problems.includes('water_damage')) out.notify = union(out.notify, 'neighbor_below');
   return out;
