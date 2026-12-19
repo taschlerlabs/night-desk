@@ -55,6 +55,7 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 - **Safety steps** come from a fixed list, and the valve location comes from the building file. If the building is unknown, that step is left out instead of guessed.
 - **Costs** above the owner's limit go to the owner as a draft, never as a decision.
 - **Reports state what happened.** The insurance report and the morning briefing take the safety steps from the transcript: what the agent said and what the caller reported. A planned step never counts as done.
+- **Nobody on the way** is an alert of its own: if the contractor declines, doesn't answer or gives no time, the manager hears it at once, and the tenant hears that too.
 - **Fraud**: a caller who asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
 
 ## How the server protects itself
@@ -73,7 +74,9 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 | `src/server.js`, `src/app.js` | Start, routes, access rules, static files |
 | `src/orchestrator.js` | Cases, plan, tools, approvals |
 | `src/rules.js` | Office hours, emergencies, safety steps, plan, cost estimate, the demo clock |
-| `src/classify.js`, `src/xai.js` | Grok classification with a JSON schema |
+| `src/classifier.js`, `src/classify.js`, `src/xai.js` | Classification by the agent or Grok, under the company rules |
+| `src/case-facts.js` | What a case takes from the building file: contractor, neighbor, safety steps, plan |
+| `src/agent-answers.js` | What the voice agent hears back |
 | `src/messages.js` | Every text, email and report |
 | `src/transcript.js` | Facts from what was said: arrival minutes, what the agent saw, which safety steps were given |
 | `src/mcp.js`, `src/tool-defs.js` | The MCP servers for both agents |
@@ -83,5 +86,7 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 | `src/mock/` | Scripted calls and a local stand-in for the voice API |
 | `public/` | The board, the title slide and the phone pages, plain HTML, CSS and JavaScript |
 | `demo-data.json` | The invented company, buildings, tenants and contractors |
+
+The demo runs on a story clock that starts at 02:40. With the first approval it skips to 07:25 the next morning, and the timeline logs that step. Without `NIGHTDESK_CLOCK`, the real time counts.
 
 There is no build step and no database. The only dependency is `ws`.

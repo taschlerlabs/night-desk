@@ -1,6 +1,9 @@
 // The life of a case: opens it, plans the steps, runs them, holds the drafts for approval and logs the reasons.
+import { createAnswers } from './agent-answers.js';
+import { factsFor } from './case-facts.js';
+import { createClassifier } from './classifier.js';
 import { classifyCase } from './classify.js';
-import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName, skipToMorning } from './rules.js';
+import { categoryLabel, classifyByRules, clockTime, demoNow, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, skipToMorning } from './rules.js';
 import * as text from './messages.js';
 import { tidyPhone } from './privacy.js';
 import { etaSystemMessage } from './prompts.js';
@@ -17,6 +20,8 @@ const asSentence = (value) => {
 // The backend's brain: opens cases, plans the actions from the classification and the company rules, runs them
 // when the agent asks (or on autopilot), and logs every step with its time and reason.
 export function createOrchestrator({ config, store, directory }) {
+  const classifier = createClassifier({ config, directory });
+  const { agentView } = createAnswers({ store, directory });
   let calls = null;
   const autopilotTimers = new Map();
   const etaAnnouncements = new Map(); // caseId -> { timer, run }
@@ -75,40 +80,6 @@ export function createOrchestrator({ config, store, directory }) {
     return open && placeCase(open, tenant, call) ? { ...found, ...agentView(open) } : found;
   }
 
-  // The agent's own classification from the call. The company rules win where they matched, every overrule goes
-  // to the manager for review.
-  const AGENT_FIELDS = ['category', 'emergency', 'urgency', 'safety_actions', 'contractor_trade', 'affects_other_unit'];
-  function classifyByAgent(args, rules) {
-    const raw = Object.fromEntries(AGENT_FIELDS.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
-    const result = mergeClassification(raw, rules);
-    const kept = raw.category === result.category;
-    if (kept && !rules.matched) {
-      result.summary_en = String(args.description || '').trim().replace(/\.$/, '') || categoryLabel(result.category);
-      result.reasoning = 'No company rule matched, so the agent judged it from the call.';
-    }
-    const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
-    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : OVERRULED, overruled, said: verdict(raw) };
-  }
-
-  const OVERRULED = "the agent's choice was overruled";
-  const GROK_OVERRULED = "Grok's choice was overruled";
-  const verdict = ({ category, emergency }) =>
-    `${CATEGORIES.includes(category) ? categoryLabel(category) : 'an unknown category'}, emergency ${emergency === undefined ? 'not given' : emergency ? 'yes' : 'no'}`;
-
-  // The same rule for the direct xAI path: where a company rule matched, its category, safety steps and trade stand.
-  // Grok adds the words, and that another unit is affected. A different category or emergency goes to the manager.
-  async function classifyByGrok(input, rules) {
-    const classified = await classifyCase({ config, directory, ...input });
-    const { source, result } = classified;
-    if (source !== 'grok' || !rules.matched) return classified;
-    const merged = mergeClassification(result, rules);
-    if (result.category !== rules.category || result.emergency !== rules.emergency) {
-      return { ...classified, result: merged, source: 'rules', note: GROK_OVERRULED, overruled: true, by: 'Grok', said: verdict(result) };
-    }
-    const { summary_en, reasoning, estimated_cost_eur, caller_language } = result;
-    return { ...classified, result: { ...merged, summary_en, reasoning, estimated_cost_eur, caller_language } };
-  }
-
   // One case per call, also when the agent sends create_case twice in the same second: the second request waits
   // for the first and gets the same answer.
   const creating = new Map(); // callId -> promise of the first create_case
@@ -128,53 +99,7 @@ export function createOrchestrator({ config, store, directory }) {
     }
   }
 
-  // How the case was classified, for the timeline.
-  function howClassified({ source, ms, note }, caseRecord) {
-    if (source === 'grok') return `Grok (${config.textModel}) classified it in ${(ms / 1000).toFixed(1)} s`;
-    if (source === 'agent') return `Classified on the call by the agent (${config.reasoningModel} reasoning${caseRecord.classifiedBy.platform === 'mazed' ? ' on Mazed' : ''}), checked against company rules`;
-    return [OVERRULED, GROK_OVERRULED].includes(note) ? `Classified by the company rules, ${note}` : note;
-  }
-
   const newAction = (a, call) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() });
-
-  // Everything about a case that depends on who called: building file, safety steps, contractor, neighbor and plan.
-  function placeOf(c, { tenant, officeOpen, grok = false }) {
-    const building = tenant ? directory.building(tenant.building) : null;
-    const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
-    const neighbor = tenant ? directory.neighborBelow(tenant) : null;
-    // Water damage above another apartment always warns the neighbor below, whether or not the caller said "below".
-    if (c.category === 'water_damage' && neighbor) {
-      c.affects_other_unit = true;
-      if (!(c.notify || []).includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
-    }
-    // Grok may estimate more than the contractor's rates give, never less: the owner's limit must not be talked down.
-    if (grok && c.estimated_cost_eur < estimateCost({ ...c, estimated_cost_eur: 0 }, contractor)) c.estimated_cost_eur = 0;
-    const ownerLimit = building ? directory.ownerLimit(building.id) : 0;
-    const plan = buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen });
-    return {
-      plan,
-      tenantId: tenant?.id || null,
-      tenant: tenant ? { name: tenant.name, unit: tenant.unit, phone: tenant.phone, language: tenant.language } : null,
-      buildingId: building?.id || null,
-      building: building
-        ? {
-            address: building.address,
-            mainValve: building.main_water_valve,
-            insurer: shortName(building.insurance.insurer),
-            policy: building.insurance.policy,
-            deductible: building.insurance.deductible_eur,
-            owner: building.owner.name,
-          }
-        : null,
-      safety: safetySteps(c.safety_actions, building),
-      contractorId: contractor && plan.some((a) => a.kind === 'call_contractor') ? contractor.id : null,
-      contractor: contractor ? { company: shortName(contractor.company), contact: contractor.contact || null, trade: contractor.trade, phone: contractor.phone, callout: contractor.callout_eur, hourly: contractor.hourly_eur } : null,
-      estimate: estimateCost(c, contractor),
-      ownerLimit,
-      neighborId: neighbor?.id || null,
-      neighborUnit: neighbor?.unit || null,
-    };
-  }
 
   // A case opened for an unknown caller has no building, so no valve location and no contractor. Once the agent has
   // found the caller by name and address, the case gets both, and the steps that were missing start.
@@ -183,7 +108,7 @@ export function createOrchestrator({ config, store, directory }) {
     const { c, grok } = unplaced.get(caseRecord.id) || {};
     if (!c || caseRecord.category === 'fraud_attempt') return false;
     unplaced.delete(caseRecord.id);
-    const { plan, ...place } = placeOf(c, { tenant, officeOpen: caseRecord.officeOpen, grok });
+    const { plan, ...place } = factsFor(directory, c, { tenant, officeOpen: caseRecord.officeOpen, grok });
     Object.assign(caseRecord, place);
     const safety = actionOf(caseRecord, 'safety_steps');
     if (safety) safety.detail = caseRecord.safety.join(' ');
@@ -217,17 +142,17 @@ export function createOrchestrator({ config, store, directory }) {
     const byAgent = typeof args.category === 'string' && args.category !== '';
     const rules = classifyByRules(fullText, { language: tenant?.language });
     const classified = byAgent
-      ? classifyByAgent(args, rules)
+      ? classifier.byAgent(args, rules)
       : background
         ? { result: rules, source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
-        : await classifyByGrok({ description: fullText, tenant, building, officeOpen }, rules);
+        : await classifier.byGrok({ description: fullText, tenant, building, officeOpen }, rules);
     const c = classified.result;
     if (language === 'de' || language === 'en') c.caller_language = language;
     // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
     const said = summaryOf(described);
     if (said && (classified.source !== 'grok' || !String(c.summary_en || '').trim())) c.summary_en = said;
 
-    const { plan, ...place } = placeOf(c, { tenant, officeOpen, grok: classified.source === 'grok' });
+    const { plan, ...place } = factsFor(directory, c, { tenant, officeOpen, grok: classified.source === 'grok' });
     const caseRecord = {
       id: `ND-${1000 + store.state.cases.length + 1}`,
       createdAt: demoNow().toISOString(),
@@ -268,7 +193,7 @@ export function createOrchestrator({ config, store, directory }) {
     recordSafety(caseRecord);
     store.changed();
 
-    const reason = [ctx.openedBy, howClassified(classified, caseRecord), c.reasoning].map(asSentence).filter(Boolean).join(' ');
+    const reason = [ctx.openedBy, classifier.how(classified, caseRecord), c.reasoning].map(asSentence).filter(Boolean).join(' ');
     if (ctx.openedBy) caseRecord.openedBy = 'server';
     log(caseRecord, { kind: 'case', actor: classified.source === 'agent' ? `${config.reasoningModel} on Mazed` : SERVER, title: `Case ${caseRecord.id}: ${caseRecord.categoryLabel}${c.emergency ? ', emergency' : ''}`, detail: c.summary_en, reason, callId: ctx.callId });
     if (classified.overruled) {
@@ -340,66 +265,6 @@ export function createOrchestrator({ config, store, directory }) {
     const detail = `${caseRecord.categoryLabel} at ${where}. ${caseRecord.summaryEn}.`.replace(/\.\.$/, '.');
     setAction(caseRecord, alert, 'done', { detail, by: 'system' });
     log(caseRecord, { kind: 'action', title, detail, reason: alert.reason, callId });
-  }
-
-  // What the voice agent hears back from create_case.
-  function agentView(caseRecord) {
-    const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'contractor_alert', 'manager_summary'];
-    const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
-    const fraud = caseRecord.category === 'fraud_attempt';
-    const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
-    // The arrival text goes out by itself once the contractor confirms, so it is never the agent's step.
-    const open = steps.filter((a) => a.state === 'planned' && !(a.kind === 'notify_tenant' && caseRecord.emergency)).map((a) => a.kind);
-    // A Mazed agent reads short flat answers best: what to say, the case id and one instruction. The plan already runs.
-    if (mazed) {
-      const unknown = !caseRecord.buildingId && !fraud;
-      const say = fraud ? "I can't change payment details by phone. The property manager will call back on the number on file." : sayForMazed(caseRecord);
-      return {
-        say_to_caller: unknown ? `${say} Can you tell me your street and apartment number?`.trim() : say,
-        case_id: caseRecord.id,
-        next_step: unknown
-          ? 'Read say_to_caller now. Then call lookup_tenant with the name and address the caller says.'
-          : open.length ? `Read say_to_caller now. Then call ${open.join(', ')}.` : 'Read say_to_caller now.',
-      };
-    }
-    return {
-      // Spoken first: the voice model reads this out word for word, so the caller hears the steps from the building file.
-      say_to_caller: fraud
-        ? "I can't change payment details by phone. The property manager will call back on the number on file."
-        : caseRecord.safety.slice(0, 2).join(' ') || (caseRecord.ticketDue ? `Our office will take care of it on ${caseRecord.ticketDue.en}.` : ''),
-      case_id: caseRecord.id,
-      category: caseRecord.category,
-      emergency: caseRecord.emergency,
-      urgency: caseRecord.urgency,
-      safety_steps: caseRecord.safety,
-      next_actions: steps.map((a) => a.kind),
-      // For the agent, not to be read out: without a known building there is no valve location or contractor yet.
-      ...(!caseRecord.buildingId && !fraud ? { agent_hint: 'Ask for the street and unit, then call lookup_tenant with name and address.' } : {}),
-      contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
-      cost_warning: caseRecord.tenantPays && caseRecord.contractor ? `Callout EUR ${caseRecord.contractor.callout} and EUR ${caseRecord.contractor.hourly} per hour, paid by the tenant` : null,
-      ticket_due: caseRecord.ticketDue ? caseRecord.ticketDue.en : null,
-      fraud: caseRecord.flags.includes('fraud') ? 'Refuse. Do not change any bank details. The manager calls back on the number on file.' : null,
-    };
-  }
-
-  // One answer the Mazed agent reads out: the safety steps from the building file, then what is already under way.
-  // At most three short sentences: the first safety steps (112 always among them), then what is under way.
-  function sayForMazed(caseRecord) {
-    let codes = caseRecord.safetyCodes.filter((code) => !['take_photos', 'avoid_electrics'].includes(code));
-    if (codes.includes('call_112') && codes.indexOf('call_112') > 1) codes = [codes[0], 'call_112'];
-    const state = (kind) => actionOf(caseRecord, kind)?.state;
-    const calling = ['running', 'done'].includes(state('call_contractor'));
-    const warned = state('notify_neighbor') === 'done';
-    const after = [];
-    if (calling) {
-      after.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}, you'll get a text with the arrival time.`);
-      if (caseRecord.tenantPays) after.push(`The callout costs EUR ${caseRecord.contractor.callout} plus EUR ${caseRecord.contractor.hourly} per hour, which you pay yourself.`);
-    } else if (!caseRecord.emergency && caseRecord.ticketDue) {
-      after.push(`Our office will take care of it on ${caseRecord.ticketDue.en}, you'll get a text with the details.`);
-    } else if (state('manager_alert') === 'done') after.push("I've alerted the property manager.");
-    else if (warned) after.push("I've warned your neighbor below.");
-    const safety = safetySteps(codes, directory.building(caseRecord.buildingId)).slice(0, Math.max(1, 3 - after.length));
-    return [...safety, ...after].slice(0, 3).join(' ');
   }
 
   function callContractor(args, ctx, by = 'agent') {
