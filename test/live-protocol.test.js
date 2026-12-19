@@ -123,7 +123,7 @@ test('live text call: realtime protocol, tool batching and Grok classification',
 
     assert.equal(caseRecord.eta.minutes, 40);
     assert.equal(byKind(caseRecord, 'owner_email').state, 'waiting_approval');
-    assert.match(byKind(caseRecord, 'owner_email').message.body, /about EUR 900/);
+    assert.match(byKind(caseRecord, 'owner_email').message.body, /about €900/);
     assert.equal(byKind(caseRecord, 'notify_neighbor').state, 'done');
   } finally {
     await ctx.app.close();

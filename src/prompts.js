@@ -71,7 +71,7 @@ Brief the ${contractor.trade} on an emergency and get a firm arrival time.
 - Address: ${building.address}, ${tenant ? tenant.unit : 'common area'}
 - Problem: ${caseRecord.summaryEn}
 - Tenant: ${tenant ? `${tenant.name}, phone ${tenant.phone}` : 'unknown'}${valve}
-- Agreed rates: callout EUR ${contractor.callout_eur}, EUR ${contractor.hourly_eur} per hour
+- Agreed rates: callout ${contractor.callout_eur} euros, ${contractor.hourly_eur} euros per hour
 
 ## Guardrails & Escalation
 - Use only the facts above. NEVER promise extra money or anything else.

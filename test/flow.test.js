@@ -58,6 +58,7 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(state.plumberModel, 'Grok Voice 3.0');
   assert.ok(state.timeline.some((e) => e.reason === 'Scripted plumber (replay)'));
   assert.ok(!state.timeline.some((e) => e.reason === 'Answered on the plumber line'));
+  assert.ok(state.timeline.some((e) => e.title === 'Tenant call ended'));
 
   // Actions and their states
   assert.equal(byKind(caseRecord, 'call_contractor').state, 'done');
@@ -74,8 +75,10 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   const report = byKind(caseRecord, 'insurance_report').message.body;
   assert.match(report, /Policy number: WH-2291-0042/);
   // The tenant closed the valve under the sink and never the main one, so the report says exactly that.
-  assert.match(report, /Immediate action: By phone, we told the tenant to close the shut-off valve under the sink, to close the main water valve if the water kept coming, .*\. The tenant reported closing a shut-off valve\.\n/);
+  assert.match(report, /Immediate action: On the call, we told the tenant to close the shut-off valve under the sink, to close the main water valve if the water kept coming, .*\. The tenant reported closing a shut-off valve\.\n/);
   assert.doesNotMatch(report, /reported closing .*main/);
+  assert.match(report, /Deductible under the policy: €300/);
+  assert.match(byKind(caseRecord, 'owner_email').reason, /^Estimate €[\d,]+ is above the owner's limit of €500$/);
   assert.deepEqual(caseRecord.safetyRecord, { advised: ['close_local_valve', 'close_main_valve_if_needed', 'avoid_electrics', 'take_photos'], closedLocal: true, closedMain: false });
   assert.match(report, /Documents: Photos from the tenant and the plumber's report to follow/);
   assert.equal(byKind(caseRecord, 'manager_summary').state, 'done');
@@ -138,7 +141,7 @@ test('backup: locked out calls the locksmith and warns about the cost', async ()
   assert.equal(caseRecord.category, 'locked_out');
   assert.equal(caseRecord.contractorId, 'locksmith-1');
   assert.equal(caseRecord.eta.minutes, 25);
-  assert.match(byKind(caseRecord, 'cost_warning').message.body, /We have called Mayr Locksmiths for you\..*EUR 180 callout fee/);
+  assert.match(byKind(caseRecord, 'cost_warning').message.body, /We have called Mayr Locksmiths for you\..*€180 callout fee/);
   assert.match(byKind(caseRecord, 'notify_tenant').message.body, /will be with you at about \d\d:\d\d, in around 25 minutes/);
   assert.equal(byKind(caseRecord, 'owner_email'), undefined, 'no owner email, the tenant pays');
   assert.ok(tenantCall.transcript.some((l) => l.role === 'agent' && l.text.startsWith('Night Desk for Danube View')));
@@ -154,6 +157,9 @@ test('backup: the scam call is refused and flagged, nothing is called or sent', 
   assert.equal(state.calls.filter((c) => c.role === 'contractor').length, 0);
   assert.match(byKind(caseRecord, 'manager_alert').detail, /Wagner Plumbing back on the number on file, \+43 660 0000201/);
   assert.ok(state.timeline.some((e) => e.kind === 'fraud'));
+  // The caller is not on file, so the log doesn't call them a tenant.
+  assert.ok(state.timeline.some((e) => e.title === 'Call ended'));
+  assert.ok(!state.timeline.some((e) => /Tenant call ended/.test(`${e.title} ${e.reason}`)));
 });
 
 test('backup: a dripping tap becomes a ticket for the morning, no night call', async () => {

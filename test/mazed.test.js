@@ -516,7 +516,7 @@ test('one tool call: create_case alone identifies the caller and runs the whole 
 test('one tool call: a locked-out caller hears the locksmith and the cost, a dripping tap hears the ticket day', async () => {
   const a = await connect();
   const locked = await tool(a.session, 'create_case', { description: 'I locked myself out and my key is still inside.' });
-  assert.match(locked.say_to_caller, /^I'm calling Mayr Locksmiths now, you'll get a text with the arrival time\. The callout costs EUR 180 plus EUR \d+ per hour, which you pay yourself\.$/);
+  assert.match(locked.say_to_caller, /^I'm calling Mayr Locksmiths now, you'll get a text with the arrival time\. The callout costs 180 euros plus \d+ euros per hour, which you pay yourself\.$/);
   await post(ctx.base, `/api/reset?key=${KEY}`);
   const b = await connect();
   const tap = await tool(b.session, 'create_case', { description: 'The tap in the bathroom has been dripping since yesterday.' });
@@ -609,7 +609,7 @@ test('edge cases: an unknown caller with water gets no invented valve location, 
   for (const name of ['draft_owner_email', 'draft_insurance_report']) {
     const result = await tool(session, name, {}, '?phone=');
     assert.equal(result.status, 'not_needed');
-    assert.doesNotMatch(result.message, /EUR 0/);
+    assert.doesNotMatch(result.message, /€/);
     assert.match(result.message, /not on file/);
   }
 });

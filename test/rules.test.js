@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.js';
 import { loadDemoData, normalizePhone } from '../src/data.js';
 import { minutesFromTranscript, recordedSafety, summaryOf } from '../src/transcript.js';
 import { insuranceReport, managerSummary } from '../src/messages.js';
-import { buildPlan, skipToMorning, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
+import { buildPlan, skipToMorning, classifyByRules, estimateCost, euros, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
 
 const config = loadConfig({}, {});
 const directory = loadDemoData(config);
@@ -13,6 +13,12 @@ test('a Mazed call waits 3 minutes of silence, and a blank setting keeps that de
   assert.equal(config.mazedIdleEndMs, 180000);
   assert.equal(loadConfig({}, { NIGHTDESK_MAZED_IDLE_END_MS: '' }).mazedIdleEndMs, 180000);
   assert.equal(loadConfig({}, { NIGHTDESK_MAZED_IDLE_END_MS: '90000' }).mazedIdleEndMs, 90000);
+});
+
+test('amounts read as €1,250, and the owner limit comes from the building file', () => {
+  assert.equal(euros(1250), '€1,250');
+  assert.equal(directory.ownerLimit('MG42'), 500);
+  assert.equal(directory.ownerLimit('WH7'), 1000);
 });
 
 test('phone numbers match across formats', () => {
@@ -146,8 +152,8 @@ test('the insurance report states only safety steps the transcript shows', async
   const building = directory.building('MG42');
   const action = (lines) => /Immediate action: (.*)/.exec(insuranceReport({ company: directory.company, caseRecord: { createdAt: '2026-12-18T02:40:00+01:00', category: 'water_damage', safetyRecord: recordedSafety(codes, lines) }, building, tenant: directory.tenant('T-MG42-07'), contractor: null }).body)[1];
   assert.equal(action([]), 'None recorded', 'a planned step is no action');
-  assert.equal(action([agent('Close the shut-off valve under the sink.')]), 'By phone, we told the tenant to close the shut-off valve under the sink.', 'told, not done');
-  assert.equal(action([agent('Close the shut-off valve under the sink.'), caller('Okay, I closed the valve.')]), 'By phone, we told the tenant to close the shut-off valve under the sink. The tenant reported closing a shut-off valve.');
+  assert.equal(action([agent('Close the shut-off valve under the sink.')]), 'On the call, we told the tenant to close the shut-off valve under the sink.', 'told, not done');
+  assert.equal(action([agent('Close the shut-off valve under the sink.'), caller('Okay, I closed the valve.')]), 'On the call, we told the tenant to close the shut-off valve under the sink. The tenant reported closing a shut-off valve.');
   assert.match(action([caller('I shut the main valve in the basement.')]), /^The tenant reported closing the main water valve\.$/);
   // Nothing the caller did not clearly report, whatever the speech recognizer writes.
   for (const text of [

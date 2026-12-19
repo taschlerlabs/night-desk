@@ -125,7 +125,8 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     sessions.delete(callId);
     phones.get(callId)?.close();
     phones.delete(callId);
-    const who = call.role === 'tenant' ? 'Tenant call' : `Call to ${shortName(directory.contractor(call.contractorId)?.company)}`;
+    const known = call.tenantId || store.getCase(call.caseId)?.tenantId;
+    const who = call.role === 'tenant' ? (known ? 'Tenant call' : 'Call') : `Call to ${shortName(directory.contractor(call.contractorId)?.company)}`;
     store.log({ kind: 'call', title: `${who} ended`, reason, callId, caseId: call.caseId });
     orchestrator.onCallEnded(call);
   }

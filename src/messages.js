@@ -1,5 +1,5 @@
 // Every text the system writes, always in English. Facts come from the case and the building file, never from a model.
-import { categoryLabel, clockTime, shortName, viennaParts } from './rules.js';
+import { categoryLabel, clockTime, euros, shortName, viennaParts } from './rules.js';
 
 // The demo data has no gender field, so titles come from the invented first names.
 const TITLES = { nikolas: 'Mr.', matthias: 'Mr.', lena: 'Ms.', eva: 'Ms.', mehmet: 'Mr.', thomas: 'Mr.' };
@@ -41,7 +41,7 @@ const SAFETY_ADVICE = {
 function immediateAction({ advised = [], closedLocal, closedMain } = {}, who) {
   const valves = [closedLocal && 'a shut-off valve', closedMain && 'the main water valve'].filter(Boolean);
   return [
-    advised.length ? `By phone, we told ${who} ${listOf(advised.map((code) => SAFETY_ADVICE[code]))}.` : '',
+    advised.length ? `On the call, we told ${who} ${listOf(advised.map((code) => SAFETY_ADVICE[code]))}.` : '',
     valves.length ? `${who[0].toUpperCase()}${who.slice(1)} reported closing ${listOf(valves)}.` : '',
   ].filter(Boolean).join(' ') || 'None recorded';
 }
@@ -59,7 +59,7 @@ export function tenantEtaText({ company, contractor, etaMinutes, arrival, buildi
 }
 
 export function tenantCostText({ company, contractor }) {
-  return `${company.name}: We have called ${shortName(contractor.company)} for you. Please note that when they open your door, you pay the EUR ${contractor.callout_eur} callout fee and EUR ${contractor.hourly_eur} per hour of work yourself.`;
+  return `${company.name}: We have called ${shortName(contractor.company)} for you. Please note that when they open your door, you pay the ${euros(contractor.callout_eur)} callout fee and ${euros(contractor.hourly_eur)} per hour of work yourself.`;
 }
 
 export function tenantTicketText({ company, opening }) {
@@ -86,7 +86,7 @@ export function ownerEmail({ company, caseRecord, building, tenant, contractor, 
     '',
     `On ${dayMonth(created)} at ${clockTime(created)}, ${caller}. ${sentence(caseRecord.summaryEn)} ${firm}`,
     '',
-    `Our first estimate is about EUR ${estimate}, which is over the EUR ${ownerLimit} threshold you set for updates. We are reporting the damage to ${shortName(building.insurance.insurer)} under policy ${building.insurance.policy}, which has a deductible of EUR ${building.insurance.deductible_eur}.`,
+    `Our first estimate is about ${euros(estimate)}, which is over the ${euros(ownerLimit)} threshold you set for updates. We are reporting the damage to ${shortName(building.insurance.insurer)} under policy ${building.insurance.policy}, which has a deductible of ${euros(building.insurance.deductible_eur)}.`,
     '',
     `I will send you the exact costs as soon as we have ${reportOf(contractor)}.`,
     '',
@@ -117,7 +117,7 @@ export function insuranceReport({ company, caseRecord, building, tenant, contrac
     ['Description', sentence(caseRecord.summaryEn)],
     ['Immediate action', immediateAction(caseRecord.safetyRecord, tenant ? 'the tenant' : 'the caller')],
     ['Contractor', contractor ? `${shortName(contractor.company)}${caseRecord.eta ? `, on site from about ${caseRecord.eta.arrival}` : ''}` : 'Not yet assigned'],
-    ['Deductible under the policy', `EUR ${building.insurance.deductible_eur}`],
+    ['Deductible under the policy', euros(building.insurance.deductible_eur)],
     ['Documents', tenant && caseRecord.safetyRecord?.advised.includes('take_photos') ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
   ];
   return {

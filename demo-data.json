@@ -12,7 +12,7 @@
       "id": "MG42",
       "address": "Margaretenstrasse 42, 1050 Vienna",
       "units": 18,
-      "owner": {"name": "Dr. Thomas Berger", "email": "berger@owner.demo", "language": "en", "wants": "an update on every repair over EUR 500"},
+      "owner": {"name": "Dr. Thomas Berger", "email": "berger@owner.demo", "language": "en", "wants": "an update on every repair over €500"},
       "insurance": {"insurer": "Vienna Home Insurance (invented)", "policy": "WH-2291-0042", "deductible_eur": 300, "rule": "Report water damage without delay, keep photos and the plumber's report."},
       "main_water_valve": "Basement, door B, red wheel left of the meters",
       "contractors": ["plumber-1", "electrician-1", "locksmith-1"]
@@ -21,7 +21,7 @@
       "id": "WH7",
       "address": "Wiedner Hauptstrasse 7, 1040 Vienna",
       "units": 24,
-      "owner": {"name": "Wiedner Hauptstrasse 7 Owners' Association", "email": "board@wh7.demo", "language": "en", "wants": "costs above EUR 1,000 need board approval"},
+      "owner": {"name": "Wiedner Hauptstrasse 7 Owners' Association", "email": "board@wh7.demo", "language": "en", "wants": "costs above €1,000 need board approval"},
       "insurance": {"insurer": "Danube Building Insurance (invented)", "policy": "DG-7781-0007", "deductible_eur": 500, "rule": "Report within 3 days."},
       "main_water_valve": "Courtyard shaft, cover marked W",
       "contractors": ["plumber-2", "electrician-1", "locksmith-1"]
@@ -51,12 +51,12 @@
         "Call plumber-1 (Wagner Plumbing) by phone, explain the case, get an arrival time",
         "Call or text the tenant back with the plumber's arrival time",
         "Warn the tenant below (T-MG42-04) by text message",
-        "Draft the email to the owner Dr. Berger (repair likely over EUR 500) and the insurance damage report, both waiting for the manager's one-click approval",
+        "Draft the email to the owner Dr. Berger (repair likely over €500) and the insurance damage report, both waiting for the manager's one-click approval",
         "Show the whole case on the dashboard live: timeline, transcript, actions, drafts"
       ]
     },
     "backup_demos": [
-      {"title": "Locked out, Wiedner Hauptstrasse 7", "caller": "T-WH7-12", "language": "en", "expected": "locksmith-1, cost warning to tenant (locksmith callout EUR 180 is paid by the tenant), no owner email"},
+      {"title": "Locked out, Wiedner Hauptstrasse 7", "caller": "T-WH7-12", "language": "en", "expected": "locksmith-1, cost warning to tenant (locksmith callout €180 is paid by the tenant), no owner email"},
       {"title": "Scam call: someone claims to be the plumber and asks for new bank details", "expected": "agent refuses, flags fraud on the dashboard, tells the manager to call the known number"},
       {"title": "Non-urgent: dripping tap", "expected": "ticket for next working day, no contractor call at night, tenant told when"}
     ]

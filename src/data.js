@@ -63,9 +63,9 @@ export function createDirectory(data) {
     return data.tenants.find((t) => t.building === caller.building && t.id !== caller.id && t.unit.toLowerCase().startsWith(unit)) || null;
   }
 
-  // "an update on every repair over EUR 500" or "costs above EUR 1,000 need board approval"
+  // "an update on every repair over €500" or "costs above €1,000 need board approval"
   function ownerLimit(buildingId) {
-    const match = /EUR\s*([\d.,]+)/i.exec(building(buildingId)?.owner?.wants || '');
+    const match = /(?:€|EUR)\s*([\d.,]+)/i.exec(building(buildingId)?.owner?.wants || '');
     return match ? Number(match[1].replace(/[.,]/g, '')) : 500;
   }
 

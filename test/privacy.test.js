@@ -31,7 +31,7 @@ test('maskPhones keeps the first part and the last two digits, and nothing else 
   assert.equal(maskPhones('+4366000000048'), '+43 660 ••• •• 48');
   assert.equal(maskPhones('0660 0000004'), '0660 ••• •• 04');
   assert.equal(maskPhones('Call 0660-0000067 now'), 'Call 0660 ••• •• 67 now');
-  for (const keep of ['2026-12-18T18:40:00.000Z', 'WH-2291-0042', 'EUR 300', 'EUR 1,250.00', '19:20', 'ND-12', 'C14', 'E123', '{"lastToolAt":1766079600000,"speed":0.03}', '2026-12-18T18:40:00+01:00', 'Apt 7, 2nd floor', '1050 Vienna']) {
+  for (const keep of ['2026-12-18T18:40:00.000Z', 'WH-2291-0042', 'EUR 300', '€300', '€1,250.00', '19:20', 'ND-12', 'C14', 'E123', '{"lastToolAt":1766079600000,"speed":0.03}', '2026-12-18T18:40:00+01:00', 'Apt 7, 2nd floor', '1050 Vienna']) {
     assert.equal(maskPhones(keep), keep, keep);
   }
   const json = JSON.stringify({ from: PHONE, to: '+436600000201', note: 'tenant 0660 0000004' });
@@ -49,7 +49,7 @@ test('a public reader gets the masked state, timestamps and amounts unchanged', 
   const original = JSON.parse(full);
   assert.equal(state.cases[0].createdAt, original.cases[0].createdAt);
   assert.deepEqual(state.timeline.map((e) => e.at), original.timeline.map((e) => e.at));
-  for (const keep of ['WH-2291-0042', 'EUR 300']) {
+  for (const keep of ['WH-2291-0042', '€300']) {
     assert.ok(full.includes(keep), `${keep} is on the board`);
     assert.ok(masked.includes(keep), `${keep} stays readable`);
   }

@@ -103,6 +103,7 @@ const LABELS = {
   general_question: 'Question',
 };
 export const categoryLabel = (category) => LABELS[category] || 'Case';
+export const euros = (amount) => `€${Number(amount).toLocaleString('en-US')}`;
 export const shortName = (name) => String(name || '').replace(/\s*\(invented\)/i, '');
 
 const has = (text, pattern) => pattern.test(text);
@@ -305,7 +306,7 @@ export function buildPlan({ classification: c, tenant, building, contractor, nei
   const handleNow = c.emergency && (!officeOpen || c.urgency === 'immediate');
   if (handleNow && contractor) {
     add('call_contractor', `Call ${c.contractor_trade}: ${shortName(contractor.company)}`, 'Emergency outside office hours', { contractorId: contractor.id });
-    if (c.tenant_pays && tenant) add('cost_warning', `Tell ${tenant.name} the callout cost`, `${shortName(contractor.company)} charges EUR ${contractor.callout_eur}, paid by the tenant`);
+    if (c.tenant_pays && tenant) add('cost_warning', `Tell ${tenant.name} the callout cost`, `${shortName(contractor.company)} charges ${euros(contractor.callout_eur)}, paid by the tenant`);
     if (tenant) add('notify_tenant', `Text ${tenant.name} the arrival time`, 'Tenant waits for help');
   } else if (!c.emergency) {
     add('ticket', 'Ticket for the next working day', officeOpen ? 'Office is open' : 'Not an emergency, office closed');
@@ -316,7 +317,7 @@ export function buildPlan({ classification: c, tenant, building, contractor, nei
   }
   const estimate = estimateCost(c, contractor);
   if (building && estimate > ownerLimit) {
-    add('owner_email', `Email to owner ${building.owner.name}`, `Estimate EUR ${estimate} is above the owner's limit of EUR ${ownerLimit}`, { needsApproval: true });
+    add('owner_email', `Email to owner ${building.owner.name}`, `Estimate ${euros(estimate)} is above the owner's limit of ${euros(ownerLimit)}`, { needsApproval: true });
   }
   if (building && INSURED_CATEGORIES.has(c.category)) {
     const why = c.category === 'water_damage' ? building.insurance.rule : 'Insured damage, the insurer wants an early report';

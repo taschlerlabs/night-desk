@@ -3,7 +3,7 @@ import { createAnswers } from './agent-answers.js';
 import { factsFor } from './case-facts.js';
 import { createClassifier } from './classifier.js';
 import { classifyCase } from './classify.js';
-import { categoryLabel, classifyByRules, clockTime, demoNow, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, skipToMorning } from './rules.js';
+import { categoryLabel, classifyByRules, clockTime, demoNow, euros, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, skipToMorning } from './rules.js';
 import * as text from './messages.js';
 import { tidyPhone } from './privacy.js';
 import { etaSystemMessage } from './prompts.js';
@@ -331,7 +331,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (!caseRecord?.buildingId) return { status: 'not_needed', message: 'The caller is not on file, so there is no building, owner or insurer to write to yet.' };
     const action = actionOf(caseRecord, kind);
     if (!action) {
-      const why = kind === 'owner_email' ? `The estimate is not above the owner's limit of EUR ${caseRecord?.ownerLimit}.` : 'No insurance report is needed for this case.';
+      const why = kind === 'owner_email' ? `The estimate is not above the owner's limit of ${euros(caseRecord?.ownerLimit)}.` : 'No insurance report is needed for this case.';
       return { status: 'not_needed', message: why };
     }
     if (action.state === 'done') return { status: 'already_done', message: 'Already approved by the manager.' };
@@ -507,7 +507,7 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = store.getCase(call.caseId);
     if (!caseRecord) return;
     if (call.role === 'tenant') {
-      runRemaining(caseRecord, 'Tenant call ended');
+      runRemaining(caseRecord, caseRecord.tenantId ? 'Tenant call ended' : 'Call ended');
       managerSummary(caseRecord);
       recordSafety(caseRecord);
       return;

@@ -38,7 +38,7 @@ export function createAnswers({ store, directory }) {
       // For the agent, not to be read out: without a known building there is no valve location or contractor yet.
       ...(!caseRecord.buildingId && !fraud ? { agent_hint: 'Ask for the street and unit, then call lookup_tenant with name and address.' } : {}),
       contractor: caseRecord.contractorId ? caseRecord.contractor.company : null,
-      cost_warning: caseRecord.tenantPays && caseRecord.contractor ? `Callout EUR ${caseRecord.contractor.callout} and EUR ${caseRecord.contractor.hourly} per hour, paid by the tenant` : null,
+      cost_warning: caseRecord.tenantPays && caseRecord.contractor ? `Callout ${caseRecord.contractor.callout} euros and ${caseRecord.contractor.hourly} euros per hour, paid by the tenant` : null,
       ticket_due: caseRecord.ticketDue ? caseRecord.ticketDue.en : null,
       fraud: caseRecord.flags.includes('fraud') ? 'Refuse. Do not change any bank details. The manager calls back on the number on file.' : null,
     };
@@ -55,7 +55,7 @@ export function createAnswers({ store, directory }) {
     const after = [];
     if (calling) {
       after.push(`I'm calling ${caseRecord.contractor.company} now${warned ? " and I've warned your neighbor below" : ''}, you'll get a text with the arrival time.`);
-      if (caseRecord.tenantPays) after.push(`The callout costs EUR ${caseRecord.contractor.callout} plus EUR ${caseRecord.contractor.hourly} per hour, which you pay yourself.`);
+      if (caseRecord.tenantPays) after.push(`The callout costs ${caseRecord.contractor.callout} euros plus ${caseRecord.contractor.hourly} euros per hour, which you pay yourself.`);
     } else if (!caseRecord.emergency && caseRecord.ticketDue) {
       after.push(`Our office will take care of it on ${caseRecord.ticketDue.en}, you'll get a text with the details.`);
     } else if (state('manager_alert') === 'done') after.push("I've alerted the property manager.");

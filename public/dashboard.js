@@ -2,6 +2,7 @@
 import { api, esc, hasKey, onState, time } from './common.js';
 
 const $ = (id) => document.getElementById(id);
+const euros = (amount) => `€${Number(amount).toLocaleString('en-US')}`;
 const seenEntries = new Set();
 const seenLines = new Set();
 const detailsOpen = new Map(); // what somebody opened or closed by hand survives every re-render
@@ -84,9 +85,9 @@ function renderCase(c, state) {
     ...(c.tenant
       ? [['Tenant', c.tenant.name], ['Unit', c.tenant.unit]]
       : [['Caller', c.callerPhone || 'Number withheld'], ['Tenant list', 'Not on file']]),
-    ...(b ? [['Owner', b.owner], ['Building', b.address, 'early'], ['Insurance', `${b.insurer}, ${b.policy}, EUR ${b.deductible} deductible`, 'span2 early']] : []),
+    ...(b ? [['Owner', b.owner], ['Building', b.address, 'early'], ['Insurance', `${b.insurer}, ${b.policy}, ${euros(b.deductible)} deductible`, 'span2 early']] : []),
     ...(b && c.category === 'water_damage' ? [['Main water valve', b.mainValve, 'wide early']] : []),
-    ...(c.estimate ? [['Estimate', `About EUR ${c.estimate}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's EUR ${c.ownerLimit} limit`, 'wide early']] : []),
+    ...(c.estimate ? [['Estimate', `About ${euros(c.estimate)}, ${c.estimate > c.ownerLimit ? 'above' : 'within'} the owner's ${euros(c.ownerLimit)} limit`, 'wide early']] : []),
     ...(c.ticketDue ? [['Next step', `Office, ${c.ticketDue.en}`, 'wide']] : []),
   ];
   const contractorCall = c.actions.find((a) => a.kind === 'call_contractor');
@@ -134,7 +135,7 @@ function safetyLine(c) {
   const { advised = [], closedLocal, closedMain } = c.safetyRecord || {};
   const who = esc(c.tenant?.name.split(' ')[0] || 'The caller');
   const valve = closedMain ? 'the main water valve' : closedLocal ? 'a shut-off valve' : '';
-  return [advised.length && 'Safety steps given by phone', valve && `${who} reported closing ${valve}`].filter(Boolean).join('. ');
+  return [advised.length && 'Safety steps given on the call', valve && `${who} reported closing ${valve}`].filter(Boolean).join('. ');
 }
 
 // The morning briefing: the manager's view of the night once the drafts are approved, built from the case itself.
@@ -173,12 +174,12 @@ const previewOf = (a) => a.kind === 'insurance_report'
 const cardLabel = (a) => (a.kind === 'owner_email' ? a.label.replace(/^Email to owner /, 'Email to ') : a.label);
 const cardWhy = (c, a) => {
   if (a.kind === 'call_contractor' && plumberChannel === 'mazed') return `Outbound call · ${models.plumber}`;
-  if (a.kind === 'insurance_report' && c.building?.policy) return `Policy ${c.building.policy}, EUR ${c.building.deductible} deductible`;
+  if (a.kind === 'insurance_report' && c.building?.policy) return `Policy ${c.building.policy}, ${euros(c.building.deductible)} deductible`;
   if (a.kind === 'owner_email') return estimateWords(a.reason);
   return a.reason;
 };
-// "Estimate EUR 690 is above the owner's limit of EUR 500" in fewer words.
-const estimateWords = (text) => String(text || '').replace(/Estimate EUR (\d+) is above the owner's limit of EUR (\d+)\.?/, "EUR $1 is above the owner's EUR $2 limit");
+// "Estimate €690 is above the owner's limit of €500" in fewer words.
+const estimateWords = (text) => String(text || '').replace(/Estimate (€[\d,]+) is above the owner's limit of (€[\d,]+)\.?/, "$1 is above the owner's $2 limit");
 
 const cut = (text, n) => (String(text).length > n ? `${String(text).slice(0, n - 1).trimEnd()}…` : String(text));
 
@@ -273,7 +274,7 @@ function groupPlans(entries) {
 }
 
 // Housekeeping steps read as compact one-liners, so the decisions stand out.
-const HOUSEKEEPING = /^(Caller identified|Incoming |Mazed call resumed|.* picked up$|.* ended$|Call to .* ended$|Tenant call ended$|Mazed call finished$)/;
+const HOUSEKEEPING = /^(Caller identified|Incoming |Mazed call resumed|.* picked up$|.* ended$|Mazed call finished$)/;
 
 const since = (at, start) => {
   const s = Math.max(0, Math.round((new Date(at) - start) / 1000));
