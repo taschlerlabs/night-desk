@@ -427,13 +427,13 @@ test('rules win: a scam call with an agent saying other_repair is flagged as fra
   assert.equal(byKind(c, 'call_contractor'), undefined);
 });
 
-test('rules win: a dripping tap with an agent saying water emergency stays a ticket, no plumber tonight, no main valve step', async () => {
-  const { c } = await agentCase('The tap in the bathroom has been dripping since yesterday.', { category: 'water_damage', emergency: true, safety_actions: ['close_main_valve'] });
-  assert.equal(c.emergency, false);
-  assert.equal(byKind(c, 'ticket').state, 'done');
-  assert.equal(byKind(c, 'call_contractor'), undefined);
-  assert.ok(!c.safetyCodes.includes('close_main_valve'));
+test('a model may raise a case over a rule, never lower it: an agent that sees a water emergency in a dripping tap gets the plumber', async () => {
+  const { c, s } = await agentCase('The tap in the bathroom has been dripping since yesterday.', { category: 'water_damage', emergency: true, safety_actions: ['close_main_valve'] });
+  assert.deepEqual([c.category, c.emergency], ['water_damage', true]);
+  assert.equal(byKind(c, 'call_contractor').state, 'running');
+  assert.equal(byKind(c, 'ticket'), undefined);
   assert.ok(c.flags.includes('review'));
+  assert.ok(s.timeline.some((e) => e.title === 'The agent raised the case: Water damage, emergency yes' && e.reason === 'The company rules said Repair, emergency no. The manager should review the plan'));
 });
 
 test('rules win: a burst pipe with an agent asking for a locksmith gets Wagner Plumbing', async () => {
@@ -1420,14 +1420,16 @@ test('an unknown caller who gives name and address later gets the building file,
   const s = await state();
   assert.equal(s.cases.length, 1);
   const c = s.cases[0];
-  assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN);
+  // Nobody could be called without an address, so the manager was alerted first.
+  const plan = MAIN_PLAN.filter((k) => k !== 'manager_summary');
+  assert.deepEqual(c.actions.map((a) => a.kind).sort(), [...plan, 'manager_alert', 'manager_summary'].sort());
   assert.equal(c.tenant.name, 'Nikolas Taschler');
   assert.equal(byKind(c, 'call_contractor').state, 'running');
   assert.equal(byKind(c, 'notify_neighbor').state, 'done');
   assert.equal(byKind(c, 'owner_email').state, 'waiting_approval');
   // Asking again changes nothing.
   await tool(session, 'lookup_tenant', { name: 'Nikolas Taschler', address: 'Margaretenstrasse 42' }, '?phone=');
-  assert.equal((await state()).cases[0].actions.length, MAIN_PLAN.length);
+  assert.equal((await state()).cases[0].actions.length, MAIN_PLAN.length + 1);
 });
 
 test('a gas alert gets its address as soon as the caller is identified', async () => {

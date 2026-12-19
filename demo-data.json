@@ -5,7 +5,7 @@
     "manager": "Eva Lindner",
     "manager_email": "eva@danubeview.demo",
     "hours": "Mon to Fri 08:00 to 16:00",
-    "emergency_rule": "Outside office hours the agent handles water, gas, heating failure below 15 C, break-ins and blocked access itself and informs the manager by summary. Everything else becomes a ticket for the next working day."
+    "emergency_rule": "Outside office hours the agent handles emergencies itself: gas, carbon monoxide, fire, medical emergencies, people stuck in the elevator, break-ins, dangerous electrical faults, water, heating below 15 C and lockouts. Clearly harmless requests become a ticket for the next working day. Anything unclear goes to the manager at once."
   },
   "buildings": [
     {

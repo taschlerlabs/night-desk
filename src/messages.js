@@ -1,5 +1,5 @@
 // Every text the system writes, always in English. Facts come from the case and the building file, never from a model.
-import { categoryLabel, clockTime, euros, shortName, viennaParts } from './rules.js';
+import { categoryLabel, clockTime, euros, insuredDamage, shortName, viennaParts } from './rules.js';
 
 // The demo data has no gender field, so titles come from the invented first names.
 const TITLES = { nikolas: 'Mr.', matthias: 'Mr.', lena: 'Ms.', eva: 'Ms.', mehmet: 'Mr.', thomas: 'Mr.' };
@@ -33,6 +33,8 @@ const SAFETY_ADVICE = {
   take_photos: 'to take photos',
   leave_building: 'to leave the apartment',
   call_112: 'to call 112',
+  call_ambulance: 'to call an ambulance',
+  power_off: 'to switch off the power if it was safe',
   ventilate_no_flames: 'to open the windows',
   stay_outside: 'to wait outside',
 };
@@ -62,6 +64,18 @@ export function tenantCostText({ company, contractor }) {
   return `${company.name}: We have called ${shortName(contractor.company)} for you. Please note that when they open your door, you pay the ${euros(contractor.callout_eur)} callout fee and ${euros(contractor.hourly_eur)} per hour of work yourself.`;
 }
 
+// After a refusal, no answer or a call without a time, in place of the arrival time.
+export function tenantNoContractorText({ company, contractor, hadTime }) {
+  const news = hadTime ? "can't come after all" : "isn't on the way yet";
+  return `${company.name}: ${shortName(contractor.company)} ${news}. The property manager has been alerted to find another firm.`;
+}
+
+// The case got more serious during the call, so an earlier text may be wrong.
+export function tenantRaisedText({ company, caseRecord, replaces }) {
+  const what = caseRecord.emergency ? 'We are treating your report as an emergency now.' : 'We have alerted the property manager about your report.';
+  return [`${company.name}: ${what}`, caseRecord.safety.join(' '), replaces ? 'This replaces our earlier message.' : ''].filter(Boolean).join(' ');
+}
+
 export function tenantTicketText({ company, opening }) {
   return `${company.name}: We have logged your request. Because it is not an emergency, our office will take care of it on ${opening.en} and get back to you.`;
 }
@@ -71,15 +85,18 @@ export function neighborWarningText({ company, neighbor, caller, now, plumberCal
   return `${company.name}: ${greeting(now)}, ${formal(neighbor)}. Water is leaking in the apartment above you, ${unitShort(caller.unit)}. Please check your ceiling and walls for water coming through, and keep away from any wet outlets.${help} If water comes into your apartment, please call us back at this number.`;
 }
 
+// The contractor declined, did not answer or gave no time.
+const noContractor = (caseRecord) => Boolean(caseRecord.actions?.some((a) => a.kind === 'call_contractor' && a.state === 'failed'));
+
 export function ownerEmail({ company, caseRecord, building, tenant, contractor, estimate, ownerLimit }) {
   const owner = building.owner;
   const created = new Date(caseRecord.createdAt);
   const caller = tenant ? `our tenant ${tenant.name} called us from ${unitShort(tenant.unit)}` : 'a tenant called us';
   let firm = 'We are arranging a contractor.';
   if (contractor) {
-    firm = caseRecord.eta
-      ? `${shortName(contractor.company)} is on the way and will arrive at about ${caseRecord.eta.arrival}.`
-      : `We have called ${shortName(contractor.company)}.`;
+    const name = shortName(contractor.company);
+    if (caseRecord.eta) firm = `${name} is on the way and will arrive at about ${caseRecord.eta.arrival}.`;
+    else firm = noContractor(caseRecord) ? `${name} isn't coming tonight, so we are looking for another firm.` : `We have called ${name}.`;
   }
   const body = [
     `Dear ${formal(owner)},`,
@@ -111,12 +128,12 @@ export function insuranceReport({ company, caseRecord, building, tenant, contrac
     ['Reported by', `${company.name}, on behalf of the owner`],
     ['Property', building.address],
     ['Affected units', units.length ? units.join(' and ') : 'Common areas'],
-    ['Type of damage', caseRecord.category === 'other_repair' ? 'Other damage' : categoryLabel(caseRecord.category)],
+    ['Type of damage', insuredDamage(caseRecord.problems || [caseRecord.category]).join(' and ') || 'Other damage'],
     ['Discovered on', `${dayMonthYear(created)} at ${clockTime(created)}`],
     ['Discovered by', tenant ? `${tenant.name}, tenant` : 'Caller'],
     ['Description', sentence(caseRecord.summaryEn)],
     ['Immediate action', immediateAction(caseRecord.safetyRecord, tenant ? 'the tenant' : 'the caller')],
-    ['Contractor', contractor ? `${shortName(contractor.company)}${caseRecord.eta ? `, on site from about ${caseRecord.eta.arrival}` : ''}` : 'Not yet assigned'],
+    ['Contractor', contractor && !noContractor(caseRecord) ? `${shortName(contractor.company)}${caseRecord.eta ? `, on site from about ${caseRecord.eta.arrival}` : ''}` : 'Not yet assigned'],
     ['Deductible under the policy', euros(building.insurance.deductible_eur)],
     ['Documents', tenant && caseRecord.safetyRecord?.advised.includes('take_photos') ? `Photos from the tenant and ${report} to follow` : `${report[0].toUpperCase()}${report.slice(1)} to follow`],
   ];
@@ -129,12 +146,11 @@ export function insuranceReport({ company, caseRecord, building, tenant, contrac
 
 export function managerSummary({ company, caseRecord, tenant, building, contractor }) {
   const where = building ? `${street(building.address)}${tenant ? `, ${unitShort(tenant.unit)} (${tenant.name})` : ''}` : 'an unknown address';
-  const failed = caseRecord.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed');
   return [
     `Good morning, ${company.manager.split(' ')[0]}. ${categoryLabel(caseRecord.category)} at ${where}.`,
     sentence(caseRecord.summaryEn),
     contractor && caseRecord.eta ? `${shortName(contractor.company)} confirmed arrival at about ${caseRecord.eta.arrival}.` : '',
-    contractor && !caseRecord.eta && failed ? `${shortName(contractor.company)} did not confirm an arrival time, please follow up.` : '',
+    contractor && !caseRecord.eta && noContractor(caseRecord) ? `${shortName(contractor.company)} did not confirm an arrival time, please follow up.` : '',
     caseRecord.actions.some((a) => a.state === 'waiting_approval') ? 'Drafts are waiting for your approval.' : '',
   ]
     .filter(Boolean)
@@ -149,7 +165,7 @@ export function fraudAlert({ caseRecord, knownContractor }) {
 }
 
 // The contractor declined, did not answer or gave no time: what the manager has to know at once.
-export function contractorAlert({ caseRecord, problem }) {
+export function contractorAlert({ caseRecord, problem, approved = false }) {
   const where = [caseRecord.building?.address, caseRecord.tenant?.unit].filter(Boolean).join(', ');
-  return `${caseRecord.contractor.company} ${problem}. ${caseRecord.categoryLabel} at ${where}. Please find another firm.`;
+  return `${caseRecord.contractor.company} ${problem}. ${caseRecord.categoryLabel} at ${where}. Please find another firm.${approved ? ' A draft you already approved may still name this firm.' : ''}`;
 }

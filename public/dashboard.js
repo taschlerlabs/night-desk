@@ -28,7 +28,7 @@ const lastActionState = new Map();
 // The public board is read-only. Buttons show on the machine that runs the server, or with the key in the URL.
 let canControl = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || hasKey;
 
-const STATE_LABEL = { planned: 'Planned', running: 'Running', waiting_approval: 'Approve?', done: 'Done', failed: 'Failed' };
+const STATE_LABEL = { planned: 'Planned', running: 'Running', waiting_approval: 'Approve?', done: 'Done', failed: 'Failed', skipped: 'Skipped' };
 const ROLE_LABEL = { caller: 'Tenant', agent: 'Night Desk', contractor: 'Contractor', system: 'System' };
 // Until a Mazed call has transcript lines, the board shows what the agent does with its tools as it happens.
 const TOOL_LINE = {
@@ -48,7 +48,7 @@ const TOOL_LINE = {
   report_unavailable: 'Recorded that the plumber cannot come',
 };
 // Short names for the folded row of done steps.
-const SHORT = { safety_steps: 'Safety steps', call_contractor: 'Plumber called', notify_tenant: 'Tenant texted', notify_neighbor: 'Neighbor warned', owner_email: 'Owner email', insurance_report: 'Insurance report', manager_summary: 'Briefing', ticket: 'Ticket', manager_alert: 'Manager alerted', contractor_alert: 'Manager alerted', cost_warning: 'Cost warning' };
+const SHORT = { safety_steps: 'Safety steps', call_contractor: 'Plumber called', notify_tenant: 'Tenant texted', notify_neighbor: 'Neighbor warned', owner_email: 'Owner email', insurance_report: 'Insurance report', manager_summary: 'Briefing', ticket: 'Ticket', manager_alert: 'Manager alerted', contractor_alert: 'Manager alerted', raised_text: 'Tenant updated', cost_warning: 'Cost warning' };
 const CALL_STATUS = { connecting: 'Connecting', answered: 'Connecting', live: 'Live', ended: 'Ended', missed: 'Missed' };
 
 function classifiedLine(by) {
@@ -99,12 +99,14 @@ function renderCase(c, state) {
   const etaFresh = !firstRender && etaKind && etaKind !== lastEta ? 'fresh' : '';
   lastEta = etaKind;
   const news = renderNews(c, { kind: etaKind, fresh: etaFresh, waitingDrafts, contractorCall });
-  const arrivalLine = draftsWaiting && c.eta ? `<div class="arrival-line">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}</div>` : '';
+  const nobodyComes = contractorCall?.state === 'failed';
+  const arrivalLine = draftsWaiting && c.eta ? `<div class="arrival-line">${esc(c.contractor.company)} arrives ${esc(c.eta.arrival)}</div>`
+    : nobodyComes && !closedNow ? `<div class="arrival-line none">${esc(c.contractor.company)} isn't on the way. The manager has been alerted.</div>` : '';
   // Once the plumber is booked and only drafts wait, orange belongs to the drafts: the emergency steps back to ink.
   const calm = !closedNow && c.eta && draftsWaiting ? 'calm' : '';
   const badge = c.emergency
-    ? closedNow ? '<span class="badge outline handled">Emergency handled</span>' : `<span class="badge${calm ? ' outline' : ''}">Emergency</span>`
-    : c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : '<span class="badge outline">Not urgent</span>';
+    ? closedNow ? (nobodyComes ? '<span class="badge outline">Closed</span>' : '<span class="badge outline handled">Emergency handled</span>') : `<span class="badge${calm ? ' outline' : ''}">Emergency</span>`
+    : c.flags.includes('fraud') ? '<span class="badge">Fraud alert</span>' : c.needsPerson ? '<span class="badge outline">Manager alerted</span>' : '<span class="badge outline">Not urgent</span>';
   const caseFresh = !firstRender && c.id !== lastCaseId ? 'fresh' : '';
   lastCaseId = c.id;
   // Once help is booked, the card keeps what the rest of the story needs: who, the owner and the estimate.
@@ -145,16 +147,17 @@ function briefing(c, fresh) {
   const first = manager.split(' ')[0];
   const done = (kind) => c.actions.find((a) => a.kind === kind && a.state === 'done');
   const where = [c.building?.address?.split(',')[0], c.tenant?.unit?.split(',')[0]].filter(Boolean).join(', ');
+  const failed = c.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed');
   const items = [
     `${esc(c.categoryLabel)}${where ? ` at ${esc(where)}` : ''}${c.tenant ? `, reported by ${esc(c.tenant.name)}` : ''}`,
     safetyLine(c),
     c.eta && `${esc(c.contractor.company)} confirmed for ${esc(c.eta.arrival)}`,
-    !c.eta && c.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed') && `${esc(c.contractor.company)} did not confirm an arrival time, please follow up`,
+    failed && `${esc(c.contractor.company)} did not confirm an arrival time, please follow up`,
     c.eta && done('notify_tenant') && c.tenant && `${esc(c.tenant.name.split(' ')[0])} got the arrival time by text`,
     done('notify_neighbor') && esc(done('notify_neighbor').label.replace(/^Warn the neighbor below: (.*)$/, 'Neighbor below warned, $1')),
     approved.length > 1 ? 'You approved the owner email and the insurance report' : `You approved: ${esc(approved[0].label)}`,
   ].filter(Boolean);
-  const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
+  const lede = failed ? 'One emergency overnight. No contractor confirmed.' : c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
   return `<section class="briefing ${fresh}" aria-label="Morning briefing">
     <div class="briefing-kicker">Morning briefing for ${esc(manager)} · ${time(approved.map((a) => a.approvedAt).sort().at(-1), false)}</div>
     <h2 class="briefing-title">Good morning, ${esc(first)}.</h2>
@@ -467,7 +470,7 @@ function render(state) {
   tick();
   $('case').innerHTML = renderCase(c, state);
   const doneSteps = c ? c.actions.filter((a) => a.state === 'done') : [];
-  const ORDER = { done: 0, running: 1, waiting_approval: 2, failed: 3, planned: 4 };
+  const ORDER = { done: 0, running: 1, waiting_approval: 2, failed: 3, planned: 4, skipped: 5 };
   const ordered = c ? c.actions.map((a, i) => [a, i]).sort(([a, i], [b, j]) => (ORDER[a.state] ?? 4) - (ORDER[b.state] ?? 4) || i - j).map(([a]) => a) : [];
   const doneRow = doneSteps.length > 1
     ? `<li class="action done done-group"><span class="state">Done</span><span class="label">${doneSteps.length} steps done</span><span class="why">${doneSteps.map((a) => esc(SHORT[a.kind] || a.label)).join(' · ')}</span></li>`
@@ -479,9 +482,12 @@ function render(state) {
     ? `<li class="action planned planned-group"><span class="state">Planned</span><span class="label">+${laterPlanned.length} more</span><span class="why">${laterPlanned.map((a) => esc(SHORT[a.kind] || a.label)).join(' · ')}</span></li>`
     : '';
   const callsOpen = calls.some((call) => ['live', 'ringing', 'connecting', 'answered'].includes(call.status));
+  // A ticket, an alert or a night without a contractor has no draft that closes the case: the manager does.
+  const closable = c && c.status !== 'closed' && !callsOpen && canControl && (!c.actions.some((a) => a.state === 'waiting_approval') || c.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed'));
+  const closeRow = closable ? `<li class="close-case"><button class="ghost" data-close="${esc(c.id)}">Close case</button></li>` : '';
   const moved = (a) => a.state === 'waiting_approval' && !callsOpen;
   $('actions').innerHTML = c
-    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a) && !moved(a)).map((a) => renderAction(c, a)).join('') + plannedRow
+    ? doneRow + ordered.filter((a) => (doneSteps.length < 2 || a.state !== 'done') && !laterPlanned.includes(a) && !moved(a)).map((a) => renderAction(c, a)).join('') + plannedRow + closeRow
     : '';
   $('actions-title').classList.toggle('hidden', !c);
   // The plan's progress at a glance: one segment per step.
@@ -518,6 +524,13 @@ document.addEventListener('click', async (event) => {
   const [caseId, actionId] = target.dataset.approve.split('/');
   target.disabled = true;
   await api(`/api/cases/${caseId}/actions/${actionId}/approve`, {}).catch(() => (target.disabled = false));
+});
+
+document.addEventListener('click', async (event) => {
+  const target = event.target.closest('[data-close]');
+  if (!target) return;
+  target.disabled = true;
+  await api(`/api/cases/${target.dataset.close}/close`, {}).catch(() => (target.disabled = false));
 });
 
 // Two clicks within three seconds, so nobody clears the board by accident.

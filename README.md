@@ -6,13 +6,13 @@
 
 **[Watch the video](https://nightdesk.taschler.net/video)** · **[Try the demo](https://nightdesk.taschler.net/demo)** · **[Website](https://nightdesk.taschler.net)**
 
-Presented by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026, where it won the prize for the best voice or video agent.
+Presented by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026, where it won the prize for the best voice or video agent. It is a prototype with invented data, not a service for real emergencies.
 
 ## What makes it different
 
 - **It sees the damage.** The tenant points the camera at the leak, and what the agent sees goes into the case.
 - **It gets help on the way.** A second agent phones the plumber and gets an arrival time. The tenant hears it by text, and it goes into the email to the owner and the damage report.
-- **The company's rules come first.** They say what counts as an emergency and when the owner has to be asked, and the building file says where the main valve is. Where a rule applies, the AI can't overrule it.
+- **The company's rules come first.** They say what counts as an emergency and when the owner has to be asked, and the building file says where the main valve is. The AI can make a case more serious than the rules say, never less.
 - **The manager has the last word.** Nothing goes to the owner or the insurer until the manager clicks Approve.
 
 ## One night in Apartment 7
@@ -60,7 +60,7 @@ Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays t
 
 ## Tests
 
-`npm test` runs 135 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
+`npm test` runs 149 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, how a case is raised and closed, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 

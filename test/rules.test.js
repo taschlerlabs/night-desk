@@ -96,7 +96,7 @@ test('safer keyword rules: each sentence gets the right category and emergency',
     ['The battery of my e-bike is on fire', 'fire', true],
     ['There is smoke, and the smoke alarm is beeping', 'fire', true],
     ['The elevator is stuck on the third floor, nobody is inside', 'other_repair', false],
-    ['Can you give me a lift to the station?', 'other_repair', false],
+    ['Can you give me a lift to the station?', 'unclear', false],
   ];
   for (const [sentence, category, emergency] of cases) {
     const result = classifyByRules(sentence);
@@ -224,7 +224,7 @@ test('near misses of the keyword rules: no false alarm, and above all no missed 
     ['No water is coming out of the tap', 'other_repair', false], ['The water stopped running this morning', 'other_repair', false],
     ['The heating is at 21.5 degrees, can you lower it?', 'heating_failure', false], ['The radiator is only at 18 degrees', 'heating_failure', false],
     ['When is the fire extinguisher inspection?', 'other_repair', false], ['My neighbor is smoking on the balcony', 'other_repair', false], ['The smoke detector beeps, it needs a battery', 'other_repair', false],
-    ['The window is broken in the kitchen', 'other_repair', false], ['My bathroom tap drips', 'other_repair', false],
+    ['The window is broken in the kitchen', 'unclear', false], ['My bathroom tap drips', 'other_repair', false],
     // Emergency
     ['I got my gas bill and now it smells of gas', 'gas', true], ['There is gas leaking at the meter, the bill is on the table', 'gas', true],
     ['No water in the tap, but it is leaking through the ceiling', 'water_damage', true], ['The water won’t stop coming out of the wall', 'water_damage', true], ['There is no water in the kitchen, it is all on the floor', 'water_damage', true], ['There is a break in the pipe', 'water_damage', true],

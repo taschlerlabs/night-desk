@@ -1,5 +1,6 @@
 // Reads facts out of what was said on a call: the summary for the case card, the plumber's arrival minutes, what the
 // agent saw on camera and which safety steps were really given. Plain patterns, so every result can be tested.
+import { withDigits } from './numbers.js';
 import { demoNow } from './rules.js';
 
 // Accepts a plain string or a list of turns in the usual shapes ({ role, text }, { speaker, content }, ...).
@@ -36,16 +37,6 @@ export function summaryOf(text) {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-const NUMBER_WORDS = {
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
-  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
-};
-const TENS = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
-// "twenty five minutes" -> "25 minutes", "two hours" -> "2 hours". Speech recognition writes both forms.
-const withDigits = (text) => text
-  .replace(new RegExp(String.raw`\b(${TENS})[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b`, 'g'), (m, tens, unit) => String(NUMBER_WORDS[tens] + NUMBER_WORDS[unit]))
-  .replace(new RegExp(String.raw`\b(${Object.keys(NUMBER_WORDS).join('|')})\b`, 'g'), (word) => String(NUMBER_WORDS[word]));
-
 // A length of time in minutes: "40 minutes", "half an hour", "1 hour 30 minutes", "1.5 hours". null without one.
 function durationIn(text) {
   if (/\b(three|3) quarters of an hour\b/.test(text)) return 45;
@@ -58,32 +49,74 @@ function durationIn(text) {
   return minutes ? Number(minutes[1]) : null;
 }
 
-const REFUSAL = /\b(can't|cannot|can not|won't|unable|not able|not available|no chance|not tonight|not today|tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/;
-const NOT_THE_WAY = /\bago\b|\b(job|repair|work|fix)\b.*\btakes?\b/;
+const REFUSAL = /\b(?:can't|cannot|can not|won't|unable|not able|not available|unavailable|no chance|not tonight|not today|not coming|have to cancel|must cancel|need to cancel|no longer|someone else|somebody else|another (?:plumber|firm|company))\b/;
+// "I can come tomorrow" is a no for tonight. "I have another job tomorrow" says nothing.
+const LATER = String.raw`(?:tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`;
+const ANOTHER_DAY = new RegExp(String.raw`^(?:(?:yes|no|maybe|only|not before|actually|sorry)[\s,]+)*${LATER}|\b(?:come|coming|be there|make it|do it|earliest|not before|better)\b.{0,20}\b${LATER}`);
+const OFFER = /^but\b|\b(?:i can|i could|i'll|i will|we can|we'll|works?|possible|be there)\b/;
+const NOT_THE_WAY = /\bago\b|\b(?:job|repair|work|fix)\b.*\btakes?\b/;
+// Minutes until the plumber leaves, finishes or has driven are not the minutes until the arrival.
+const ONE_LEG = /\b(?:leave|leaving|head out|set off|get going|start|drive|driving|finish\w*|done here|wrap up)\b/;
 const ASKS_FOR_TIME = /\bhow (?:many minutes|soon|long|fast|quickly)\b|\bwhen (?:can|could|will) you\b|\barrival time\b/i;
 const NOT_A_TIME = /\b(apartment|apt|unit|number|floor|door|street|o'clock)\b|stra(?:ss|ß)e|\bat \d|\d\s*[:.]\s*\d/;
 const BARE_ANSWER = /^(?:(?:yes|yeah|okay|ok|sure|well|uh|um|about|around|maybe|probably|say|in)[\s,]+)*(\d{1,3})[.!]?$/;
-
-// The arrival minutes the plumber named in a call transcript, 5 to 240, from the plumber's last statement that gives a
-// time or turns the job down. A bare number only counts as the answer to a question for the time, so "Apartment 7,
-// right?" is no arrival. Anything unclear gives null: then the call counts as unconfirmed and the manager is alerted.
+const BARE_OFFER = /\b(\d{1,3}) (?:works|is (?:fine|okay|ok|possible)|would work)\b/;
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
-export function minutesFromTranscript(lines) {
-  const said = (Array.isArray(lines) ? lines : []).filter((l) => typeof l?.text === 'string');
-  for (let i = said.length - 1; i >= 0; i -= 1) {
-    if (!PLUMBER_ROLES.has(String(said[i].role || '').toLowerCase())) continue;
-    const text = withDigits(said[i].text.toLowerCase().replace(/[\u2018\u2019]/g, "'")).trim();
-    if (REFUSAL.test(text)) return null;
-    // A question is no promise, unless it offers the time: "Is 40 minutes okay?"
-    const statements = text.split(/(?<=[.!?])\s+/).filter((t) => !NOT_THE_WAY.test(t) && (!t.includes('?') || /\b(ok|okay|fine|all ?right|good)\b/.test(t)));
-    let minutes = statements.map(durationIn).filter((m) => m !== null).at(-1) ?? null;
-    if (minutes === null && answersForTime(said, i, BARE_ANSWER.test(text)) && !NOT_A_TIME.test(text)) {
-      const numbers = statements.join(' ').match(/\b\d{1,3}\b/g) || [];
-      if (numbers.length === 1) minutes = Number(numbers[0]);
-    }
-    if (minutes !== null) return minutes >= 5 && minutes <= 240 ? minutes : null;
+
+// What the plumber said about coming, from the last statement that says anything about it: { minutes } for a clear time
+// of 5 to 240 minutes, { refused: true } or { unclear: true }, each with the index of the line. null when nothing was
+// said. Each clause counts for itself: "I can't make it in 20 minutes, but 40 works" is 40, and a refusal at the end wins.
+export function arrivalFrom(lines) {
+  const said = Array.isArray(lines) ? lines : [];
+  for (let index = said.length - 1; index >= 0; index -= 1) {
+    if (!PLUMBER_ROLES.has(String(said[index]?.role || '').toLowerCase()) || typeof said[index].text !== 'string') continue;
+    const answer = answerIn(plainText(said[index].text), (bare) => answersForTime(said, index, bare));
+    if (answer) return { ...answer, index };
   }
   return null;
+}
+export const minutesFromTranscript = (lines) => arrivalFrom(lines)?.minutes ?? null;
+
+const plainText = (text) => withDigits(String(text).toLowerCase().replace(/[\u2018\u2019]/g, "'")).trim();
+
+function answerIn(text, asked) {
+  // A question is no promise, unless it offers the time: "Is 40 minutes okay?"
+  const statements = text.split(/(?<=[.!?])\s+/).filter((t) => !NOT_THE_WAY.test(t) && (!t.includes('?') || /\b(ok|okay|fine|all ?right|good)\b/.test(t)));
+  const clauses = statements.flatMap((t) => t.split(/[;.!?]+(?=\s|$)|,\s+|\s+(?=but\b)/)).map((t) => t.trim()).filter(Boolean);
+  let refused = false;
+  let times = [];
+  for (const clause of clauses) {
+    const minutes = durationIn(clause) ?? Number(BARE_OFFER.exec(clause)?.[1] || NaN);
+    const hasTime = Number.isFinite(minutes);
+    if (REFUSAL.test(clause) || ANOTHER_DAY.test(clause)) {
+      // "I can't make it in 20 minutes" rules out that time only. Without a time, it takes back all of them.
+      if (!hasTime) {
+        refused = true;
+        times = [];
+      }
+    } else if (hasTime && (!refused || OFFER.test(clause))) {
+      refused = false;
+      times.push(ONE_LEG.test(clause) ? NaN : minutes);
+    }
+  }
+  if (refused) return { refused: true };
+  if (times.length) {
+    const clear = new Set(times).size === 1 && times[0] >= 5 && times[0] <= 240;
+    return clear ? { minutes: times[0] } : { unclear: true };
+  }
+  // A bare number only counts as the answer to a question for the time, so "Apartment 7, right?" is no arrival.
+  if (NOT_A_TIME.test(text) || !asked(BARE_ANSWER.test(text))) return null;
+  const numbers = statements.join(' ').match(/\b\d{1,3}\b/g) || [];
+  if (!numbers.length) return null;
+  return numbers.length === 1 && numbers[0] >= 5 && numbers[0] <= 240 ? { minutes: Number(numbers[0]) } : { unclear: true };
+}
+
+// The plumber took back the arrival time: a refusal after the last line, by either side, that names this time.
+export function takesBack(lines, minutes) {
+  const last = arrivalFrom(lines);
+  if (!last?.refused) return false;
+  const named = lines.findLastIndex((l) => typeof l?.text === 'string' && l.role !== 'system' && durationIn(plainText(l.text)) === minutes);
+  return named >= 0 && named < last.index;
 }
 
 // Whether the line at `index` answers a question for the arrival time. A line that is nothing but a number may also
@@ -120,6 +153,8 @@ const ADVICE = {
   take_photos: instruction(String.raw`take (?:a |some |a few |a couple of )?(?:photos?|pictures?)\b`),
   leave_building: instruction(String.raw`leave the (?:apartment|building)\b`),
   call_112: instruction(String.raw`(?:call|dial) (?:the emergency number )?(?:112|one one two)\b`),
+  call_ambulance: instruction(String.raw`(?:call|dial) (?:144|one four four|an ambulance)\b`),
+  power_off: instruction(String.raw`switch off the power\b`),
   ventilate_no_flames: instruction(String.raw`open (?:the|all the|your) windows?\b`),
   stay_outside: instruction(String.raw`(?:wait|stay) outside\b`),
 };

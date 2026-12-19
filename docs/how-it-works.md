@@ -1,5 +1,7 @@
 # How Night Desk works
 
+Night Desk is a prototype with invented data. Don't use it for real emergencies.
+
 This page explains what happens on a call, who decides what, and how the server protects itself. For a first look, start with the [README](../README.md).
 
 ![The board once the plumber has named a time: the arrival at 03:20 is in the case and in the tenant's text, and two drafts wait for approval](img/dashboard-arrival.png)
@@ -20,11 +22,11 @@ Without any key, scripted calls run through the same server, the same rules and 
 
 At the hackathon, we measured about 20 seconds for every tool the voice agent used. A full case takes several tools, and a caller standing in water can't wait that long, so the server does the work:
 
-1. The server watches the live Mazed session and reads its transcript. As soon as the caller has said what happened, it opens the case. The agent can also open it with `open_case_now` or `create_case`.
+1. The server watches the live Mazed session and reads its transcript. As soon as the caller has said what happened, it opens the case. The agent can also open it with `open_case_now` or `create_case`. It keeps listening afterwards: when a ticket about hot water is followed by "now I smell gas", the ticket becomes an emergency and the missing steps start.
 2. The company rules classify the case, and the whole plan starts at once: plumber call, warning for the neighbor below, drafts for the owner and the insurer.
 3. The agent gets back one short text to read out, with the safety steps from the building file and what is already under way.
 4. When the agent says what it sees on camera, that sentence goes on the board as "Seen on camera".
-5. The plumber names a time. The server reads it from the live transcript of that call, and the agent can also report it with `confirm_arrival`. The time goes into the case, the tenant's text and both drafts.
+5. The plumber names a time. The server reads it from the live transcript of that call, and the agent can also report it with `confirm_arrival`. The time goes into the case, the tenant's text and both drafts. If the answer holds two different times, or only says when the plumber leaves, the agent asks again.
 6. If the tenant is still on the line, the next tool result carries the news as `news_for_caller`, and the agent reads it out.
 
 If a planned step is still open when the call ends, the server runs it. On the xAI path, it already does so 30 seconds after the case opened. Every step is logged with its time and its reason.
@@ -34,7 +36,7 @@ If a planned step is still open when the call ends, the server runs it. On the x
 | Tool | What it does |
 |---|---|
 | `open_case_now` | Opens the case from what the caller has said so far. It takes no arguments |
-| `create_case` | Identifies the caller, classifies the case, opens it and starts the plan. Returns what to say to the caller |
+| `create_case` | Identifies the caller, classifies the case, opens it and starts the plan. Returns what to say to the caller. A second call with something new raises the same case |
 | `lookup_tenant` | Finds the caller by name and address when the caller ID is unknown |
 | `log_observation` | Puts what the agent sees on camera on the board |
 | `call_contractor` | Phones the right trade, only if the plan still lists it |
@@ -48,14 +50,23 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 ## Who decides what
 
-**The company rules come first.** Where a rule matches what the caller said, its category, safety steps and contractor stand, whatever the agent or Grok says. A disagreement puts a "Manager review" badge on the case, and the timeline says "Rules overruled the agent". Where no rule matches, the model decides inside fixed lists of categories, trades and safety steps.
+Four principles hold for every case:
 
-- **Emergencies** outside office hours (Monday to Friday, 08:00 to 16:00) are water damage, gas, fire, a person stuck in the elevator, heating below 15 °C, a break-in and a lockout. They are handled at once. Everything else becomes a ticket for the next working day, and the tenant hears the date.
-- **Danger to people** (gas, fire, the elevator, a break-in) alerts the manager right away, not only in the morning summary.
+1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious or add a problem, but never less serious. A disagreement puts a "Manager review" badge on the case.
+2. **Danger comes first.** The rules look for danger to people before anything else, so a fire counts even when the caller also asks about the bank.
+3. **When in doubt, a person decides.** Only a clear harmless reason becomes a ticket, such as a dripping tap or a question about a bill. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger.
+4. **A refusal wins.** If the plumber takes back a time, it disappears from the case, the texts and the drafts. The tenant and the manager hear it.
+
+The rules in detail:
+
+- **Emergencies** outside office hours (Monday to Friday, 08:00 to 16:00) are gas, carbon monoxide, fire, a medical emergency, a person stuck in the elevator, a break-in, a dangerous electrical fault, water damage, heating below 15 °C and a lockout. They are handled at once.
+- **Danger to people** (all of these up to the electrical fault) alerts the manager right away, not only in the morning summary. Where everybody has to leave, no contractor is sent.
+- **Medical emergencies:** the caller hears to phone 144 or 112, and the manager is alerted. Night Desk doesn't call an ambulance itself.
 - **Safety steps** come from a fixed list, and the valve location comes from the building file. If the building is unknown, that step is left out instead of guessed.
 - **Costs** above the owner's limit go to the owner as a draft, never as a decision.
 - **Reports state what happened.** The insurance report and the morning briefing take the safety steps from the transcript: what the agent said and what the caller reported. A planned step never counts as done.
-- **Nobody on the way** is an alert of its own: if the contractor declines, doesn't answer or gives no time, the manager hears it at once, and the tenant hears that too.
+- **Nobody on the way** is an alert of its own: if the contractor declines, doesn't answer or gives no time, the manager hears it at once. The tenant gets a text, and the agent says it with its next answer.
+- **Every case can be closed.** Approving both drafts closes a finished case. A ticket, an alert or a night without a contractor is closed by the manager with "Close case".
 - **Fraud**: a caller who asks for new bank details gets a refusal and no contractor. The case is flagged, and the manager calls back on the number on file.
 
 ## How the server protects itself
@@ -66,6 +77,16 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 - **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice, and a server started with `NIGHTDESK_MOCK=1` never dials at all.
 - **A webhook without the key is never trusted on its own.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
 - **Nothing is really sent.** Texts and emails appear on the board. An approved draft is marked as approved.
+
+## Known limits
+
+- The rules are keyword patterns in English, with a few in German. They can miss an unusual sentence and can raise a false alarm. That is why an unclear report goes to a person.
+- The alert to the manager appears on the board only. Like the texts and emails, it isn't sent anywhere.
+- A case has one contractor. A second problem, such as a lockout during a burst pipe, alerts the manager instead of calling a second firm.
+- A second harmless request on the same call, or a bank question next to an emergency, stays in the transcript and gets no step of its own.
+- On Mazed, nothing can be pushed into a running call. The agent says news with its next tool result.
+- After a server restart, a contractor call that was under way is not followed any further. The manager is asked to call the contractor.
+- The arrival time is read only from clear English statements.
 
 ## The code
 
@@ -78,7 +99,7 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 | `src/case-facts.js` | What a case takes from the building file: contractor, neighbor, safety steps, plan |
 | `src/agent-answers.js` | What the voice agent hears back |
 | `src/messages.js` | Every text, email and report |
-| `src/transcript.js` | Facts from what was said: arrival minutes, what the agent saw, which safety steps were given |
+| `src/transcript.js`, `src/numbers.js` | Facts from what was said: arrival minutes or a refusal, what the agent saw, which safety steps were given |
 | `src/mcp.js`, `src/tool-defs.js` | The MCP servers for both agents |
 | `src/mazed-watch.js`, `src/mazed-dialer.js`, `src/mazed-webhook.js`, `src/mazed-api.js` | Live sessions, the plumber call and the end of a call on Mazed |
 | `src/calls.js`, `src/realtime/session.js`, `src/prompts.js` | The phone pages and the relay to the Grok Voice API |

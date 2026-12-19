@@ -103,7 +103,7 @@ select {
 .brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
 .brand-mark { width: 1.9rem; height: 1.9rem; flex: none; color: var(--brand); }
 .brand-name { font-family: var(--serif); font-size: 1.55rem; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
-.brand-company { color: var(--muted); font-size: 0.85rem; white-space: nowrap; padding-left: 0.75rem; border-left: 1px solid var(--line); }
+.brand-company { color: var(--muted); font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 0.75rem; border-left: 1px solid var(--line); }
 
 .status { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
 .controls { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; padding-left: 1.2rem; border-left: 1px solid var(--line); }
@@ -339,7 +339,7 @@ select {
 .action.waiting_approval .state { background: var(--signal); color: var(--on-fill); border-color: transparent; }
 .action.done .state { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 .action.done .state::before { content: ""; width: 0.28rem; height: 0.55rem; border: solid currentColor; border-width: 0 0.12rem 0.12rem 0; transform: rotate(45deg) translateY(-0.08rem); }
-.action.failed .state { border-style: dashed; }
+.action.failed .state, .action.skipped .state { border-style: dashed; }
 .action.failed .label { text-decoration: line-through; text-decoration-color: var(--muted); }
 .action .label { grid-column: 2 / 4; font-weight: 650; font-size: 1rem; line-height: 1.3; }
 .action:has(button) .label { grid-column: 2 / 3; }
@@ -770,6 +770,9 @@ body.morning #office { color: var(--ok); background: var(--ok-soft); border-colo
 .eta.waiting::before { background: var(--signal-soft); }
 .arrival-line { margin-top: 0.45rem; font-size: 0.98rem; font-weight: 600; color: var(--ok); }
 .arrival-line::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin: 0 0.5rem 0.1rem 0; border-radius: 50%; background: var(--ok); }
+.arrival-line.none { color: var(--text); }
+.arrival-line.none::before { background: var(--muted); }
+.close-case { list-style: none; margin-top: 0.2rem; }
 .case.brief .facts, .case.brief .classified { display: none; }
 .case.brief { padding-bottom: 1rem; }
 .badge.outline.handled { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }

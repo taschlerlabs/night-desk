@@ -1,12 +1,13 @@
 // Everything about a case that depends on who called: building file, safety steps, contractor, neighbor and plan.
 import { buildPlan, estimateCost, safetySteps, shortName } from './rules.js';
 
-export function factsFor(directory, c, { tenant, officeOpen, grok = false }) {
+export function factsFor(directory, classification, { tenant, officeOpen, grok = false }) {
+  const c = { ...classification };
   const building = tenant ? directory.building(tenant.building) : null;
   const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
   const neighbor = tenant ? directory.neighborBelow(tenant) : null;
   // Water damage above another apartment always warns the neighbor below, whether or not the caller said "below".
-  if (c.category === 'water_damage' && neighbor) {
+  if (c.problems.includes('water_damage') && neighbor) {
     c.affects_other_unit = true;
     if (!(c.notify || []).includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
   }
@@ -16,6 +17,7 @@ export function factsFor(directory, c, { tenant, officeOpen, grok = false }) {
   const plan = buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen });
   return {
     plan,
+    classification: c,
     tenantId: tenant?.id || null,
     tenant: tenant ? { name: tenant.name, unit: tenant.unit, phone: tenant.phone, language: tenant.language } : null,
     buildingId: building?.id || null,

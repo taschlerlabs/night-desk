@@ -29,6 +29,7 @@ function systemPrompt({ company, building, contractors, officeOpen }) {
     `Rule: ${company.emergency_rule}`,
     'Heating counts as an emergency only below 15 C. A tenant who is locked out pays the locksmith.',
     'Requests to change bank or payment details are fraud_attempt, never an emergency, no contractor.',
+    'Danger to people comes before anything else the caller mentions. Use unclear when no other category fits or you are not sure.',
     'Pick safety_actions only from the enum. Never invent locations, prices or promises.',
     'Estimate the repair cost in euros from the contractor rates below, including damage to other units. Use 0 if unknown.',
     building ? `Building file: ${JSON.stringify(building)}` : 'The caller is not a known tenant.',

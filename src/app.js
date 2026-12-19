@@ -45,8 +45,13 @@ export function createApp(config) {
   const fake = config.mock || config.fakeRealtime ? createFakeRealtime({ speed: config.mockSpeed, expectKey: config.fakeExpectKey || '' }) : null;
   const phoneWss = new WebSocketServer({ noServer: true });
 
-  // Calls that were live when the process stopped cannot resume, so the snapshot marks them ended.
-  for (const call of store.state.calls) if (!['ended', 'missed'].includes(call.status)) call.status = 'ended';
+  // Calls that were live when the process stopped are over for us, and their cases must not wait for them. A Mazed
+  // caller who is still on the line comes back to the case with the agent's next tool, as after a silence.
+  for (const call of store.state.calls) {
+    if (['ended', 'missed'].includes(call.status) && call.endedAt !== null) continue;
+    Object.assign(call, { status: 'ended', endedAt: demoNow().toISOString(), ...(call.channel === 'mazed' && call.role === 'tenant' ? { idleEnded: true, idleEndedAt: Date.now() } : {}) });
+  }
+  orchestrator.recover();
 
   function runScenario(name) {
     const script = SCRIPTS[name];
@@ -100,6 +105,10 @@ export function createApp(config) {
     ['POST', /^\/api\/cases\/([\w-]+)\/actions\/([\w-]+)\/approve$/, (body, [caseId, actionId]) => {
       const action = orchestrator.approve(caseId, actionId);
       return action ? { action } : { status: 409, error: 'Nothing to approve' };
+    }],
+    ['POST', /^\/api\/cases\/([\w-]+)\/close$/, (body, [caseId]) => {
+      const closed = orchestrator.close(caseId);
+      return closed ? { closed: closed.id } : { status: 409, error: 'Nothing to close, or a call is still open' };
     }],
     ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake({ ...body, phone: tidyPhone(body.phone) }) : { status: 400, error: 'phone is required' })],
     // One tool for any voice platform's API call action. Context: call_id, or case_id, or phone.

@@ -40,7 +40,7 @@ const SEEN_TOOL = {
 
 // A Mazed agent spends about 20 s per tool step, so create_case does the work and the rest is only a fallback.
 const MCP_DESCRIPTIONS = {
-  create_case: "Call this right away, after the caller's first sentence about the problem, without asking questions first. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Read say_to_caller to the caller.",
+  create_case: "Call this right away, after the caller's first sentence about the problem, without asking questions first. It identifies the caller, opens the case and starts the plumber call, the neighbor warning and the drafts. Call it again when the caller reports something new or worse: the same case is then raised. Read say_to_caller to the caller.",
   lookup_tenant: 'Only if create_case says the caller is unknown: find the caller by name and address.',
   call_contractor: 'Only if next_step names it: phone the contractor named in the case result now. Tell the caller they get a text with the arrival time.',
 };
@@ -174,11 +174,14 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     if (live) return live;
     const idle = [...store.state.calls].reverse().find((c) => c.channel === 'mazed' && c.role === 'tenant' && c.status === 'ended' && c.idleEnded && c.from === phone && Date.now() - (c.idleEndedAt || 0) < 10 * 60000);
     if (!idle || newCaller(idle)) return null;
-    idle.status = 'live';
-    idle.endedAt = null;
-    idle.idleEnded = false;
-    store.log({ kind: 'call', title: 'Mazed call resumed', reason: 'A new session with the same caller ID', callId: idle.id, caseId: idle.caseId });
-    return idle;
+    return resume(idle, 'A new session with the same caller ID');
+  }
+
+  // A call that ended only for silence or a server restart goes on, with its case.
+  function resume(call, reason) {
+    Object.assign(call, { status: 'live', endedAt: null, idleEnded: false, lastToolAt: Date.now() });
+    store.log({ kind: 'call', title: 'Mazed call resumed', reason, callId: call.id, caseId: call.caseId });
+    return call;
   }
 
   // The tenant call behind an MCP session. A new session while another Mazed call was busy a moment ago takes that
@@ -192,12 +195,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       call = null;
     }
     // A call ended only for silence comes back when its agent speaks up again, with its case.
-    if (call?.status === 'ended' && call.idleEnded) {
-      call.status = 'live';
-      call.endedAt = null;
-      call.idleEnded = false;
-      store.log({ kind: 'call', title: 'Mazed call resumed', reason: 'The agent used a tool again', callId: call.id, caseId: call.caseId });
-    }
+    if (call?.status === 'ended' && call.idleEnded) resume(call, 'The agent used a tool again');
     if (!call || call.status === 'ended') {
       call = (entry.callId ? null : adoptableCall(phone, firstTool)) || newCall(sessionId, phone);
       entry.callId = call.id;
@@ -206,15 +204,19 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     return call;
   }
 
+  const failedLine = (company, action) => (/^Cannot come/.test(action.detail || '')
+    ? `${company} can't come tonight. The property manager has been alerted to find another firm.`
+    : `${company} did not confirm. The property manager has been alerted to find another firm.`);
+
   // What the caller hears about the contractor right now, always from the case, never from the agent's memory.
   function arrivalLine(caseRecord) {
     const company = caseRecord.contractor?.company;
     const action = caseRecord.actions.find((a) => a.kind === 'call_contractor');
     if (caseRecord.eta) return `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes.`;
-    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '')) return `${company} can't come tonight. The property manager has been alerted to find another firm.`;
-    if (action?.state === 'failed') return `${company} did not confirm. The property manager has been alerted.`;
+    if (action?.state === 'failed') return failedLine(company, action);
     if (action && ['planned', 'running'].includes(action.state)) return `I'm still waiting for ${company} to confirm. You'll get a text with the time.`;
     if (caseRecord.ticketDue) return `No one needs to come tonight. Our office takes care of it on ${caseRecord.ticketDue.en}.`;
+    if (caseRecord.actions.some((a) => a.kind === 'manager_alert' && a.state === 'done')) return 'The property manager has been alerted about your case.';
     return 'Everything for your case is under way, and the property manager has the details.';
   }
 
@@ -230,7 +232,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     };
   }
 
-  // News the caller has not heard yet: the arrival time, or that the contractor cannot come. Each is said once.
+  // News the caller has not heard yet: that the case got more serious, the arrival time, or that no contractor is on
+  // the way. Each is said once.
   // The flags are set only when the line is actually put on a result, so a failed tool does not swallow it.
   function newsFor(call) {
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
@@ -240,13 +243,15 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const action = caseRecord.actions?.find((a) => a.kind === 'call_contractor');
     const parts = [];
     if (caseRecord.eta && !told.eta) parts.push(['eta', `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes. You'll get a text with the time.`]);
-    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '') && !told.unavailable) parts.push(['unavailable', `${company} can't come tonight. The property manager has been alerted to find another firm.`]);
+    if (action?.state === 'failed' && !told.unavailable) parts.push(['unavailable', failedLine(company, action)]);
+    if (caseRecord.raisedNews) parts.unshift(['raised', orchestrator.answerFor(caseRecord).say_to_caller]);
     if (!parts.length) return null;
     return {
       text: parts.map(([, line]) => line).join(' '),
       commit() {
         const flags = (caseRecord.newsTold ||= {});
-        for (const [key] of parts) flags[key] = true;
+        for (const [key] of parts) if (key !== 'raised') flags[key] = true;
+        caseRecord.raisedNews = false;
         store.changed();
       },
     };
@@ -263,6 +268,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const caseRecord = call.caseId ? store.getCase(call.caseId) : null;
     if (caseRecord) (caseRecord.observations ||= []).push({ text, at: demoNow().toISOString() });
     store.log({ kind: 'seen', actor: `${config.tenantModel} on Mazed`, title: `Seen on camera: ${text}`, reason: `${config.tenantModel} on the video call`, callId: call.id, caseId: call.caseId });
+    if (caseRecord) orchestrator.onObservation(caseRecord, text, call);
     // What the agent sees is the cue for the plumber call, if it still waits for its delay.
     if (call.caseId) calls.dialNow(call.caseId);
     return { ok: true, logged: true };
@@ -376,7 +382,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
       // A reset can drop the case while this call still names it. That must not crash the tool.
       const record = call.caseId ? store.getCase(call.caseId) : null;
       const etaTold = Boolean(status.eta_minutes);
-      const unavailableTold = /can't come tonight/.test(status.say_to_caller || '');
+      const unavailableTold = /can't come tonight|did not confirm/.test(status.say_to_caller || '');
       if (record && (etaTold || unavailableTold)) {
         const told = (record.newsTold ||= {});
         if (etaTold) told.eta = true;
@@ -477,7 +483,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
   // The call starts when the Mazed session started, on the demo clock, so the board's live timer counts from there.
   function watchedCall(mazedSessionId, startedAtMs = Date.now()) {
     const known = store.state.calls.find((c) => c.role === role && c.mazedSessionId === mazedSessionId);
-    if (known) return known;
+    if (known) return known.idleEnded ? resume(known, 'The Mazed session is still active') : known;
     const phone = (config.mazedCallerPhone ?? config.liveTenantPhone) || null;
     const recent = liveMazedCalls().filter((c) => !c.mazedSessionId && (c.from || null) === phone && Date.now() - (c.lastToolAt || 0) < config.mcpAdoptMs).at(-1);
     const call = recent || newCall(null, phone);

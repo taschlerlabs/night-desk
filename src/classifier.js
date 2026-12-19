@@ -1,10 +1,10 @@
 // Who classifies a case: the voice agent on the call or Grok, always under the company rules.
 import { classifyCase } from './classify.js';
-import { CATEGORIES, categoryLabel, mergeClassification } from './rules.js';
+import { CATEGORIES, categoryLabel, mergeClassification, severity } from './rules.js';
 
 export function createClassifier({ config, directory }) {
-  // The agent's own classification from the call. The company rules win where they matched, every overrule goes
-  // to the manager for review.
+  // The agent's own classification from the call. It may raise the case over a company rule, never lower it. Every
+  // disagreement goes to the manager for review.
   const AGENT_FIELDS = ['category', 'emergency', 'urgency', 'safety_actions', 'contractor_trade', 'affects_other_unit'];
   function byAgent(args, rules) {
     const raw = Object.fromEntries(AGENT_FIELDS.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
@@ -12,10 +12,12 @@ export function createClassifier({ config, directory }) {
     const kept = raw.category === result.category;
     if (kept && !rules.matched) {
       result.summary_en = String(args.description || '').trim().replace(/\.$/, '') || categoryLabel(result.category);
-      result.reasoning = 'No company rule matched, so the agent judged it from the call.';
+      result.reasoning = 'No company rule covers this report, so the agent judged it from the call.';
     }
+    const raised = rules.matched && severity(result) > severity(rules);
+    if (raised) result.reasoning = 'The agent judged it more serious than the company rules.';
     const overruled = !kept || (raw.emergency !== undefined && Boolean(raw.emergency) !== result.emergency);
-    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : OVERRULED, overruled, said: verdict(raw) };
+    return { result, source: kept ? 'agent' : 'rules', ms: 0, note: kept ? null : OVERRULED, overruled, raised, said: verdict(raised ? rules : raw) };
   }
 
   const OVERRULED = "the agent's choice was overruled";
@@ -23,18 +25,21 @@ export function createClassifier({ config, directory }) {
   const verdict = ({ category, emergency }) =>
     `${CATEGORIES.includes(category) ? categoryLabel(category) : 'an unknown category'}, emergency ${emergency === undefined ? 'not given' : emergency ? 'yes' : 'no'}`;
 
-  // The same rule for the direct xAI path: where a company rule matched, its category, safety steps and trade stand.
-  // Grok adds the words, and that another unit is affected. A different category or emergency goes to the manager.
+  // The same on the direct xAI path: Grok may raise a case, and adds the words and that another unit is affected. Where
+  // it disagrees with a company rule, the rule's category, safety steps and trade stand and the manager reviews it.
   async function byGrok(input, rules) {
     const classified = await classifyCase({ config, directory, ...input });
     const { source, result } = classified;
-    if (source !== 'grok' || !rules.matched) return classified;
+    if (source !== 'grok') return classified;
     const merged = mergeClassification(result, rules);
+    const { summary_en, reasoning, estimated_cost_eur, caller_language } = result;
+    const words = { summary_en, reasoning, estimated_cost_eur, caller_language };
+    if (!rules.matched) return { ...classified, result: { ...merged, ...words } };
+    if (severity(merged) > severity(rules)) return { ...classified, result: { ...merged, ...words }, raised: true, by: 'Grok', said: verdict(rules) };
     if (result.category !== rules.category || result.emergency !== rules.emergency) {
       return { ...classified, result: merged, source: 'rules', note: GROK_OVERRULED, overruled: true, by: 'Grok', said: verdict(result) };
     }
-    const { summary_en, reasoning, estimated_cost_eur, caller_language } = result;
-    return { ...classified, result: { ...merged, summary_en, reasoning, estimated_cost_eur, caller_language } };
+    return { ...classified, result: { ...merged, ...words } };
   }
 
   // How the case was classified, for the timeline.

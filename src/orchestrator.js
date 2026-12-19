@@ -3,11 +3,11 @@ import { createAnswers } from './agent-answers.js';
 import { factsFor } from './case-facts.js';
 import { createClassifier } from './classifier.js';
 import { classifyCase } from './classify.js';
-import { categoryLabel, classifyByRules, clockTime, demoNow, euros, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, skipToMorning } from './rules.js';
+import { categoryLabel, classifyByRules, clockTime, combine, demoNow, euros, isOfficeOpen, mergeClassification, mustLeave, nextOfficeOpening, nowMs, rulesNow, severity, skipToMorning } from './rules.js';
 import * as text from './messages.js';
 import { tidyPhone } from './privacy.js';
 import { etaSystemMessage } from './prompts.js';
-import { minutesFromTranscript, recordedSafety, summaryOf } from './transcript.js';
+import { arrivalFrom, recordedSafety, summaryOf, takesBack } from './transcript.js';
 
 // What a Mazed case says when the agent gave no description at all.
 const NO_DESCRIPTION = 'Caller reported a problem on the after-hours line';
@@ -48,13 +48,37 @@ export function createOrchestrator({ config, store, directory }) {
     return action;
   }
 
-  // A case with drafts closes once the manager approved them and every other step is done, in whatever order.
+  // A case with drafts closes once the manager approved them and every other step is done, in whatever order. Every other
+  // case is closed by the manager: a ticket, an alert, or a night on which no contractor came.
   function closeIfDone(caseRecord) {
     if (!caseRecord || caseRecord.status === 'closed') return;
     if (!caseRecord.actions.some((a) => a.needsApproval)) return;
-    if (!caseRecord.actions.every((a) => ['done', 'failed'].includes(a.state))) return;
+    if (!caseRecord.actions.every((a) => a.state === 'done')) return;
     caseRecord.status = 'closed';
     log(caseRecord, { kind: 'closed', title: 'Case closed', reason: 'Every step done, the manager approved the drafts' });
+  }
+
+  // The manager closes a case by hand. Whatever is still open then is marked as skipped, so no step stays in between.
+  function close(caseId) {
+    const caseRecord = store.getCase(caseId);
+    if (!caseRecord || caseRecord.status === 'closed' || callsOpen((c) => c.caseId === caseId)) return null;
+    morningComes(caseRecord);
+    const open = caseRecord.actions.filter((a) => !['done', 'failed'].includes(a.state));
+    for (const action of open) Object.assign(action, { state: 'skipped', detail: 'Not done, the manager closed the case', updatedAt: demoNow().toISOString() });
+    Object.assign(caseRecord, { status: 'closed', closedBy: 'manager' });
+    const rest = open.length ? `, ${open.length} open step${open.length > 1 ? 's' : ''} skipped` : '';
+    log(caseRecord, { kind: 'closed', actor: directory.company.manager, title: 'Case closed', reason: `Closed by the manager${rest}` });
+    return caseRecord;
+  }
+
+  const callsOpen = (which = () => true) => store.state.calls.some((c) => !['ended', 'missed'].includes(c.status) && which(c));
+
+  // The manager acts in the morning. In the demo, the story's clock skips the rest of the night for it, once every call
+  // is over, and the log says so. With the real clock nothing skips.
+  function morningComes(caseRecord) {
+    if (caseRecord.officeOpen || caseRecord.nextMorning || callsOpen() || !skipToMorning(config)) return;
+    caseRecord.nextMorning = true;
+    log(caseRecord, { kind: 'clock', title: 'The next morning', reason: 'The demo clock skips the rest of the night' });
   }
 
   // ---- Tools for the tenant call ------------------------------------------------------------
@@ -103,30 +127,128 @@ export function createOrchestrator({ config, store, directory }) {
 
   // A case opened for an unknown caller has no building, so no valve location and no contractor. Once the agent has
   // found the caller by name and address, the case gets both, and the steps that were missing start.
-  const unplaced = new Map(); // caseId -> { c: classification, grok }
   function placeCase(caseRecord, tenant, call) {
-    const { c, grok } = unplaced.get(caseRecord.id) || {};
-    if (!c || caseRecord.category === 'fraud_attempt') return false;
-    unplaced.delete(caseRecord.id);
-    const { plan, ...place } = factsFor(directory, c, { tenant, officeOpen: caseRecord.officeOpen, grok });
+    if (caseRecord.buildingId || caseRecord.category === 'fraud_attempt') return false;
+    const { plan, ...place } = factsFor(directory, caseRecord.classification, { tenant, officeOpen: caseRecord.officeOpen, grok: caseRecord.classifiedBy.source === 'grok' });
     Object.assign(caseRecord, place);
     const safety = actionOf(caseRecord, 'safety_steps');
     if (safety) safety.detail = caseRecord.safety.join(' ');
     alertManager(caseRecord, call?.id, { title: 'Manager alerted with the address' });
-    const added = plan.filter((a) => !actionOf(caseRecord, a.kind)).map((a) => newAction(a, call));
-    const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
-    caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, ...added);
-    for (const action of added) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
+    addSteps(caseRecord, plan, call);
     store.changed();
     if (call?.channel === 'mazed') runRemaining(caseRecord, 'The caller is identified, the missing steps start', { by: 'agent', title: 'Plan started' });
     return true;
+  }
+
+  // Steps the case does not have yet join its plan, before the morning summary.
+  function addSteps(caseRecord, plan, call, { quiet = false } = {}) {
+    const added = plan.filter((a) => !actionOf(caseRecord, a.kind)).map((a) => newAction(a, call));
+    const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
+    caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, ...added);
+    if (!quiet) for (const action of added) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
+    return added;
+  }
+
+  // ---- A case is only ever raised ------------------------------------------------------------
+
+  // What the caller says later, or a second create_case, can make a case more serious or add a problem, never less.
+  // The steps that were missing start at once, and the manager hears about every danger and every added problem.
+  function raise(caseRecord, found, { words, call, by = 'the caller', tell = true }) {
+    const before = caseRecord.classification;
+    const next = combine(before, found);
+    const added = next.problems.filter((p) => !before.problems.includes(p));
+    const level = severity(next);
+    if (level === severity(before) && !added.length) return false;
+
+    const summary = summaryOf(words);
+    next.summary_en = !summary || caseRecord.summaryEn.includes(summary) ? caseRecord.summaryEn : `${asSentence(caseRecord.summaryEn)} ${summary}`.trim();
+    const { plan, ...place } = factsFor(directory, next, { tenant: directory.tenant(caseRecord.tenantId), officeOpen: caseRecord.officeOpen, grok: true });
+    // A contractor who was already called stays with the case. Nobody is sent to a place everybody has to leave.
+    if (mustLeave(next.problems)) caseRecord.actions = caseRecord.actions.filter((a) => a.kind !== 'call_contractor' || a.state !== 'planned');
+    if (actionOf(caseRecord, 'call_contractor')) for (const key of ['contractorId', 'contractor', 'estimate']) delete place[key];
+    Object.assign(caseRecord, place, {
+      status: 'open',
+      category: next.category,
+      categoryLabel: categoryLabel(next.category),
+      problems: next.problems,
+      emergency: next.emergency,
+      needsPerson: next.needs_person,
+      urgency: next.urgency,
+      summaryEn: next.summary_en,
+      reasoning: next.reasoning,
+      safetyCodes: next.safety_actions,
+      tenantPays: next.tenant_pays,
+      ticketDue: null,
+      raisedNews: true,
+      sourceText: `${caseRecord.sourceText} ${words}`.replace(/\s+/g, ' ').trim().slice(0, 1000),
+    });
+    const title = level > severity(before) ? `Case raised: ${caseRecord.categoryLabel}${next.emergency ? ', emergency' : ''}` : `Added to the case: ${added.map(categoryLabel).join(', ')}`;
+    log(caseRecord, { kind: 'warn', title, detail: words, reason: `Reported later by ${by}. ${next.reasoning}`, callId: call?.id });
+
+    // The ticket and its text are overtaken. The text with the arrival time is a new step.
+    const ticket = actionOf(caseRecord, 'ticket');
+    const texted = actionOf(caseRecord, 'notify_tenant');
+    if (ticket) {
+      caseRecord.actions = caseRecord.actions.filter((a) => a !== ticket && a !== texted);
+      log(caseRecord, { kind: 'plan', title: 'Ticket withdrawn', reason: 'The case is more serious than first reported' });
+    }
+    if (level === severity(before)) plan.push({ kind: 'manager_alert', label: 'Alert the manager now', reason: 'The case got more serious during the call' });
+    addSteps(caseRecord, plan.filter((a, i) => plan.findIndex((b) => b.kind === a.kind) === i), call);
+    if (next.category === 'fraud_attempt') caseRecord.flags.push('fraud');
+    runImmediate(caseRecord, { callId: call?.id });
+    if (caseRecord.tenant && (next.emergency || texted)) {
+      const body = text.tenantRaisedText({ company: directory.company, caseRecord, replaces: Boolean(ticket && texted) });
+      const action = actionOf(caseRecord, 'raised_text') || addSteps(caseRecord, [{ kind: 'raised_text', label: `Text ${caseRecord.tenant.name} that the case changed`, reason: 'The tenant has to know what counts now' }], call, { quiet: true })[0];
+      setAction(caseRecord, action, 'done', { message: { to: caseRecord.tenant.phone, body }, detail: `Text to ${caseRecord.tenant.name}`, by: 'system' });
+      log(caseRecord, { kind: 'text', title: `Text to ${caseRecord.tenant.name}: the case changed`, detail: body, reason: action.reason });
+    }
+    runRemaining(caseRecord, 'The case got more serious, the missing steps start', { by: 'system', title: 'Plan started' });
+    refreshDrafts(caseRecord);
+    updateSummary(caseRecord);
+    // An agent on our own line hears it now. A Mazed agent gets it with its next tool result.
+    const live = tell && calls.activeTenantCall(caseRecord.id);
+    if (live && calls.injectSystem(live.id, `Update from the system: the case is now "${caseRecord.categoryLabel}". Tell the caller now: ${agentView(caseRecord).say_to_caller}`)) caseRecord.raisedNews = false;
+    store.changed();
+    return true;
+  }
+
+  // Every new line of the caller, alone and together with everything before it. Only a company rule raises the case here:
+  // "thank you" matches none, and is no reason to wake the manager.
+  function hearCaller(caseRecord, call) {
+    const lines = call.transcript.filter((l) => l.role === 'caller').map((l) => l.text);
+    const fresh = lines.slice(call.heard || 0);
+    call.heard = lines.length;
+    for (const [i, words] of fresh.entries()) {
+      const all = lines.slice(0, lines.length - fresh.length + i + 1).join(' ');
+      for (const found of [classifyByRules(words), classifyByRules(all)]) {
+        if (found.matched) raise(caseRecord, found, { words, call });
+      }
+    }
+  }
+
+  // What the agent sees on camera counts like the caller's words.
+  function onObservation(caseRecord, words, call) {
+    const found = classifyByRules(words);
+    if (found.matched) raise(caseRecord, found, { words, call, by: 'the agent, from the picture' });
+  }
+
+  // A second create_case: the agent has heard something new. Here a report that no rule covers counts as well.
+  function reviewAgain(caseRecord, args, call) {
+    const words = String(args.description ?? '').trim();
+    if (words) {
+      const rules = classifyByRules(words);
+      const byAgent = typeof args.category === 'string' && args.category !== '';
+      raise(caseRecord, byAgent ? classifier.byAgent(args, rules).result : rules, { words, call, by: 'the agent', tell: false });
+    }
+    caseRecord.raisedNews = false;
+    return agentView(caseRecord);
   }
 
   async function openCase(args, ctx) {
     const { description, caller_language: language } = args;
     const call = store.getCall(ctx.callId);
     const existing = caseOf(ctx);
-    if (existing) return agentView(existing);
+    if (existing) return reviewAgain(existing, args, call);
     // A Mazed call always gets its case: without a description the caller-ID tenant and the rules decide.
     const described = String(description ?? '').trim() || (call?.channel === 'mazed' && call.role === 'tenant' ? NO_DESCRIPTION : '');
     if (!described) return { status: 'need_description', message: 'Say in one sentence what the caller reported, then call create_case again.' };
@@ -137,7 +259,8 @@ export function createOrchestrator({ config, store, directory }) {
     const building = tenant ? directory.building(tenant.building) : null;
     const now = rulesNow(config);
     const officeOpen = isOfficeOpen(now);
-    const fullText = [described, ...(call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text)].join(' ');
+    const heard = (call?.transcript || []).filter((l) => l.role === 'caller').map((l) => l.text);
+    const fullText = [described, ...heard].join(' ');
     const background = config.classifyMode === 'background' && !config.mock && Boolean(config.apiKey);
     const byAgent = typeof args.category === 'string' && args.category !== '';
     const rules = classifyByRules(fullText, { language: tenant?.language });
@@ -146,7 +269,7 @@ export function createOrchestrator({ config, store, directory }) {
       : background
         ? { result: rules, source: 'rules', ms: 0, note: 'Rules first, Grok reviews in the background' }
         : await classifier.byGrok({ description: fullText, tenant, building, officeOpen }, rules);
-    const c = classified.result;
+    const c = { ...classified.result };
     if (language === 'de' || language === 'en') c.caller_language = language;
     // The card shows what this caller reported, not the generic rules sentence. Grok's own summary stays.
     const said = summaryOf(described);
@@ -163,7 +286,9 @@ export function createOrchestrator({ config, store, directory }) {
       ...place,
       category: c.category,
       categoryLabel: categoryLabel(c.category),
+      problems: c.problems,
       emergency: c.emergency,
+      needsPerson: c.needs_person,
       urgency: c.urgency,
       language: c.caller_language,
       summaryEn: c.summary_en,
@@ -181,15 +306,14 @@ export function createOrchestrator({ config, store, directory }) {
       officeOpen,
       safetyCodes: c.safety_actions,
       tenantPays: c.tenant_pays,
-      ticketDue: c.emergency ? null : nextOfficeOpening(now),
+      ticketDue: c.emergency || c.needs_person ? null : nextOfficeOpening(now),
       eta: null,
       flags: c.category === 'fraud_attempt' ? ['fraud'] : [],
       callIds: call ? [call.id] : [],
       actions: plan.map((a) => newAction(a, call)),
     };
     store.state.cases.push(caseRecord);
-    if (!tenant) unplaced.set(caseRecord.id, { c, grok: classified.source === 'grok' });
-    if (call) call.caseId = caseRecord.id;
+    if (call) Object.assign(call, { caseId: caseRecord.id, heard: heard.length });
     recordSafety(caseRecord);
     store.changed();
 
@@ -200,12 +324,18 @@ export function createOrchestrator({ config, store, directory }) {
       caseRecord.flags.push('review');
       log(caseRecord, { kind: 'warn', title: `Rules overruled ${classified.by || 'the agent'}: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `${classified.by || 'The agent'} said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
     }
+    if (classified.raised) {
+      caseRecord.flags.push('review');
+      log(caseRecord, { kind: 'warn', title: `${classified.by || 'The agent'} raised the case: ${caseRecord.categoryLabel}, emergency ${c.emergency ? 'yes' : 'no'}`, reason: `The company rules said ${classified.said}. The manager should review the plan`, callId: ctx.callId });
+    }
     for (const action of caseRecord.actions) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
 
     runImmediate(caseRecord, ctx);
     // Every tool step costs a Mazed agent about 20 s on the call, our server answers in under a second. So for a Mazed
     // call the whole plan runs now: plumber call, neighbor warning, cost warning or ticket text, and the drafts.
     if (call?.channel === 'mazed') runRemaining(caseRecord, 'Mazed call: the plan runs at once, the agent stays with the caller', { by: 'agent', title: 'Plan started' });
+    // What the caller said while Grok was still classifying.
+    if (call) hearCaller(caseRecord, call);
     if (background) reviewInBackground(caseRecord, { description: fullText, tenant, building, officeOpen });
     if (config.autopilotMs > 0 && caseRecord.actions.some((a) => a.state === 'planned')) {
       autopilotTimers.set(caseRecord.id, setTimeout(() => runRemaining(caseRecord, 'Autopilot: the agent had not done it yet'), config.autopilotMs));
@@ -222,7 +352,10 @@ export function createOrchestrator({ config, store, directory }) {
         caseRecord.classifiedBy = { source: 'grok', ms, model: config.textModel, note: 'Reviewed after the rules plan' };
         caseRecord.summaryEn = result.summary_en;
         caseRecord.reasoning = result.reasoning;
-        if (result.category !== caseRecord.category || result.emergency !== caseRecord.emergency) {
+        if (severity(result) > severity(caseRecord.classification)) {
+          caseRecord.flags.push('review');
+          raise(caseRecord, mergeClassification(result, caseRecord.classification), { words: result.summary_en, by: 'Grok after its review' });
+        } else if (result.category !== caseRecord.category || result.emergency !== caseRecord.emergency) {
           caseRecord.flags.push('review');
           log(caseRecord, { kind: 'warn', title: `Grok disagrees: ${categoryLabel(result.category)}, emergency ${result.emergency ? 'yes' : 'no'}`, reason: `${result.reasoning}. The manager should review the plan` });
         } else {
@@ -244,7 +377,7 @@ export function createOrchestrator({ config, store, directory }) {
       log(caseRecord, { kind: 'action', title: `Ticket for ${caseRecord.ticketDue.en}`, reason: ticket.reason, callId: ctx.callId });
     }
     const fraud = actionOf(caseRecord, 'fraud_flag');
-    if (fraud) {
+    if (fraud?.state === 'planned') {
       const callText = store.getCall(ctx.callId)?.transcript.map((l) => l.text).join(' ') || '';
       const known = directory.contractorMentionedIn(`${callText} ${caseRecord.summaryEn}`);
       setAction(caseRecord, fraud, 'done', { detail: 'Bank details unchanged. Agent refused on the call.', by: 'system' });
@@ -257,12 +390,14 @@ export function createOrchestrator({ config, store, directory }) {
     alertManager(caseRecord, ctx.callId);
   }
 
-  // Gas, fire, a person stuck in the elevator, a break-in: the manager hears now, not in the morning.
+  // Danger to people, an unclear report or nobody to call: the manager hears now, not in the morning.
   function alertManager(caseRecord, callId, { title = 'Manager alerted' } = {}) {
     const alert = actionOf(caseRecord, 'manager_alert');
     if (!alert) return;
     const where = caseRecord.building ? `${caseRecord.building.address}${caseRecord.tenant ? `, ${caseRecord.tenant.unit}` : ''}` : 'address not known yet';
-    const detail = `${caseRecord.categoryLabel} at ${where}. ${caseRecord.summaryEn}.`.replace(/\.\.$/, '.');
+    const called = mustLeave(caseRecord.problems) && ['running', 'done'].includes(actionOf(caseRecord, 'call_contractor')?.state);
+    const warn = called ? ` ${caseRecord.contractor.company} has already been called, please warn them.` : '';
+    const detail = `${caseRecord.categoryLabel} at ${where}. ${asSentence(caseRecord.summaryEn)}${warn}`;
     setAction(caseRecord, alert, 'done', { detail, by: 'system' });
     log(caseRecord, { kind: 'action', title, detail, reason: alert.reason, callId });
   }
@@ -365,7 +500,9 @@ export function createOrchestrator({ config, store, directory }) {
   }
   function onTenantLines(call) {
     const caseRecord = call.role === 'tenant' && call.caseId ? store.getCase(call.caseId) : null;
-    if (caseRecord) recordSafety(caseRecord);
+    if (!caseRecord) return;
+    hearCaller(caseRecord, call);
+    recordSafety(caseRecord);
   }
 
   // Waiting drafts follow the case: the arrival time, Grok's summary and the call go into them before anyone approves.
@@ -397,6 +534,11 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
     if (!caseRecord) return { recorded: false };
+    // Two different times in one answer, or the time until the plumber leaves: the agent asks once more.
+    if (source === 'confirmed' && !call.askedAgain && arrivalFrom(call.transcript)?.unclear) {
+      call.askedAgain = true;
+      return { recorded: false, say_to_plumber: 'Just to be sure: in how many minutes from now will you be at the door?', next_step: 'Ask this, then call confirm_arrival again with that one number.' };
+    }
     const eta = Math.max(1, Math.round(Number(minutes) || 0));
     // A confirmed arrival stays, and a repeat on the same call changes nothing. One that was only read from the
     // transcript gives way to another time: the case, the tenant's text and the waiting drafts follow.
@@ -412,7 +554,13 @@ export function createOrchestrator({ config, store, directory }) {
     log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} ${before ? 'corrected' : 'confirmed'}: ${arrival} (${eta} minutes)`, reason, callId: call.id });
 
     if (before && caseRecord.newsTold) delete caseRecord.newsTold.eta;
-    notifyTenant({ kind: 'eta', again: Boolean(before) }, { caseId: caseRecord.id }, 'system');
+    // The manager was told that nobody comes, so the manager hears this too.
+    const alert = actionOf(caseRecord, 'contractor_alert');
+    if (alert) {
+      setAction(caseRecord, alert, 'done', { detail: `${caseRecord.contractor.company} is coming after all, at about ${arrival}.` });
+      log(caseRecord, { kind: 'action', title: 'Manager told that help is coming', detail: alert.detail, reason: 'An earlier alert said that nobody was on the way' });
+    }
+    notifyTenant({ kind: 'eta', again: actionOf(caseRecord, 'notify_tenant')?.state === 'done' }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
     updateSummary(caseRecord);
     scheduleEtaAnnouncement(caseRecord, { eta, arrival });
@@ -440,14 +588,33 @@ export function createOrchestrator({ config, store, directory }) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
     if (!caseRecord) return { recorded: false };
-    contractorFailed(caseRecord, { detail: `Cannot come: ${reason}`, title: `${caseRecord.contractor.company} cannot come`, problem: `cannot come${reason ? ` (${String(reason).trim().replace(/\.$/, '')})` : ''}`, callId: call.id });
-    const tenantCall = calls.activeTenantCall(caseRecord.id);
-    if (tenantCall) calls.injectSystem(tenantCall.id, `Update from the system: ${caseRecord.contractor.company} cannot come. The manager has been alerted to find another firm. Tell the caller honestly and repeat the safety steps.`);
+    // The words behind it may reach our copy of the call later, so an older time in it no longer counts.
+    call.refused = true;
+    contractorFailed(caseRecord, { ...CANNOT_COME(caseRecord, reason), callId: call.id });
     return { recorded: true };
   }
+  const CANNOT_COME = (caseRecord, reason) => ({
+    detail: `Cannot come${reason ? `: ${reason}` : ''}`,
+    title: `${caseRecord.contractor.company} cannot come`,
+    problem: `cannot come${reason ? ` (${String(reason).trim().replace(/\.$/, '')})` : ''}`,
+  });
 
-  // Nobody is coming yet: the manager hears it now, as a step of its own with its time and reason.
+  // "No, sorry, I can't come after all" on the call takes back an arrival time, whoever wrote it down.
+  function onContractorLines(call) {
+    const caseRecord = store.getCase(call?.caseId);
+    if (caseRecord?.eta?.callId !== call.id || !takesBack(call.transcript, caseRecord.eta.minutes)) return false;
+    contractorFailed(caseRecord, { ...CANNOT_COME(caseRecord, 'said so later on the call'), callId: call.id });
+    return true;
+  }
+
+  // Nobody is coming yet. An arrival time that was already given is gone everywhere, the tenant hears it, and the manager
+  // hears it now, as a step of its own with its time and reason.
   function contractorFailed(caseRecord, { detail, title, problem, callId }) {
+    const hadTime = Boolean(caseRecord.eta);
+    Object.assign(caseRecord, { eta: null, status: 'open' });
+    clearTimeout(etaAnnouncements.get(caseRecord.id)?.timer);
+    etaAnnouncements.delete(caseRecord.id);
+    if (caseRecord.newsTold) Object.assign(caseRecord.newsTold, { eta: false, unavailable: false });
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'failed', { detail });
     log(caseRecord, { kind: 'warn', title, reason: 'Nobody is on the way yet', callId });
@@ -457,10 +624,20 @@ export function createOrchestrator({ config, store, directory }) {
       const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
       caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, alert);
     }
-    const body = text.contractorAlert({ caseRecord, problem });
+    const approved = caseRecord.actions.filter((a) => a.approvedAt).length > 0;
+    const body = text.contractorAlert({ caseRecord, problem, approved });
     setAction(caseRecord, alert, 'done', { detail: body, by: 'system' });
     log(caseRecord, { kind: 'action', title: 'Manager alerted', detail: body, reason: alert.reason, callId });
+    const tenantText = actionOf(caseRecord, 'notify_tenant');
+    if (tenantText && caseRecord.tenant) {
+      const message = { to: caseRecord.tenant.phone, body: text.tenantNoContractorText({ company: directory.company, contractor: directory.contractor(caseRecord.contractorId), hadTime }) };
+      setAction(caseRecord, tenantText, 'done', { message, detail: `Text to ${caseRecord.tenant.name}`, by: 'system' });
+      log(caseRecord, { kind: 'text', title: `Text to ${caseRecord.tenant.name}: nobody is on the way yet`, detail: message.body, reason: title });
+    }
+    refreshDrafts(caseRecord);
     updateSummary(caseRecord);
+    const tenantCall = calls.activeTenantCall(caseRecord.id);
+    if (tenantCall) calls.injectSystem(tenantCall.id, `Update from the system: ${caseRecord.contractor.company} ${problem}. The manager has been alerted to find another firm. Tell the caller honestly and repeat the safety steps.`);
   }
 
   // ---- Lifecycle ----------------------------------------------------------------------------
@@ -507,6 +684,7 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = store.getCase(call.caseId);
     if (!caseRecord) return;
     if (call.role === 'tenant') {
+      hearCaller(caseRecord, call);
       runRemaining(caseRecord, caseRecord.tenantId ? 'Tenant call ended' : 'Call ended');
       managerSummary(caseRecord);
       recordSafety(caseRecord);
@@ -514,12 +692,13 @@ export function createOrchestrator({ config, store, directory }) {
     }
     const action = actionOf(caseRecord, 'call_contractor');
     // The plumber agent may hang up without confirm_arrival: the minutes the plumber said in the call still count.
-    if (!caseRecord.eta && action?.state === 'running') {
-      const minutes = minutesFromTranscript(call.transcript);
-      if (minutes) confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { source: 'read', reason: 'Read from the plumber call transcript' });
+    const heard = arrivalFrom(call.transcript);
+    if (!onContractorLines(call) && !caseRecord.eta && action?.state === 'running' && heard?.minutes) {
+      confirmArrival({ eta_minutes: heard.minutes }, { callId: call.id }, { source: 'read', reason: 'Read from the plumber call transcript' });
     }
     etaAnnouncements.get(caseRecord.id)?.run();
-    if (action?.state === 'running') {
+    if (action?.state === 'running' && heard?.refused) contractorFailed(caseRecord, { ...CANNOT_COME(caseRecord), callId: call.id });
+    else if (action?.state === 'running') {
       contractorFailed(caseRecord, { detail: 'Call ended without an arrival time', title: `No arrival time from ${caseRecord.contractor.company}`, problem: 'gave no arrival time', callId: call.id });
     }
   }
@@ -527,8 +706,8 @@ export function createOrchestrator({ config, store, directory }) {
   // Mazed's transcript can arrive after our side already ended the plumber call: its minutes still count.
   function arrivalFromTranscript(call) {
     const caseRecord = store.getCase(call?.caseId);
-    if (!caseRecord || caseRecord.eta?.source === 'confirmed') return null;
-    const minutes = minutesFromTranscript(call.transcript);
+    if (!caseRecord || call.refused || onContractorLines(call) || caseRecord.eta?.source === 'confirmed') return null;
+    const minutes = arrivalFrom(call.transcript)?.minutes;
     return minutes ? confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { source: 'read', reason: 'Read from the plumber call transcript' }) : null;
   }
 
@@ -554,19 +733,28 @@ export function createOrchestrator({ config, store, directory }) {
     const caseRecord = store.getCase(caseId);
     const action = caseRecord?.actions.find((a) => a.id === actionId);
     if (!action || action.state !== 'waiting_approval') return null;
-    // The manager approves in the morning. In the demo, the story's clock skips the rest of the night for it, once every
-    // call is over, and the log says so. With the real clock nothing skips.
-    const callsOpen = store.state.calls.some((c) => !['ended', 'missed'].includes(c.status));
-    if (!caseRecord.officeOpen && !callsOpen && !caseRecord.actions.some((a) => a.approvedAt) && skipToMorning(config)) {
-      caseRecord.nextMorning = true;
-      log(caseRecord, { kind: 'clock', title: 'The next morning', reason: 'The demo clock skips the rest of the night' });
-    }
+    morningComes(caseRecord);
     // Logged before the check, so "Approved" comes before "Case closed" on the timeline.
     Object.assign(action, { state: 'done', actor: directory.company.manager, approvedAt: demoNow().toISOString(), detail: `Approved for ${action.message.to}. Simulated, nothing was sent`, updatedAt: demoNow().toISOString() });
     log(caseRecord, { kind: 'approval', actor: directory.company.manager, title: `Approved: ${action.label}`, reason: 'One click by the manager' });
     closeIfDone(caseRecord);
     store.changed();
     return action;
+  }
+
+  // After a restart nobody follows the calls of the old process any more. Every open case gets its exit: the manager
+  // hears about a contractor call that was cut off, and the steps that need no call run now. No phone is dialed for it.
+  function recover() {
+    for (const caseRecord of store.state.cases.filter((c) => c.status === 'open')) {
+      // A snapshot of an older version has no classification to raise from.
+      caseRecord.classification ||= classifyByRules(caseRecord.sourceText || caseRecord.summaryEn);
+      const call = actionOf(caseRecord, 'call_contractor');
+      if (['planned', 'running'].includes(call?.state)) {
+        contractorFailed(caseRecord, { detail: 'Cut off by a server restart', title: `The call to ${caseRecord.contractor.company} was cut off`, problem: 'could not be followed after a server restart, so please call them', callId: call.callId });
+      }
+      runRemaining(caseRecord, 'The server restarted during the call');
+      if (actionOf(caseRecord, 'manager_summary')?.state === 'planned') managerSummary(caseRecord);
+    }
   }
 
   // Entry point for any voice platform's webhook or API call action: phone number plus what was said.
@@ -590,10 +778,15 @@ export function createOrchestrator({ config, store, directory }) {
     },
     runTool,
     approve,
+    close,
+    answerFor: agentView,
     intake,
+    recover,
     onCallEnded,
     arrivalFromTranscript,
     onTenantLines,
+    onObservation,
+    onContractorLines,
     onContractorAnswered,
     onContractorMissed,
     clearTimers() {
@@ -601,7 +794,6 @@ export function createOrchestrator({ config, store, directory }) {
       autopilotTimers.clear();
       for (const { timer } of etaAnnouncements.values()) clearTimeout(timer);
       etaAnnouncements.clear();
-      unplaced.clear();
     },
   };
 }

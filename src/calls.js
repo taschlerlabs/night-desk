@@ -36,6 +36,7 @@ export function createCallManager({ config, store, directory, orchestrator, dial
   function addLine(call, role, text) {
     call.transcript.push({ role, text, at: demoNow().toISOString() });
     orchestrator.onTenantLines(call);
+    if (call.role === 'contractor') orchestrator.onContractorLines(call);
     store.changed();
     sendToPhone(call.id, { type: 'transcript', role, text });
   }

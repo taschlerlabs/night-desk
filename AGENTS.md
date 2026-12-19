@@ -16,7 +16,9 @@ Night Desk is an after-hours emergency agent for property managers. It was prese
 
 ## Rules the code has to keep
 
-- The company rules win over any model. A model only chooses from the fixed lists in `src/rules.js`.
+- A case is only ever raised. A model, a later sentence or the camera can make it more serious than the company rules say, never less, and a model only chooses from the fixed lists in `src/rules.js`.
+- Danger to people is checked before anything else, and a report that no rule covers goes to the manager.
+- A refusal takes back an arrival time everywhere, and every case can be closed.
 - Safety steps, locations, prices and arrival times come from the building file, a tool result or the call itself, never from a model's imagination.
 - Nothing reaches the owner or the insurer without the manager's click, and texts and emails stay simulated.
 - A real phone call goes only to `LIVE_PLUMBER_PHONE`, within the dial limits. Never loosen this in passing.
