@@ -5,7 +5,7 @@ import { ROOT } from './config.js';
 import { loadDemoData } from './data.js';
 import { WebSocketServer } from 'ws';
 import { createStore, createEventStream } from './store.js';
-import { maskPhones } from './privacy.js';
+import { maskPhones, tidyPhone } from './privacy.js';
 import { createOrchestrator } from './orchestrator.js';
 import { createCallManager } from './calls.js';
 import { createMcpServer } from './mcp.js';
@@ -87,7 +87,7 @@ export function createApp(config) {
     ['GET', /^\/api\/state$/, () => store.state],
     ['GET', /^\/api\/clock$/, () => ({ now: nowMs(), officeOpen: isOfficeOpen(demoNow()) })],
     ['GET', /^\/api\/scenarios$/, () => scenarioNames().map((id) => ({ id, title: SCRIPTS[id].title, language: SCRIPTS[id].language }))],
-    ['POST', /^\/api\/calls$/, (body) => ({ call: calls.startTenantCall({ from: body.from, mode: body.mode === 'text' ? 'text' : 'audio', language: 'en' }) })],
+    ['POST', /^\/api\/calls$/, (body) => ({ call: calls.startTenantCall({ from: tidyPhone(body.from), mode: body.mode === 'text' ? 'text' : 'audio', language: 'en' }) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/say$/, (body, [id]) => ({ ok: calls.say(id, String(body.text || '')) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/answer$/, (body, [id]) => ({ call: calls.answer(id) })],
     ['POST', /^\/api\/calls\/([\w-]+)\/hangup$/, (body, [id]) => (calls.endCall(id, 'Hung up'), { ok: true })],
@@ -99,12 +99,12 @@ export function createApp(config) {
       const action = orchestrator.approve(caseId, actionId);
       return action ? { action } : { status: 409, error: 'Nothing to approve' };
     }],
-    ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake(body) : { status: 400, error: 'phone is required' })],
+    ['POST', /^\/api\/intake$/, async (body) => (body.phone ? orchestrator.intake({ ...body, phone: tidyPhone(body.phone) }) : { status: 400, error: 'phone is required' })],
     // One tool for any voice platform's API call action. Context: call_id, or case_id, or phone.
     ['POST', /^\/api\/tools\/(\w+)$/, async (body, [name]) => {
       let callId = body.call_id;
       if (!callId) {
-        const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', from: body.phone || null, startedAt: demoNow().toISOString(), transcript: [], tools: [] };
+        const call = { id: store.nextId('C'), role: 'tenant', status: 'ended', channel: 'webhook', from: tidyPhone(body.phone) || null, startedAt: demoNow().toISOString(), transcript: [], tools: [] };
         store.state.calls.push(call);
         callId = call.id;
       }
@@ -139,7 +139,8 @@ export function createApp(config) {
       return false;
     }
   };
-  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && !req.headers['cf-ray'] && localOrigin(req.headers.origin);
+  const PROXY_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'via', 'cf-connecting-ip', 'cf-ray'];
+  const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !PROXY_HEADERS.some((h) => req.headers[h]) && localOrigin(req.headers.origin);
   const mayChange = (url, req) => authorized(url, req) || (local(req) && !url.pathname.startsWith('/mcp'));
   // Phone numbers in full only for this machine and readers with the key. Without a key set, the public gets the masked copy.
   const fullReader = (url, req) => local(req) || (Boolean(config.accessKey) && authorized(url, req));
@@ -152,7 +153,7 @@ export function createApp(config) {
       if (url.pathname === '/mcp' || url.pathname === '/mcp/plumber') {
         if (config.mcpLog) logMcpTiming(req, res, url.pathname);
         if (!authorized(url, req)) return send(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Missing or wrong key' } });
-        return (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
+        return await (url.pathname === '/mcp' ? mcp : plumberMcp).handle(req, res, url, readBody);
       }
       // Mazed drops query strings from webhook URLs, so the key may also be the last path segment:
       // POST /api/mazed/webhook/<NIGHTDESK_KEY>. A wrong segment gets 401. The URL is never logged.
@@ -183,7 +184,9 @@ export function createApp(config) {
         if (!route) return send(res, 404, { error: 'Not found' });
         const body = (req.method === 'POST' && (await readBody(req))) || {};
         const result = await route[2](body, route[1].exec(url.pathname).slice(1));
-        return send(res, result?.status || 200, result);
+        const status = Number.isInteger(result?.status) ? result.status : 200;
+        const json = JSON.stringify(result ?? {});
+        return sendJson(res, status, fullReader(url, req) ? json : maskPhones(json));
       }
       return serveStatic(url.pathname, res);
     } catch (error) {
@@ -200,7 +203,7 @@ export function createApp(config) {
     if (url.pathname === '/mock-realtime' && fake && mayChange(url, req)) return fake.handleUpgrade(req, socket, head);
     const match = /^\/ws\/call\/([\w-]+)$/.exec(url.pathname);
     if (match && mayChange(url, req)) {
-      return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0 }));
+      return phoneWss.handleUpgrade(req, socket, head, (ws) => calls.attachPhone(match[1], ws, { rate: Number(url.searchParams.get('rate')) || 0, masked: !fullReader(url, req) }));
     }
     socket.destroy();
   });

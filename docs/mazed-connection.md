@@ -4,7 +4,7 @@ How to put real voice agents in front of Night Desk. You need a Mazed account wi
 
 Mazed carries the tenant's call (Percept 1, which sees the caller's camera and speaks, in the Mazed Video room `night-desk`) and the plumber's call (Grok Voice 3.0). Grok 4.5 is the reasoning model on Mazed: it picks the tools and fills their arguments. Our backend gives the Mazed agent its tools over MCP and hears from Mazed by webhook when the call is over. Everything the agent does appears live on the dashboard.
 
-`<PUBLIC_URL>` is the server's public HTTPS address, for example through a tunnel to port 3000. `<KEY>` is the value of `NIGHTDESK_KEY` in `.env`. Set the key before the server is public, and update the URLs in Mazed whenever the address changes.
+`<PUBLIC_URL>` is the server's public HTTPS address, for example through a tunnel to port 3000. `<KEY>` is the value of `NIGHTDESK_KEY` in `.env`. Set the key before the server is public. A proxy of your own has to add `X-Forwarded-For`, or its visitors count as the machine itself. Update the URLs in Mazed whenever the address changes.
 
 ## 1. MCP server (the agent's tools)
 
@@ -45,7 +45,7 @@ Caller ID: `?phone=+43...` in the MCP URL sets one, an empty `?phone=` means non
 
 Mazed › Developers › Webhooks › Add endpoint: `<PUBLIC_URL>/api/mazed/webhook/<KEY>`, events `session.completed` and `transfer.requested`. Mazed drops query strings, so the key goes in the path. `?key=` and the `x-nightdesk-key` header still work. A wrong key gets 401.
 
-Every body is appended unchanged to `data/mazed-webhooks.jsonl`. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events only show in the server console. It always answers 200.
+Every delivery is kept in `data/mazed-webhooks.jsonl`, one without the key cut to 2 KB and at most 30 a minute. A completed event ends the live Mazed call like a hang-up: the steps the agent skipped run now, and the manager's morning summary is written. Other events only show in the server console. It always answers 200.
 
 ## 3. Agent
 

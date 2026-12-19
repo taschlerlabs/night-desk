@@ -27,6 +27,7 @@ const grokAnswer = {
 let fakeHttp;
 let httpRequests = [];
 let delayMs = 0;
+let grokSays = {}; // what a test changes in Grok's answer
 
 before(async () => {
   fakeHttp = http.createServer(async (req, res) => {
@@ -35,8 +36,8 @@ before(async () => {
     httpRequests.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
     await new Promise((r) => setTimeout(r, delayMs));
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    if (req.url === '/v1/chat/completions') res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(grokAnswer) } }] }));
-    else res.end(JSON.stringify({ output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(grokAnswer) }] }] }));
+    if (req.url === '/v1/chat/completions') res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ ...grokAnswer, ...grokSays }) } }] }));
+    else res.end(JSON.stringify({ output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ ...grokAnswer, ...grokSays }) }] }] }));
   });
   await new Promise((r) => fakeHttp.listen(0, '127.0.0.1', r));
 });
@@ -224,6 +225,24 @@ test('a company rule overrules Grok too: a smell of gas stays an emergency, and 
     assert.deepEqual(c.flags, ['review']);
     assert.ok(state.timeline.some((e) => e.reason === 'The agent said Water damage, emergency yes. The manager should review the plan'));
   } finally {
+    await ctx.app.close();
+  }
+});
+
+test('Grok cannot drop the safety steps, the contractor or the owner email of a company rule', async () => {
+  grokSays = { safety_actions: [], contractor_trade: 'none', urgency: 'next_working_day', notify: [], tenant_pays: true, estimated_cost_eur: 50 };
+  const ctx = await liveApp();
+  try {
+    await post(ctx.base, '/api/intake', { phone: '+43 660 0000007', transcript: 'A pipe burst and water is all over the floor.' });
+    const c = (await get(ctx.base, '/api/state')).body.cases[0];
+    assert.equal(c.classifiedBy.source, 'grok');
+    assert.deepEqual(c.safetyCodes, ['close_local_valve', 'close_main_valve', 'avoid_electrics', 'take_photos']);
+    assert.equal(c.contractor.company, 'Wagner Plumbing');
+    assert.equal(c.tenantPays, false);
+    assert.ok(c.estimate > c.ownerLimit, 'an estimate below the rates does not hide the cost from the owner');
+    assert.ok(byKind(c, 'owner_email'));
+  } finally {
+    grokSays = {};
     await ctx.app.close();
   }
 });

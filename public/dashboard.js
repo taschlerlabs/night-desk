@@ -583,7 +583,7 @@ async function init() {
     health.runMode === 'scripted'
       ? 'Local demo'
       : health.models?.reasoning
-        ? `${models.reasoning} + ${models.tenant.replace(/ on Mazed$/, '')} on Mazed`
+        ? `${models.reasoning} + ${models.tenant}`
         : models.tenant;
   $('company').textContent = health.company;
   if (health.manager) manager = health.manager;

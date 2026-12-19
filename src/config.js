@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tidyPhone } from './privacy.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -49,7 +50,8 @@ export function loadConfig(overrides = {}, env = process.env) {
     autoAnswerMs: num(env.NIGHTDESK_AUTO_ANSWER_MS, mock ? 4000 : 0),
     ringTimeoutMs: num(env.NIGHTDESK_RING_TIMEOUT_MS, 60000),
     // script: our page and the scripted plumber. mazed: a Mazed agent phones the plumber and reports over /mcp/plumber.
-    plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' ? 'mazed' : 'script',
+    // NIGHTDESK_MOCK=1 always means script: a scripted server never places a real call.
+    plumberLeg: env.NIGHTDESK_PLUMBER === 'mazed' && mockFlag !== '1' ? 'mazed' : 'script',
     // The live model that takes the tenant's video call in Mazed, as the board names it.
     tenantModel: env.NIGHTDESK_TENANT_MODEL || 'Percept 1',
     // The voice model of the Mazed agent that phones the plumber, as the board names it.
@@ -72,7 +74,7 @@ export function loadConfig(overrides = {}, env = process.env) {
     mazedNewCallerAfterMs: num(env.NIGHTDESK_MAZED_NEW_CALLER_AFTER_MS, 60000),
     // Mazed's REST API, used to place the plumber call when plumberLeg is mazed and a key is set.
     mazedApiUrl: (env.MAZED_API_URL || 'https://api.mazed.ai/v1').replace(/\/$/, ''),
-    mazedAuthKey: env.MAZED_AUTH_KEY || '',
+    mazedAuthKey: mockFlag === '1' ? '' : env.MAZED_AUTH_KEY || '',
     mazedPlumberProject: env.MAZED_PLUMBER_PROJECT || '',
     mazedPlumberAgent: env.MAZED_PLUMBER_AGENT || '',
     // The Mazed agent that takes the tenant's video call: a webhook without our key is checked against it.
@@ -89,11 +91,11 @@ export function loadConfig(overrides = {}, env = process.env) {
     maxCallSeconds: num(env.NIGHTDESK_MAX_CALL_SECONDS, 300),
     dataPath: env.NIGHTDESK_DATA || path.join(ROOT, 'demo-data.json'),
     snapshotPath: env.NIGHTDESK_SNAPSHOT ?? path.join(ROOT, 'data', 'snapshot.json'),
-    liveTenantPhone: env.LIVE_TENANT_PHONE || '+43 660 0000007',
-    livePlumberPhone: env.LIVE_PLUMBER_PHONE || '+43 660 0000201',
+    liveTenantPhone: tidyPhone(env.LIVE_TENANT_PHONE) || '+43 660 0000007',
+    livePlumberPhone: tidyPhone(env.LIVE_PLUMBER_PHONE) || '+43 660 0000201',
     // Mazed: caller ID for video room calls (empty: none, the agent asks; unset: LIVE_TENANT_PHONE),
     // the raw webhook log, and when an MCP session counts as a new call.
-    mazedCallerPhone: env.NIGHTDESK_MAZED_CALLER,
+    mazedCallerPhone: env.NIGHTDESK_MAZED_CALLER === undefined ? undefined : tidyPhone(env.NIGHTDESK_MAZED_CALLER),
     mazedLogPath: env.NIGHTDESK_MAZED_LOG ?? path.join(ROOT, 'data', 'mazed-webhooks.jsonl'),
     mcpIdleMs: num(env.NIGHTDESK_MCP_IDLE_MS, 10 * 60000),
     mcpAdoptMs: num(env.NIGHTDESK_MCP_ADOPT_MS, 90000),

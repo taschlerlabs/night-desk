@@ -6,6 +6,7 @@ import { contractorLines } from './mock/scripts.js';
 import { runCallerScript } from './mock/driver.js';
 import { operatorHint } from './mazed-dialer.js';
 import { readTranscript } from './mazed-webhook.js';
+import { maskPhones } from './privacy.js';
 
 // The phone legs: the tenant's call in, and the agent's call out to the contractor.
 export function createCallManager({ config, store, directory, orchestrator, dialer }) {
@@ -143,11 +144,14 @@ export function createCallManager({ config, store, directory, orchestrator, dial
     },
 
     // Phone page WebSocket: binary PCM16 both ways, JSON for status and transcript.
-    attachPhone(callId, ws, { rate }) {
+    attachPhone(callId, ws, { rate, masked = false }) {
+      // A broken frame closes this phone, it must not stop the server.
+      ws.on('error', () => ws.terminate());
       const call = store.getCall(callId);
       if (!call) return ws.close(4404, 'Unknown call');
       phones.set(callId, ws);
-      ws.send(JSON.stringify({ type: 'hello', call }));
+      const hello = JSON.stringify({ type: 'hello', call });
+      ws.send(masked ? maskPhones(hello) : hello);
       if (call.mode !== 'text' && !config.mock && ['connecting', 'answered'].includes(call.status)) startSession(call, { mode: 'audio', rate: rate || 24000 });
       ws.on('message', (data, isBinary) => {
         if (isBinary) return sessions.get(callId)?.appendAudio(Buffer.from(data));
@@ -157,8 +161,8 @@ export function createCallManager({ config, store, directory, orchestrator, dial
         } catch {
           return;
         }
-        if (message.type === 'hangup') endCall(callId, 'Hung up on the phone');
-        if (message.type === 'say' && message.text) manager.say(callId, message.text);
+        if (message?.type === 'hangup') endCall(callId, 'Hung up on the phone');
+        if (message?.type === 'say' && message.text) manager.say(callId, String(message.text));
       });
       ws.on('close', () => {
         if (phones.get(callId) === ws) phones.delete(callId);

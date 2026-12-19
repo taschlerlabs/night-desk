@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { VERSION } from './config.js';
 import { isSessionId, mazedGet } from './mazed-api.js';
+import { tidyPhone } from './privacy.js';
 import { demoNow } from './rules.js';
 import { TENANT_TOOLS, CONTRACTOR_TOOLS } from './tool-defs.js';
 
@@ -445,12 +446,12 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     }
     const messages = Array.isArray(body) ? body : [body];
     // For the timing line in the server console: the method, and the tool name for tools/call. Nothing else.
-    const clean = (value) => String(value ?? '').replace(/[^\w./-]/g, '').slice(0, 60);
+    const clean = (value) => (typeof value === 'string' ? value.replace(/[^\w./-]/g, '').slice(0, 60) : '');
     res.mcpLabel = messages.map((m) => (m?.method === 'tools/call' ? `tools/call ${clean(m.params?.name)}` : clean(m?.method) || 'invalid')).join(', ');
     const isInit = messages.some((m) => m?.method === 'initialize');
     // Clients without sessions share one context. An unknown id (after a restart) is adopted, not refused.
     const sessionId = isInit ? randomUUID() : sessionHeader || 'default';
-    const phone = url.searchParams.has('phone') ? url.searchParams.get('phone') || null : (config.mazedCallerPhone ?? config.liveTenantPhone);
+    const phone = url.searchParams.has('phone') ? tidyPhone(url.searchParams.get('phone')) || null : (config.mazedCallerPhone ?? config.liveTenantPhone);
 
     const replies = [];
     for (const message of messages) {

@@ -98,5 +98,32 @@ test('a malformed request gets an error and the server stays up', async () => {
   assert.equal((await fetch(`${ctx.base}/api/reset`, { ...json, body: '{not json' })).status, 400);
   assert.equal((await fetch(`${ctx.base}/api/demo/run`, { ...json, body: 'null' })).status, 200, 'no body means the main scenario');
   assert.equal((await fetch(`${ctx.base}/api/reset`, { ...json, body: JSON.stringify({ pad: 'x'.repeat(1.1e6) }) })).status, 413);
+  assert.equal((await fetch(`${ctx.base}/api/intake`, { ...json, body: JSON.stringify({ phone: '+43 660 0000007' }) })).status, 200, 'a call without words is answered, not a crash');
   assert.equal((await fetch(`${ctx.base}/api/health`)).status, 200);
+});
+
+test('without a key, broken MCP and phone messages cannot stop the server, and remote answers mask phone numbers', async () => {
+  const open = await startApp({ mock: true });
+  const post = (path, body) => fetch(`${open.base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...REMOTE }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: { toString: null } })).json()).error.code, -32600);
+    const { call } = await (await post('/api/calls', {})).json();
+    assert.equal(call.from, '+43 660 ••• •• 07');
+    const ws = new WebSocket(`ws://127.0.0.1:${open.port}/ws/call/${call.id}`, { headers: REMOTE });
+    const hello = JSON.parse(await new Promise((resolve) => ws.on('message', (data) => resolve(data.toString()))));
+    assert.equal(hello.call.from, '+43 660 ••• •• 07');
+    ws.send('null');
+    ws.on('error', () => {});
+    ws._socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff])); // no valid WebSocket frame
+    await new Promise((resolve) => ws.on('close', resolve));
+    assert.equal((await fetch(`${open.base}/api/health`)).status, 200);
+  } finally {
+    await open.app.close();
+  }
+});
+
+test('a request through a proxy never counts as this machine', async () => {
+  for (const header of ['x-forwarded-for', 'x-real-ip', 'forwarded', 'via', 'cf-connecting-ip']) {
+    assert.equal((await fetch(`${ctx.base}/api/reset`, { method: 'POST', headers: { [header]: '203.0.113.7' } })).status, 401, header);
+  }
 });

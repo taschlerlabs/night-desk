@@ -81,4 +81,7 @@ test('runMode: mazed without a key, scripted with NIGHTDESK_MOCK=1, xai live wit
   assert.equal(loadConfig({}, { NIGHTDESK_MOCK: '1' }).runMode, 'scripted');
   assert.equal(loadConfig({}, { XAI_API_KEY: 'k', NIGHTDESK_MOCK: '1' }).runMode, 'scripted');
   assert.equal(loadConfig({}, { XAI_API_KEY: 'k' }).runMode, 'xai');
+  const scripted = loadConfig({}, { NIGHTDESK_MOCK: '1', NIGHTDESK_PLUMBER: 'mazed', MAZED_AUTH_KEY: 'k' });
+  assert.deepEqual([scripted.plumberLeg, scripted.mazedAuthKey], ['script', ''], 'a scripted server never places a real call');
+  assert.equal(loadConfig({}, { NIGHTDESK_PLUMBER: 'mazed', MAZED_AUTH_KEY: 'k' }).plumberLeg, 'mazed');
 });

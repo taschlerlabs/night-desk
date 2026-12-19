@@ -117,7 +117,9 @@ export function createOrchestrator({ config, store, directory }) {
     }
     const building = directory.building(tenant.building);
     store.log({ kind: 'case', title: `Caller identified: ${tenant.name}`, detail: `${tenant.unit}, ${building.address}`, reason: phone || call?.from ? 'Caller ID matched' : 'Name matched', callId: ctx.callId });
-    return { found: true, tenant_id: tenant.id, name: tenant.name, unit: tenant.unit, address: building.address, language: tenant.language };
+    const found = { found: true, tenant_id: tenant.id, name: tenant.name, unit: tenant.unit, address: building.address, language: tenant.language };
+    const open = call?.caseId ? store.getCase(call.caseId) : null;
+    return open && placeCase(open, tenant, call) ? { ...found, ...agentView(open) } : found;
   }
 
   // The agent's own classification from the call. The company rules win where they matched, every overrule goes
@@ -139,12 +141,18 @@ export function createOrchestrator({ config, store, directory }) {
   const verdict = ({ category, emergency }) =>
     `${CATEGORIES.includes(category) ? categoryLabel(category) : 'an unknown category'}, emergency ${emergency === undefined ? 'not given' : emergency ? 'yes' : 'no'}`;
 
-  // The same rule for the direct xAI path: where a company rule matched, Grok's verdict can't replace it.
+  // The same rule for the direct xAI path: where a company rule matched, its category, safety steps and trade stand.
+  // Grok adds the words, and that another unit is affected. A different category or emergency goes to the manager.
   async function classifyByGrok(input, rules) {
     const classified = await classifyCase({ config, directory, ...input });
     const { source, result } = classified;
-    if (source !== 'grok' || !rules.matched || (result.category === rules.category && result.emergency === rules.emergency)) return classified;
-    return { ...classified, result: rules, source: 'rules', note: OVERRULED, overruled: true, said: verdict(result) };
+    if (source !== 'grok' || !rules.matched) return classified;
+    const merged = mergeClassification(result, rules);
+    if (result.category !== rules.category || result.emergency !== rules.emergency) {
+      return { ...classified, result: merged, source: 'rules', note: OVERRULED, overruled: true, said: verdict(result) };
+    }
+    const { summary_en, reasoning, estimated_cost_eur, caller_language } = result;
+    return { ...classified, result: { ...merged, summary_en, reasoning, estimated_cost_eur, caller_language } };
   }
 
   // One case per call, also when the agent sends create_case twice in the same second: the second request waits
@@ -164,6 +172,67 @@ export function createOrchestrator({ config, store, directory }) {
     } finally {
       if (creating.get(key) === run) creating.delete(key);
     }
+  }
+
+  const newAction = (a, call) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() });
+
+  // Everything about a case that depends on who called: building file, safety steps, contractor, neighbor and plan.
+  function placeOf(c, { tenant, officeOpen, grok = false }) {
+    const building = tenant ? directory.building(tenant.building) : null;
+    const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
+    const neighbor = tenant ? directory.neighborBelow(tenant) : null;
+    // Water damage above another apartment always warns the neighbor below, whether or not the caller said "below".
+    if (c.category === 'water_damage' && neighbor) {
+      c.affects_other_unit = true;
+      if (!(c.notify || []).includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
+    }
+    // Grok may estimate more than the contractor's rates give, never less: the owner's limit must not be talked down.
+    if (grok && c.estimated_cost_eur < estimateCost({ ...c, estimated_cost_eur: 0 }, contractor)) c.estimated_cost_eur = 0;
+    const ownerLimit = building ? directory.ownerLimit(building.id) : 0;
+    const plan = buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen });
+    return {
+      plan,
+      tenantId: tenant?.id || null,
+      tenant: tenant ? { name: tenant.name, unit: tenant.unit, phone: tenant.phone, language: tenant.language } : null,
+      buildingId: building?.id || null,
+      building: building
+        ? {
+            address: building.address,
+            mainValve: building.main_water_valve,
+            insurer: shortName(building.insurance.insurer),
+            policy: building.insurance.policy,
+            deductible: building.insurance.deductible_eur,
+            owner: building.owner.name,
+          }
+        : null,
+      safety: safetySteps(c.safety_actions, building),
+      contractorId: contractor && plan.some((a) => a.kind === 'call_contractor') ? contractor.id : null,
+      contractor: contractor ? { company: shortName(contractor.company), contact: contractor.contact || null, trade: contractor.trade, phone: contractor.phone, callout: contractor.callout_eur, hourly: contractor.hourly_eur } : null,
+      estimate: estimateCost(c, contractor),
+      ownerLimit,
+      neighborId: neighbor?.id || null,
+      neighborUnit: neighbor?.unit || null,
+    };
+  }
+
+  // A case opened for an unknown caller has no building, so no valve location and no contractor. Once the agent has
+  // found the caller by name and address, the case gets both, and the steps that were missing start.
+  const unplaced = new Map(); // caseId -> { c: classification, grok }
+  function placeCase(caseRecord, tenant, call) {
+    const { c, grok } = unplaced.get(caseRecord.id) || {};
+    if (!c || caseRecord.category === 'fraud_attempt') return false;
+    unplaced.delete(caseRecord.id);
+    const { plan, ...place } = placeOf(c, { tenant, officeOpen: caseRecord.officeOpen, grok });
+    Object.assign(caseRecord, place);
+    const safety = actionOf(caseRecord, 'safety_steps');
+    if (safety) safety.detail = caseRecord.safety.join(' ');
+    const added = plan.filter((a) => !actionOf(caseRecord, a.kind)).map((a) => newAction(a, call));
+    const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
+    caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, ...added);
+    for (const action of added) log(caseRecord, { kind: 'plan', title: `Planned: ${action.label}`, reason: action.reason });
+    store.changed();
+    if (call?.channel === 'mazed') runRemaining(caseRecord, 'The caller is identified, the missing steps start', { by: 'agent', title: 'Plan started' });
+    return true;
   }
 
   async function openCase(args, ctx) {
@@ -196,16 +265,7 @@ export function createOrchestrator({ config, store, directory }) {
     const said = summaryOf(described);
     if (said && (classified.source !== 'grok' || !String(c.summary_en || '').trim())) c.summary_en = said;
 
-    const contractor = building ? directory.contractorFor(building.id, c.contractor_trade) : null;
-    const neighbor = tenant ? directory.neighborBelow(tenant) : null;
-    // Water damage above another apartment always warns the neighbor below, whether or not the caller said "below".
-    if (c.category === 'water_damage' && neighbor) {
-      c.affects_other_unit = true;
-      if (!(c.notify || []).includes('neighbor_below')) c.notify = [...(c.notify || []), 'neighbor_below'];
-    }
-    const ownerLimit = building ? directory.ownerLimit(building.id) : 0;
-    const plan = buildPlan({ classification: c, tenant, building, contractor, neighbor, ownerLimit, officeOpen });
-
+    const { plan, ...place } = placeOf(c, { tenant, officeOpen, grok: classified.source === 'grok' });
     const caseRecord = {
       id: `ND-${1000 + store.state.cases.length + 1}`,
       createdAt: demoNow().toISOString(),
@@ -213,19 +273,7 @@ export function createOrchestrator({ config, store, directory }) {
       scenario: call?.scenario || null,
       scripted: call?.mode === 'text',
       callerPhone: call?.from || ctx.phone || null,
-      tenantId: tenant?.id || null,
-      tenant: tenant ? { name: tenant.name, unit: tenant.unit, phone: tenant.phone, language: tenant.language } : null,
-      buildingId: building?.id || null,
-      building: building
-        ? {
-            address: building.address,
-            mainValve: building.main_water_valve,
-            insurer: shortName(building.insurance.insurer),
-            policy: building.insurance.policy,
-            deductible: building.insurance.deductible_eur,
-            owner: building.owner.name,
-          }
-        : null,
+      ...place,
       category: c.category,
       categoryLabel: categoryLabel(c.category),
       emergency: c.emergency,
@@ -244,22 +292,16 @@ export function createOrchestrator({ config, store, directory }) {
         overruled: Boolean(classified.overruled),
       },
       officeOpen,
-      safety: safetySteps(c.safety_actions, building),
       safetyCodes: c.safety_actions,
-      contractorId: contractor && plan.some((a) => a.kind === 'call_contractor') ? contractor.id : null,
-      contractor: contractor ? { company: shortName(contractor.company), contact: contractor.contact || null, trade: contractor.trade, phone: contractor.phone, callout: contractor.callout_eur, hourly: contractor.hourly_eur } : null,
-      estimate: estimateCost(c, contractor),
-      ownerLimit,
       tenantPays: c.tenant_pays,
-      neighborId: neighbor?.id || null,
-      neighborUnit: neighbor?.unit || null,
       ticketDue: c.emergency ? null : nextOfficeOpening(now),
       eta: null,
       flags: c.category === 'fraud_attempt' ? ['fraud'] : [],
       callIds: call ? [call.id] : [],
-      actions: plan.map((a) => ({ id: store.nextId('A'), state: 'planned', detail: '', message: null, actor: a.kind === 'safety_steps' ? voiceActor(call?.channel) : SERVER, ...a, updatedAt: demoNow().toISOString() })),
+      actions: plan.map((a) => newAction(a, call)),
     };
     store.state.cases.push(caseRecord);
+    if (!tenant) unplaced.set(caseRecord.id, { c, grok: classified.source === 'grok' });
     if (call) call.caseId = caseRecord.id;
     store.changed();
 
@@ -693,6 +735,7 @@ export function createOrchestrator({ config, store, directory }) {
       autopilotTimers.clear();
       for (const { timer } of etaAnnouncements.values()) clearTimeout(timer);
       etaAnnouncements.clear();
+      unplaced.clear();
     },
   };
 }

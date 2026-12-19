@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp, post, collectEvents, waitUntil } from './helpers.js';
-import { maskPhones } from '../src/privacy.js';
+import { maskPhones, tidyPhone } from '../src/privacy.js';
 
 // The board is public: readers without the key and not on the server's own machine never see a full phone number.
 const KEY = 'secret123';
@@ -95,5 +95,12 @@ test('without a key set, remote readers still get the masked copy', async () => 
     assert.ok((await (await fetch(`${open.base}/api/state`)).text()).includes(PHONE));
   } finally {
     await open.app.close();
+  }
+});
+
+test('a phone number from the settings is tidied into a form that gets masked', () => {
+  for (const [raw, tidy] of [['+43 (660) 0000007', '+43 660 0000007'], ['+43.660.0000007', '+43 660 0000007'], ['436600000007', '+436600000007'], ['+43 (0) 660 0000007', '+43 660 0000007'], ['0660 0000007', '0660 0000007'], ['', ''], [undefined, '']]) {
+    assert.equal(tidyPhone(raw), tidy);
+    if (tidy) assert.match(maskPhones(tidy), /••• •• 07$/);
   }
 });

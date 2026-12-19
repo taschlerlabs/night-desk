@@ -27,7 +27,7 @@ At the hackathon, we measured about 20 seconds for every tool the voice agent us
 5. The plumber names a time. The server reads it from the live transcript of that call, and the agent can also report it with `confirm_arrival`. The time goes into the case, the tenant's text and both drafts.
 6. If the tenant is still on the line, the next tool result carries the news as `news_for_caller`, and the agent reads it out.
 
-If a planned step is still open 30 seconds after the case opened, or when the call ends, the server runs it. Every step is logged with its time and its reason.
+If a planned step is still open when the call ends, the server runs it. On the xAI path, it already does so 30 seconds after the case opened. Every step is logged with its time and its reason.
 
 ## The tools
 
@@ -48,7 +48,7 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 ## Who decides what
 
-**The company rules come first.** Where a rule matches what the caller said, its classification stands, whatever the agent or Grok says. A disagreement puts a "Manager review" badge on the case, and the timeline says "Rules overruled the agent". Where no rule matches, the model decides inside fixed lists of categories, trades and safety steps.
+**The company rules come first.** Where a rule matches what the caller said, its category, safety steps and contractor stand, whatever the agent or Grok says. A disagreement puts a "Manager review" badge on the case, and the timeline says "Rules overruled the agent". Where no rule matches, the model decides inside fixed lists of categories, trades and safety steps.
 
 - **Emergencies** outside office hours (Monday to Friday, 08:00 to 16:00) are water damage, gas, fire, a person stuck in the elevator, heating below 15 °C, a break-in and a lockout. They are handled at once. Everything else becomes a ticket for the next working day, and the tenant hears the date.
 - **Danger to people** (gas, fire, the elevator, a break-in) alerts the manager right away, not only in the morning summary.
@@ -60,7 +60,8 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 - **Anyone can watch, but acting needs the key.** With `NIGHTDESK_KEY` set, the board stays public and read-only. Every call, approval and reset needs the key, except on the machine that runs the server. A page from another website can't use that exception.
 - **Phone numbers are masked** for everybody without the key, on the board, in the event stream and in the API.
-- **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice.
+- **Set the key before the server is public.** Without one, everybody who reaches the server can also use it. A proxy in front has to add a header such as `X-Forwarded-For`, or its visitors look like the machine itself.
+- **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice, and a server started with `NIGHTDESK_MOCK=1` never dials at all.
 - **A webhook without the key is never trusted on its own.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
 - **Nothing is really sent.** Texts and emails appear on the board. An approved draft is marked as approved.
 

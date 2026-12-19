@@ -1409,3 +1409,23 @@ test('Seen on camera takes only a sentence that starts with I can see, never the
   assert.equal(seenSentence('I see, that sounds bad.'), null);
   assert.equal(seenSentence('I see water on the floor'), 'I see water on the floor');
 });
+
+test('an unknown caller who gives name and address later gets the building file, the plumber and the drafts', async () => {
+  const { session } = await connect('?phone=');
+  const opened = await tool(session, 'create_case', { description: PIPE }, '?phone=');
+  assert.match(opened.say_to_caller, /Can you tell me your street and apartment number\?$/);
+  const found = await tool(session, 'lookup_tenant', { name: 'Nikolas Taschler', address: 'Margaretenstrasse 42' }, '?phone=');
+  assert.equal(found.case_id, opened.case_id, 'the same case');
+  assert.match(found.say_to_caller, /Basement, door B, red wheel.*I'm calling Wagner Plumbing now/);
+  const s = await state();
+  assert.equal(s.cases.length, 1);
+  const c = s.cases[0];
+  assert.deepEqual(c.actions.map((a) => a.kind), MAIN_PLAN);
+  assert.equal(c.tenant.name, 'Nikolas Taschler');
+  assert.equal(byKind(c, 'call_contractor').state, 'running');
+  assert.equal(byKind(c, 'notify_neighbor').state, 'done');
+  assert.equal(byKind(c, 'owner_email').state, 'waiting_approval');
+  // Asking again changes nothing.
+  await tool(session, 'lookup_tenant', { name: 'Nikolas Taschler', address: 'Margaretenstrasse 42' }, '?phone=');
+  assert.equal((await state()).cases[0].actions.length, MAIN_PLAN.length);
+});
