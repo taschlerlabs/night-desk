@@ -1,6 +1,6 @@
 # Night Desk: build playbook for 18 Dec 2026, 12:00 to 18:00
 
-> A paper of the hackathon day, kept as it was. Private paths and one side remark are cut, nothing else is changed. How Night Desk works now: [README](../../README.md).
+> A working file of the hackathon day, kept as it was. Private paths and one side remark are cut, nothing else is changed. How Night Desk works now: [README](../../README.md).
 
 Written 18 Dec 2026 from the primary docs, before the build. Sources at the end.
 

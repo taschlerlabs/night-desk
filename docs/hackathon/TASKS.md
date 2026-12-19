@@ -1,6 +1,6 @@
 # Tasks
 
-> A paper of the hackathon day, 18 December 2026, kept as it was. The shared board of the day, as it stood when the build ended. Nothing here is open any more.
+> A working file of the hackathon day, 18 December 2026, kept as it was. The shared board of the day, as it stood when the build ended. Nothing here is open any more.
 
 Mode: agent-commits
 

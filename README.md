@@ -12,21 +12,21 @@ Built by Taschler Labs at the Grok Build Hackathon Vienna on 18 December 2026.
 ## What makes it different
 
 - **It sees the damage.** The tenant points the camera at the leak, and what the agent sees goes into the case.
-- **It gets help on the way.** A second agent phones the plumber, and the arrival time named on that call goes to the tenant by text and into both drafts.
-- **Rules decide, models talk.** What counts as an emergency, where the main valve is and what the owner has to approve come from the company rules and the building file. No model can overrule them.
-- **The manager has the last word.** The owner and the insurer hear nothing until she clicks Approve.
+- **It gets help on the way.** A second agent phones the plumber and gets an arrival time. The tenant hears it by text, and it goes into the drafts for the owner and the insurer.
+- **Rules decide, models talk.** The company rules say what counts as an emergency and what the owner has to approve, and the building file says where the main valve is. Where a rule applies, no model can overrule it.
+- **The manager has the last word.** Nothing goes to the owner or the insurer until the manager clicks Approve.
 
 ## One night in Apartment 7
 
-Water runs out of the wall under Nikolas's kitchen sink and drips into the apartment below. He calls the after-hours line, and Night Desk opens a case: water damage, emergency, policy and deductible from the building file. It tells him to close the valve under the sink and, if that isn't enough, where to find the main one: "Basement, door B, red wheel left of the meters."
+Nikolas is the tenant in Apartment 7. Water runs out of the wall under his kitchen sink and drips into the apartment below, so he calls the after-hours line. Night Desk opens a case, classifies it as a water damage emergency and adds the insurance policy and the deductible from the building file. It tells him to close the valve under the sink, and if that isn't enough, it knows where the main one is: "Basement, door B, red wheel left of the meters."
 
 ![The board during the call: the leak is seen on camera, the plumber's phone is ringing, the neighbor is warned and two drafts are ready](docs/img/dashboard-live.png)
 
-While he is still on the line, it phones the plumber, warns the neighbor below and drafts the email to the owner and the damage report to the insurer. The plumber says 40 minutes, and Nikolas gets a text that help arrives at 03:20. In the morning, Eva reads one briefing and approves both drafts.
+While he is still on the line, Night Desk phones the plumber, warns the neighbor below and drafts the email to the owner and the damage report to the insurer. The plumber says 40 minutes, and Nikolas gets a text saying that help will be there at about 03:20. In the morning, Eva, the property manager, reads one briefing and approves both drafts.
 
 ![The next morning: a briefing for the manager, both drafts approved, the case closed](docs/img/dashboard-closed.png)
 
-Speed matters here: in Germany, the average claim for water damage from pipes in a residential building passed 4,600 euros in 2025 ([GDV](https://www.gdv.de/gdv/medien/medieninformationen/leitungswasserschaeden-weniger-faelle-aber-hoehere-kosten-219842)).
+Water damage is expensive. In Germany, the average claim for damage from pipes in a residential building passed 4,600 euros in 2025 ([GDV](https://www.gdv.de/gdv/medien/medieninformationen/leitungswasserschaeden-weniger-faelle-aber-hoehere-kosten-219842)).
 
 ## How it works
 
@@ -40,11 +40,11 @@ flowchart LR
     board <-->|approves| manager(["Manager"])
 ```
 
-[Mazed](https://mazed.ai) carries both conversations. The server follows the live call, so it opens the case and starts every step as soon as the caller has said what happened, without waiting for the agent to pick a tool. With an xAI key, it can also run the calls itself through the Grok Voice API. [How it works](docs/how-it-works.md) has the details.
+Both conversations run on [Mazed](https://mazed.ai), a platform for voice agents. Percept 1 sees the tenant's camera and speaks, Grok 4.5 does the reasoning, and Grok Voice 3.0 phones the plumber. The server follows the call live: as soon as the caller has said what happened, it opens the case and starts every step, without waiting for the agent to pick a tool. With an xAI key, it can also run the calls itself through the Grok Voice API. [How it works](docs/how-it-works.md) has the details.
 
 ## What is real and what is simulated
 
-| Part | |
+| Part | How it runs |
 |---|---|
 | Tenant's call | **Real** with a Mazed account: a video call in which Percept 1 sees and speaks |
 | Plumber's call | **Real** with a Mazed account: a phone call to the one number you set. Without it, a scripted plumber answers |
@@ -56,7 +56,7 @@ The pictures on this page show the demo data, played through the server with a l
 
 ## Run it in one minute
 
-You need Node.js 22 or newer and no key.
+You need Node.js 22 or newer. No API key is required.
 
 ```bash
 git clone https://github.com/taschlerlabs/night-desk.git
@@ -65,15 +65,15 @@ npm ci
 npm run start:mock
 ```
 
-Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays the same night in the terminal and prints every text, email and report. To put real voice agents in front of it, follow [Connecting Mazed](docs/mazed-connection.md).
+Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays the same night in the terminal and prints every text, email and report. To connect real voice agents, follow [Connecting Mazed](docs/mazed-connection.md).
 
 ## Tests
 
-`npm test` runs 117 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the dial limits, the masked phone numbers, the access rules and model output that breaks the rules.
+`npm test` runs 117 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 
-- [How it works](docs/how-it-works.md): the call step by step, the tools, who decides what, and the code
+- [How it works](docs/how-it-works.md): the call step by step, who decides what, and the code
 - [Connecting Mazed](docs/mazed-connection.md): setup of both voice agents
 - [The hackathon day](docs/hackathon/README.md): plan, board and log of 18 December 2026
 

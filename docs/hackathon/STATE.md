@@ -1,6 +1,6 @@
 # Night Desk state
 
-> A paper of the hackathon day, 18 December 2026, kept as it was. The running log of the day, last updated at 14:48. Its "Open" list was finished or dropped by the submission at 18:15.
+> A working file of the hackathon day, 18 December 2026, kept as it was. The running log of the day, last updated at 14:48. Its "Open" list was finished or dropped by the submission at 18:15.
 
 Last updated: 2026-12-18 by Grok (server hardening)
 

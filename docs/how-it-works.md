@@ -1,12 +1,12 @@
 # How Night Desk works
 
-The short version is in the [README](../README.md). This page has the details: what happens on a call, who decides what, and how the server protects itself.
+This page explains what happens on a call, who decides what, and how the server protects itself. For a first look, start with the [README](../README.md).
 
 ![The board once the plumber has named a time: the arrival at 03:20 is in the case and in the tenant's text, and two drafts wait for approval](img/dashboard-arrival.png)
 
 ## Two ways to carry the voice
 
-| | Mazed (the main path) | xAI directly |
+| Part | Mazed (the main path) | xAI directly |
 |---|---|---|
 | Tenant's call | A video call in a Mazed room. Percept 1 sees the camera and speaks, Grok 4.5 reasons | Our browser page `/phone`, relayed to the Grok Voice realtime API |
 | Plumber's call | A real phone call by a second Mazed agent on Grok Voice 3.0 | Our browser page `/plumber`, same relay |
@@ -18,14 +18,14 @@ Without any key, scripted calls run through the same server, the same rules and 
 
 ## What happens on a call
 
-A voice agent on Mazed took about 20 seconds for every tool it used when we measured it on the day. A caller standing in water can't wait for seven of them, so the server does the work:
+At the hackathon, we measured about 20 seconds for every tool the voice agent used. A full case takes several tools, and a caller standing in water can't wait that long, so the server does the work:
 
 1. The server watches the live Mazed session and reads its transcript. As soon as the caller has said what happened, it opens the case. The agent can also open it with `open_case_now` or `create_case`.
 2. The company rules classify the case, and the whole plan starts at once: plumber call, warning for the neighbor below, drafts for the owner and the insurer.
 3. The agent gets back one short text to read out, with the safety steps from the building file and what is already under way.
 4. When the agent says what it sees on camera, that sentence goes on the board as "Seen on camera".
-5. The plumber names a time. The server reads it from the live transcript of that call, and the agent's `confirm_arrival` is the second way in. The time goes into the case, the tenant's text and both drafts.
-6. News reaches the tenant on the call too: the next tool result carries `news_for_caller`, which the agent says right away.
+5. The plumber names a time. The server reads it from the live transcript of that call, and the agent can also report it with `confirm_arrival`. The time goes into the case, the tenant's text and both drafts.
+6. If the tenant is still on the line, the next tool result carries the news as `news_for_caller`, and the agent reads it out.
 
 If a planned step is still open 30 seconds after the case opened, or when the call ends, the server runs it. Every step is logged with its time and its reason.
 
@@ -58,15 +58,15 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 ## How the server protects itself
 
-- **Anyone may watch, only some may act.** With `NIGHTDESK_KEY` set, the board stays public and read-only. Every call, approval and reset needs the key, except on the machine that runs the server. A page from another website can't use that exception.
+- **Anyone can watch, but acting needs the key.** With `NIGHTDESK_KEY` set, the board stays public and read-only. Every call, approval and reset needs the key, except on the machine that runs the server. A page from another website can't use that exception.
 - **Phone numbers are masked** for everybody without the key, on the board, in the event stream and in the API.
-- **Real calls are rationed.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice.
-- **A webhook without the key is only a hint.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
+- **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice.
+- **A webhook without the key is never trusted on its own.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
 - **Nothing is really sent.** Texts and emails appear on the board. An approved draft is marked as approved.
 
 ## The code
 
-| File | Job |
+| File | What it does |
 |---|---|
 | `src/server.js`, `src/app.js` | Start, routes, access rules, static files |
 | `src/orchestrator.js` | Cases, plan, tools, approvals |

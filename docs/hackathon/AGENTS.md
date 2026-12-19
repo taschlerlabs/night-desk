@@ -1,6 +1,6 @@
 # Night Desk: emergency call agent for property managers
 
-> A paper of the hackathon day, 18 December 2026, kept as it was. The rules the coding agents followed on the day. The current ones are in [AGENTS.md](../../AGENTS.md).
+> A working file of the hackathon day, 18 December 2026, kept as it was. The rules the coding agents followed on the day. The current ones are in [AGENTS.md](../../AGENTS.md).
 
 Instructions for the coding agent (Grok Build reads this file). Written before the event as prepared notes and prompts. It contains no code. Everything in this repository is built on 18 Dec 2026 from 12:00.
 
