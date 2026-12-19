@@ -266,7 +266,7 @@ test('a medical emergency: the caller hears 144 and 112, the manager is alerted,
 
 test('arrival time: each clause counts for itself, and anything unclear is asked again', () => {
   const answer = (text) => {
-    const { index, ...rest } = arrivalFrom([{ role: 'agent', text: 'In how many minutes can you be there?' }, { role: 'caller', text }]) || {};
+    const { index: _line, ...rest } = arrivalFrom([{ role: 'agent', text: 'In how many minutes can you be there?' }, { role: 'caller', text }]) || {};
     return rest;
   };
   for (const [text, want] of [

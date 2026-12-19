@@ -94,7 +94,8 @@ The rules in detail:
 | File | What it does |
 |---|---|
 | `src/server.js`, `src/app.js` | Start, routes, access rules, static files |
-| `src/orchestrator.js` | Cases, plan, tools, approvals |
+| `src/orchestrator.js` | Cases: opening, raising, the plan, the tools, approving and closing |
+| `src/contractor-side.js` | The arrival time, a refusal, and what everybody hears about it |
 | `src/rules.js` | Office hours, emergencies, safety steps, plan, cost estimate, the demo clock |
 | `src/classifier.js`, `src/classify.js`, `src/xai.js` | Classification by the agent or Grok, under the company rules |
 | `src/case-facts.js` | What a case takes from the building file: contractor, neighbor, safety steps, plan |
