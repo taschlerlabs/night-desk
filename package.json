@@ -1,8 +1,10 @@
 {
   "name": "night-desk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Night Desk: the after-hours emergency line for property managers, on Grok Voice",
+  "description": "An after-hours emergency agent for property managers: takes the tenant's video call, phones the plumber and leaves two drafts to approve",
+  "homepage": "https://nightdesk.taschler.net",
+  "repository": "github:taschlerlabs/night-desk",
   "type": "module",
   "engines": {
     "node": ">=22"
