@@ -30,15 +30,7 @@ Water damage is expensive. In Germany, the average claim for damage from pipes i
 
 ## How it works
 
-```mermaid
-flowchart LR
-    tenant(["Tenant"]) <-->|video call| percept["Percept 1 + Grok 4.5<br/>on Mazed"]
-    percept <-->|MCP| server["<b>Night Desk server</b><br/>company rules, building file,<br/>case, plan, drafts"]
-    server <-->|MCP| voice["Grok Voice 3.0<br/>on Mazed"]
-    voice <-->|phone call| plumber(["Plumber"])
-    server -->|live| board["Board"]
-    board <-->|approves| manager(["Manager"])
-```
+![Architecture: the tenant talks to a Mazed agent by video, the plumber to a second one by phone, both agents use the Night Desk server over MCP, and the manager approves on the live board](docs/img/architecture.svg)
 
 Both conversations run on [Mazed](https://mazed.ai), a platform for voice agents. Percept 1 sees the tenant's camera and speaks, Grok 4.5 does the reasoning, and Grok Voice 3.0 phones the plumber. The server follows the call live: as soon as the caller has said what happened, it opens the case and starts every step, without waiting for the agent to pick a tool. With an xAI key, it can also run the calls itself through the Grok Voice API. [How it works](docs/how-it-works.md) has the details.
 
