@@ -176,7 +176,7 @@ The repository is set up for Grok Build: `AGENTS.md` holds the rules, `PLAYBOOK.
 
 Taschler Labs builds AI agents that run whole parts of a business.
 
-- **Nikolas Taschler**, Taschler Labs, built Night Desk and presents it.
-- **Matthias Stadlinger** tested the calls and plays the plumber.
+- **Nikolas Taschler**, Taschler Labs, built Night Desk.
+- **Matthias Stadlinger** Responsible for the Demo, Networking, Tests and Team morale.
 
 The tenant and the plumber are played by the team under their own names. All other people, companies, phone numbers and policies in the demo data are invented.
