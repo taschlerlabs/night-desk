@@ -117,7 +117,7 @@ Two ways, set by `NIGHTDESK_PLUMBER` in `.env`:
 | Name | `Night Desk Plumber` |
 | URL | `<PUBLIC_URL>/mcp/plumber?key=<KEY>` |
 
-Tools: `end_call` after the goodbye, `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns address, unit, problem, tenant, main valve and the agreed rates), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
+Tools: `end_call` after the goodbye, `get_case_brief` (call it as soon as the plumber picks up: it marks the call answered on the board and returns `say_to_plumber`, two sentences with the address, the unit, the problem and for water the main valve, and `next_step`), `confirm_arrival` (`eta_minutes`, `note`), `report_unavailable` (`reason`). `confirm_arrival` writes the arrival time to the case, texts the tenant and updates the drafts. The tenant's Mazed agent learns it through `check_case_status`.
 
 In the demo, `get_case_brief` was switched off in Mazed, because the plumber should not wait for a tool. The plumber agent then briefs the plumber from the case details it is given, and the backend reads the arrival time from the live call transcript, with `confirm_arrival` as a backup.
 

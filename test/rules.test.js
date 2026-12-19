@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.js';
 import { loadDemoData, normalizePhone } from '../src/data.js';
 import { minutesFromTranscript, recordedSafety, summaryOf } from '../src/transcript.js';
 import { insuranceReport, managerSummary } from '../src/messages.js';
-import { buildPlan, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
+import { buildPlan, skipToMorning, classifyByRules, estimateCost, isOfficeOpen, nextOfficeOpening, normalizeClassification, safetySteps } from '../src/rules.js';
 
 const config = loadConfig({}, {});
 const directory = loadDemoData(config);
@@ -144,7 +144,7 @@ test('the insurance report states only safety steps the transcript shows', async
   const agent = (text) => ({ role: 'agent', text });
   const caller = (text) => ({ role: 'caller', text });
   const building = directory.building('MG42');
-  const action = (lines) => /Immediate action: (.*)/.exec(insuranceReport({ caseRecord: { createdAt: '2026-12-18T02:40:00+01:00', category: 'water_damage', safetyRecord: recordedSafety(codes, lines) }, building, tenant: directory.tenant('T-MG42-07'), contractor: null }).body)[1];
+  const action = (lines) => /Immediate action: (.*)/.exec(insuranceReport({ company: directory.company, caseRecord: { createdAt: '2026-12-18T02:40:00+01:00', category: 'water_damage', safetyRecord: recordedSafety(codes, lines) }, building, tenant: directory.tenant('T-MG42-07'), contractor: null }).body)[1];
   assert.equal(action([]), 'None recorded', 'a planned step is no action');
   assert.equal(action([agent('Close the shut-off valve under the sink.')]), 'By phone, we told the tenant to close the shut-off valve under the sink.', 'told, not done');
   assert.equal(action([agent('Close the shut-off valve under the sink.'), caller('Okay, I closed the valve.')]), 'By phone, we told the tenant to close the shut-off valve under the sink. The tenant reported closing a shut-off valve.');
@@ -177,7 +177,7 @@ test('the insurance report states only safety steps the transcript shows', async
 });
 
 test("the manager's summary says it when the contractor never confirmed", () => {
-  const input = { tenant: directory.tenant('T-MG42-07'), building: directory.building('MG42'), contractor: directory.contractor('plumber-1') };
+  const input = { company: directory.company, tenant: directory.tenant('T-MG42-07'), building: directory.building('MG42'), contractor: directory.contractor('plumber-1') };
   const summary = (state, eta) => managerSummary({ ...input, caseRecord: { category: 'water_damage', summaryEn: 'A pipe burst', eta, actions: [{ kind: 'call_contractor', state }] } });
   assert.match(summary('failed', null), /Wagner Plumbing did not confirm an arrival time, please follow up\.$/);
   assert.match(summary('done', { arrival: '03:20' }), /Wagner Plumbing confirmed arrival at about 03:20\.$/);
@@ -193,4 +193,45 @@ test('emergencies in plain words are no next-day ticket, and a bank next door is
     assert.deepEqual([c.category, c.emergency], [category, true], text);
   }
   for (const text of ['We changed banks, please update our bank details', 'Our bank has changed', 'Please use the new IBAN']) assert.equal(classifyByRules(text).category, 'fraud_attempt', text);
+});
+
+test('arrival minutes: only a time the plumber promised, never an address, a clock time or a refusal', () => {
+  const p = (text) => ({ role: 'caller', text });
+  const a = (text) => ({ role: 'agent', text });
+  const ask = a('Can you go there tonight, and in how many minutes?');
+  const table = [
+    ['Apartment 7, right?', null], ['Margaretenstrasse 42', null], ['Tomorrow at 8', null], ["I can't come tonight, I'm 90 minutes away", null], ['I can’t, sorry', null],
+    ['I was there 20 minutes ago', null], ['Apartment 7 on floor 2', null], ['The job takes 60 minutes', null], ['At 8', null],
+    ['1 hour 30 minutes', 90], ['An hour and a half', 90], ['Two hours', 120], ['1.5 hours', 90], ['Three quarters of an hour', 45], ['An hour and 15 minutes', 75],
+    ['45', 45], ['Yes, about forty', 40], ['Give me 30', 30], ['30 to 40 minutes', 40], ['Not a problem, 35 minutes', 35], ['Is 40 minutes okay?', 40], ['It takes me twenty five minutes', 25],
+  ];
+  for (const [text, minutes] of table) assert.equal(minutesFromTranscript([ask, p(text)]), minutes, text);
+  assert.equal(minutesFromTranscript([a('Which apartment did you say?'), p('7')]), null, 'a number that answers another question');
+  assert.equal(minutesFromTranscript([ask, p('Let me check.'), a('Sure.'), p('45')]), 45, 'the answer after a pause');
+  assert.equal(minutesFromTranscript([ask, p('40 minutes'), p("No, sorry, I can't come after all")]), null, 'a later refusal counts');
+});
+
+test('near misses of the keyword rules: no false alarm, and above all no missed emergency', () => {
+  const table = [
+    // No emergency
+    ['I have a question about my gas bill', 'general_question', false], ['The gas meter reading is due, where do I send it?', 'other_repair', false],
+    ['No water is coming out of the tap', 'other_repair', false], ['The water stopped running this morning', 'other_repair', false],
+    ['The heating is at 21.5 degrees, can you lower it?', 'heating_failure', false], ['The radiator is only at 18 degrees', 'heating_failure', false],
+    ['When is the fire extinguisher inspection?', 'other_repair', false], ['My neighbor is smoking on the balcony', 'other_repair', false], ['The smoke detector beeps, it needs a battery', 'other_repair', false],
+    ['The window is broken in the kitchen', 'other_repair', false], ['My bathroom tap drips', 'other_repair', false],
+    // Emergency
+    ['I got my gas bill and now it smells of gas', 'gas', true], ['There is gas leaking at the meter, the bill is on the table', 'gas', true],
+    ['No water in the tap, but it is leaking through the ceiling', 'water_damage', true], ['The water won’t stop coming out of the wall', 'water_damage', true], ['There is no water in the kitchen, it is all on the floor', 'water_damage', true], ['There is a break in the pipe', 'water_damage', true],
+    ['The heating is dead, it is 12.5 degrees in here', 'heating_failure', true], ['The heating failed and it is only twelve degrees', 'heating_failure', true],
+    ['I used the fire extinguisher but there is still smoke', 'fire', true], ['The fire door is burning', 'fire', true], ['The smoke detector beeps and there is smoke', 'fire', true],
+    ['Someone is trying to break into my apartment', 'break_in', true], ['Somebody is breaking in right now', 'break_in', true], ['There is an intruder in the hallway', 'break_in', true], ['They forced my door', 'break_in', true],
+  ];
+  for (const [text, category, emergency] of table) {
+    const c = classifyByRules(text);
+    assert.deepEqual([c.category, c.emergency], [category, emergency], text);
+  }
+});
+
+test('the real clock never skips to the morning', () => {
+  assert.equal(skipToMorning({ clock: '' }), false);
 });

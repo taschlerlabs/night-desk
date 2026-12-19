@@ -64,7 +64,7 @@ const INSTRUCTIONS = 'Night Desk tools for an after-hours tenant call. Call crea
 // The plumber's side, for a Mazed agent that phones the contractor: read the brief, write back the arrival time.
 const BRIEF_TOOL = {
   name: 'get_case_brief',
-  description: 'Call this first, as soon as the contractor picks up. Returns the emergency to brief them on: address, unit, problem, tenant, main valve and the agreed rates.',
+  description: 'Call this first, as soon as the contractor picks up. Returns say_to_plumber, two sentences with the address, the unit, the problem and for water the main valve, and next_step.',
   inputSchema: { type: 'object', properties: {}, required: [] },
 };
 
@@ -211,8 +211,8 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const company = caseRecord.contractor?.company;
     const action = caseRecord.actions.find((a) => a.kind === 'call_contractor');
     if (caseRecord.eta) return `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes.`;
-    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '')) return `${company} can't come tonight. The property manager is alerted and will organize another firm.`;
-    if (action?.state === 'failed') return `${company} did not confirm. The property manager is alerted and will follow up.`;
+    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '')) return `${company} can't come tonight. The property manager has been alerted to find another firm.`;
+    if (action?.state === 'failed') return `${company} did not confirm. The property manager has been alerted.`;
     if (action && ['planned', 'running'].includes(action.state)) return `I'm still waiting for ${company} to confirm. You'll get a text with the time.`;
     if (caseRecord.ticketDue) return `No one needs to come tonight. Our office takes care of it on ${caseRecord.ticketDue.en}.`;
     return 'Everything for your case is under way, and the property manager has the details.';
@@ -240,7 +240,7 @@ export function createMcpServer({ config, store, orchestrator, calls, directory,
     const action = caseRecord.actions?.find((a) => a.kind === 'call_contractor');
     const parts = [];
     if (caseRecord.eta && !told.eta) parts.push(['eta', `${company} confirmed: they arrive at about ${caseRecord.eta.arrival}, in about ${caseRecord.eta.minutes} minutes. You'll get a text with the time.`]);
-    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '') && !told.unavailable) parts.push(['unavailable', `${company} can't come tonight. The property manager is alerted and will organize another firm.`]);
+    if (action?.state === 'failed' && /^Cannot come/.test(action.detail || '') && !told.unavailable) parts.push(['unavailable', `${company} can't come tonight. The property manager has been alerted to find another firm.`]);
     if (!parts.length) return null;
     return {
       text: parts.map(([, line]) => line).join(' '),

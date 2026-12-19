@@ -123,6 +123,11 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(closed.timeline.find((e) => e.kind === 'approval').actor, 'Eva Lindner');
   assert.equal(closed.tenantModel, 'Percept 1', 'the model names survive');
   assert.equal(closed.timeline.at(-1).title, 'Case closed');
+  // The manager approves in the morning: the demo clock skips the night, and the log says so with the same clock.
+  const vienna = (at) => new Date(at).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });
+  const skip = closed.timeline.filter((e) => e.kind === 'clock');
+  assert.deepEqual(skip.map((e) => [e.title, vienna(e.at)]), [['The next morning', '07:25']]);
+  for (const e of closed.timeline.filter((x) => ['approval', 'closed'].includes(x.kind))) assert.equal(vienna(e.at), '07:25', e.title);
 
   // Everything the board, the phones and the drafts show is English
   assert.doesNotMatch(JSON.stringify(closed), /[äöüßÄÖÜ]|\bTop \d|Hausverwaltung|Installateur|Versicherung|Sehr geehrte|\bUhr\b|\bGerman\b/);

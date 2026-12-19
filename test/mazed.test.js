@@ -742,7 +742,7 @@ test('news for the caller: a contractor who cannot come is said once', async () 
     // A tool answer that is no success carries the news as well.
     const next = await tool(session, 'call_contractor', {});
     assert.equal(next.status, 'failed');
-    assert.equal(next.news_for_caller, "Wagner Plumbing can't come tonight. The property manager is alerted and will organize another firm.");
+    assert.equal(next.news_for_caller, "Wagner Plumbing can't come tonight. The property manager has been alerted to find another firm.");
     assert.equal((await tool(session, 'log_observation', { observation: 'Still water.' })).news_for_caller, undefined);
   } finally {
     ctx.app.config.plumberLeg = 'script';
@@ -1438,4 +1438,68 @@ test('a gas alert gets its address as soon as the caller is identified', async (
   const s = await state();
   assert.match(byKind(s.cases[0], 'manager_alert').detail, /^Gas smell at Margaretenstrasse 42, 1050 Vienna, Apt 7/);
   assert.ok(s.timeline.some((e) => e.title === 'Manager alerted with the address'));
+});
+
+async function plumberOnThePhone() {
+  const tenant = await connect();
+  await tool(tenant.session, 'create_case', { description: PIPE });
+  const plumber = await connect('', '/mcp/plumber');
+  await tool(plumber.session, 'get_case_brief', {}, '', '/mcp/plumber');
+  return { tenant: tenant.session, plumber: plumber.session };
+}
+
+test('a plumber who declines, does not answer or gives no time: the tenant hears the manager is alerted, and the manager is', async () => {
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: '' });
+  try {
+    const { tenant, plumber } = await plumberOnThePhone();
+    await tool(plumber, 'report_unavailable', { reason: 'I am on another job.' }, '', '/mcp/plumber');
+    let s = await state();
+    const alert = byKind(s.cases[0], 'contractor_alert');
+    assert.equal(alert.state, 'done');
+    assert.equal(alert.detail, 'Wagner Plumbing cannot come (I am on another job). Water damage at Margaretenstrasse 42, 1050 Vienna, Apt 7, 2nd floor. Please find another firm.');
+    assert.ok(s.timeline.some((e) => e.title === 'Manager alerted' && e.detail === alert.detail && e.at && e.reason));
+    assert.match((await tool(tenant, 'check_case_status')).say_to_caller, /can't come tonight\. The property manager has been alerted/);
+
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const silent = await plumberOnThePhone();
+    await tool(silent.plumber, 'end_call', {}, '', '/mcp/plumber');
+    s = await state();
+    assert.match(byKind(s.cases[0], 'contractor_alert').detail, /^Wagner Plumbing gave no arrival time\./);
+    assert.match((await tool(silent.tenant, 'check_case_status')).say_to_caller, /did not confirm\. The property manager has been alerted/);
+
+    await post(ctx.base, `/api/reset?key=${KEY}`);
+    const third = await connect();
+    await tool(third.session, 'create_case', { description: PIPE });
+    const ringing = ctx.app.store.state.calls.find((c) => c.role === 'contractor');
+    ctx.app.orchestrator.onContractorMissed(ringing);
+    assert.match(byKind((await state()).cases[0], 'contractor_alert').detail, /^Wagner Plumbing did not answer\./);
+  } finally {
+    Object.assign(ctx.app.config, { plumberLeg: 'script', mazedAuthKey: '' });
+  }
+});
+
+test('a confirmed arrival replaces one read from the transcript, in the case, the text and the drafts', async () => {
+  Object.assign(ctx.app.config, { plumberLeg: 'mazed', mazedAuthKey: '' });
+  try {
+    const { tenant, plumber } = await plumberOnThePhone();
+    const call = ctx.app.store.state.calls.find((c) => c.role === 'contractor');
+    call.transcript.push({ role: 'agent', text: 'In how many minutes?' }, { role: 'caller', text: 'Maybe 20 minutes' });
+    ctx.app.orchestrator.arrivalFromTranscript(call);
+    assert.equal((await state()).cases[0].eta.minutes, 20);
+    assert.match((await tool(tenant, 'check_case_status')).say_to_caller, /in about 20 minutes/);
+    const answer = await tool(plumber, 'confirm_arrival', { eta_minutes: 40 }, '', '/mcp/plumber');
+    assert.match(answer.say_to_plumber, /40 minutes/);
+    const s = await state();
+    const c = s.cases[0];
+    assert.deepEqual([c.eta.minutes, c.eta.source], [40, 'confirmed']);
+    assert.match(byKind(c, 'notify_tenant').message.body, /in around 40 minutes/);
+    assert.ok(byKind(c, 'owner_email').message.body.includes(c.eta.arrival));
+    assert.ok(byKind(c, 'insurance_report').message.body.includes(c.eta.arrival));
+    assert.ok(s.timeline.some((e) => e.title === 'New arrival time texted to Nikolas Taschler'));
+    assert.match((await tool(tenant, 'log_observation', { observation: 'Water on the floor' })).news_for_caller, /in about 40 minutes/, 'the tenant hears the new time');
+    await tool(plumber, 'confirm_arrival', { eta_minutes: 55 }, '', '/mcp/plumber');
+    assert.equal((await state()).cases[0].eta.minutes, 40, 'a confirmed time stays');
+  } finally {
+    Object.assign(ctx.app.config, { plumberLeg: 'script', mazedAuthKey: '' });
+  }
 });

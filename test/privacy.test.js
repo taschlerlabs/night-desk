@@ -115,3 +115,13 @@ test('numbers in other forms are masked too, and no foreign country code is gues
   for (const raw of ['6600000007', '660 0000007', '4155550123']) assert.equal(tidyPhone(raw), raw, 'never dialed abroad by a guess');
   for (const keep of ['{"date":"2026-12-18"}', '{"at":1766079600000}', '{"ms":0.0431234567}', '{"time":"03:20"}', '{"cost":"EUR 4.600"}']) assert.equal(maskPhones(keep), keep);
 });
+
+test('international numbers with brackets are masked', () => {
+  for (const [raw, rest] of [['+1 (415) 555-0171', '555-0171'], ['(+43) 660 0000007', '0000007'], ['+43 (0)660 0000007', '0000007'], ['+1.415.555.0171', '555.0171']]) {
+    for (const text of [raw, `Call ${raw} now`, JSON.stringify({ detail: raw })]) {
+      const out = maskPhones(text);
+      assert.ok(out.includes('•••') && !out.includes(rest), `${text} -> ${out}`);
+    }
+  }
+  for (const keep of ['+28 s', '+1:05', 'EUR 120 + 85', '(40 minutes)', '2026-12-18T02:40:00+01:00']) assert.equal(maskPhones(keep), keep);
+});

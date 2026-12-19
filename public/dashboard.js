@@ -11,8 +11,6 @@ let manager = 'The manager';
 // What runs the calls, from /api/health: the tenant's model, the plumber's model and the Mazed room.
 let models = { tenant: 'Percept 1 on Mazed', plumber: 'Grok Voice on Mazed', reasoning: 'Grok' };
 let room = '';
-// The story's morning: once the manager has approved, the board reads as the next morning (display only).
-let morning = false;
 // The plumber call is under way (ringing or talking): it leads the board until the arrival is confirmed.
 let plumberLive = false;
 // Any call still open: drafts that already wait stay one row each until the calls end.
@@ -21,6 +19,7 @@ let plumberChannel = '';
 let onCall = [];
 let directory = null;
 let wasClosed = false;
+let wasMorning = false;
 // One-shot animations: the board re-renders on every push, so only what is new this render gets `fresh` or `changed`.
 let lastCaseId = null;
 let lastEta = '';
@@ -48,7 +47,7 @@ const TOOL_LINE = {
   report_unavailable: 'Recorded that the plumber cannot come',
 };
 // Short names for the folded row of done steps.
-const SHORT = { safety_steps: 'Safety steps', call_contractor: 'Plumber called', notify_tenant: 'Tenant texted', notify_neighbor: 'Neighbor warned', owner_email: 'Owner email', insurance_report: 'Insurance report', manager_summary: 'Briefing', ticket: 'Ticket', manager_alert: 'Manager alerted', cost_warning: 'Cost warning' };
+const SHORT = { safety_steps: 'Safety steps', call_contractor: 'Plumber called', notify_tenant: 'Tenant texted', notify_neighbor: 'Neighbor warned', owner_email: 'Owner email', insurance_report: 'Insurance report', manager_summary: 'Briefing', ticket: 'Ticket', manager_alert: 'Manager alerted', contractor_alert: 'Manager alerted', cost_warning: 'Cost warning' };
 const CALL_STATUS = { connecting: 'Connecting', answered: 'Connecting', live: 'Live', ended: 'Ended', missed: 'Missed' };
 
 function classifiedLine(by) {
@@ -156,7 +155,7 @@ function briefing(c, fresh) {
   ].filter(Boolean);
   const lede = c.emergency ? 'One emergency handled overnight.' : 'One case handled overnight.';
   return `<section class="briefing ${fresh}" aria-label="Morning briefing">
-    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · 07:${String(26 + approved.length).padStart(2, '0')}</div>
+    <div class="briefing-kicker">Morning briefing for ${esc(manager)} · ${time(approved.map((a) => a.approvedAt).sort().at(-1), false)}</div>
     <h2 class="briefing-title">Good morning, ${esc(first)}.</h2>
     <p class="briefing-lede">${lede}</p>
     <ul class="briefing-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>
@@ -284,13 +283,6 @@ const since = (at, start) => {
 function renderTimeline(entries, c) {
   const caseId = c?.id;
   const scoped = entries.filter((e) => !caseId || !e.caseId || e.caseId === caseId).slice(-80);
-  // The story's morning (display only): after the approvals the briefing is updated, then the case closes.
-  const closedAt = morning ? scoped.findIndex((e) => e.kind === 'closed') : -1;
-  const approvals = scoped.filter((e) => e.kind === 'approval').length;
-  if (closedAt >= 0 && approvals) {
-    const first = manager.split(' ')[0];
-    scoped.splice(closedAt, 0, { id: 'briefing-updated', at: scoped[closedAt].at, kind: 'briefing', title: 'Briefing updated', reason: approvals > 1 ? `Both approvals added for ${first}` : `The approval added for ${first}` });
-  }
   const relevant = groupPlans(scoped).reverse();
   if (!relevant.length) {
     const d = directory ? `<span class="hint">Company rules and building files loaded: ${directory.buildings} buildings, ${directory.tenants} tenants, ${directory.contractors} contractors.</span>` : '';
@@ -298,19 +290,14 @@ function renderTimeline(entries, c) {
     return `${ghosts}<li class="timeline-empty">Every step Night Desk takes appears here, with its time and the reason.${d}</li>`;
   }
   const start = new Date(scoped[0].at);
-  // The story's morning: the manager reads the briefing at 07:25, approves, and the case closes (display only).
-  const morningEvents = scoped.filter((e) => ['approval', 'briefing', 'closed'].includes(e.kind));
-  const morningTimes = new Map(morningEvents.map((e, i) => [e.id, `07:${String(25 + i).padStart(2, '0')}`]));
+  const morningFrom = scoped.find((e) => e.kind === 'clock')?.at;
   const shown = relevant.slice(0, 5);
   const folded = relevant.length - shown.length;
   const rows = shown
     .map((e, index) => {
       const fresh = !firstRender && !seenEntries.has(e.id);
       seenEntries.add(e.id);
-      const morningAt = morning ? morningTimes.get(e.id) : null;
-      const when = morningAt
-        ? `<div class="time">${morningAt}<span class="since">next morning</span></div>`
-        : `<div class="time">${time(e.at)}<span class="since">${since(e.at, start)}</span></div>`;
+      const when = `<div class="time">${time(e.at)}<span class="since">${morningFrom && e.at >= morningFrom ? 'next morning' : since(e.at, start)}</span></div>`;
       const plan = e.steps?.length > 1;
       const short = plan ? null : shortTitle(e.steps ? `Planned: ${e.steps[0]}` : e.title, { reason: e.reason, actor: e.actor, policy: c?.building?.policy });
       const title = plan ? `Plan ready: ${e.steps.length} steps` : short.title;
@@ -464,7 +451,10 @@ function fitLines(box) {
 function render(state) {
   const c = state.cases.at(-1) || null;
   const calls = c ? state.calls.filter((call) => call.caseId === c.id || c.callIds.includes(call.id)) : state.calls.slice(-1);
-  morning = Boolean(c && c.status === 'closed' && c.actions.some((a) => a.approvedAt));
+  // After the first approval the server's demo clock stands at the next morning (src/rules.js, skipToMorning).
+  const morning = Boolean(c?.nextMorning);
+  if (morning !== wasMorning) syncClock();
+  wasMorning = morning;
   const scriptedRun = state.calls.some((call) => call.channel === 'scripted');
   $('sim').textContent = scriptedRun ? 'Scripted replay · texts simulated' : 'Texts simulated';
   $('sim').classList.toggle('hidden', !state.calls.length);
@@ -605,7 +595,7 @@ async function init() {
 // The clock follows the server's demo clock (the story's night), not the real time.
 let clockOffset = 0;
 const tick = () => {
-  $('clock').textContent = morning ? '07:30' : new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });
+  $('clock').textContent = new Date(Date.now() + clockOffset).toLocaleTimeString('en-GB', { timeZone: 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });
   for (const el of document.querySelectorAll('.elapsed[data-start]')) el.textContent = mmss(Date.now() + clockOffset - Number(el.dataset.start));
 };
 const syncClock = () =>
@@ -613,7 +603,7 @@ const syncClock = () =>
     .then((c) => {
       clockOffset = c.now - Date.now();
       tick();
-      if (!$('office').dataset.fromCase && !morning) $('office').textContent = c.officeOpen ? 'Office open' : 'Office closed';
+      if (!$('office').dataset.fromCase) $('office').textContent = c.officeOpen ? 'Office open' : 'Office closed';
     })
     .catch(() => {});
 syncClock();

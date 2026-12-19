@@ -36,42 +36,63 @@ export function summaryOf(text) {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
-const TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
-const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
-// "twenty five minutes" -> "25 minutes". Only a spelled number right before "minutes" changes.
-function spelledMinutes(text) {
-  const unit = Object.keys(UNITS).join('|');
-  const word = `(?:(${Object.keys(TENS).join('|')})(?:[\\s-]+(${unit}))?|(${Object.keys(TEENS).join('|')})|(${unit}))`;
-  return String(text).replace(new RegExp(`\\b${word}(?=\\s*(?:minutes?|mins?|min\\b))`, 'g'), (m, tens, tensUnit, teen, single) => {
-    if (tens) return String(TENS[tens] + (tensUnit ? UNITS[tensUnit] : 0));
-    return String(teen ? TEENS[teen] : UNITS[single]);
-  });
+const NUMBER_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+const TENS = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+// "twenty five minutes" -> "25 minutes", "two hours" -> "2 hours". Speech recognition writes both forms.
+const withDigits = (text) => text
+  .replace(new RegExp(String.raw`\b(${TENS})[\s-]+(one|two|three|four|five|six|seven|eight|nine)\b`, 'g'), (m, tens, unit) => String(NUMBER_WORDS[tens] + NUMBER_WORDS[unit]))
+  .replace(new RegExp(String.raw`\b(${Object.keys(NUMBER_WORDS).join('|')})\b`, 'g'), (word) => String(NUMBER_WORDS[word]));
+
+// A length of time in minutes: "40 minutes", "half an hour", "1 hour 30 minutes", "1.5 hours". null without one.
+function durationIn(text) {
+  if (/\b(three|3) quarters of an hour\b/.test(text)) return 45;
+  if (/\bquarter (of an|an) hour\b/.test(text)) return 15;
+  if (/\bhalf (an|a) hour\b/.test(text) && !/\bhour and (a )?half\b/.test(text)) return 30;
+  const hours = /\b(\d{1,2}(?:[.,]\d)?|an?)( and a half)? hours?\b( and a half)?(?:(?: and)? (\d{1,2})\s*(?:minutes?|mins?)\b)?/.exec(text);
+  if (hours) return Math.round((/^an?$/.test(hours[1]) ? 1 : Number(hours[1].replace(',', '.'))) * 60) + (hours[2] || hours[3] ? 30 : 0) + Number(hours[4] || 0);
+  // "30 to 40 minutes" counts as 40: the tenant should not wait longer than told.
+  const minutes = /(?<![\d.,:])(\d{1,3})\s*(?:minutes?|mins?)\b/.exec(text);
+  return minutes ? Number(minutes[1]) : null;
 }
 
-// The arrival minutes the plumber named in a call transcript: the plumber's (never the agent's) last statement with
-// a number of minutes from 5 to 240. "40 minutes", "in 40 min", "half an hour" (30), "an hour" (60), a bare "45".
-// Without a clear number, null.
+const REFUSAL = /\b(can't|cannot|can not|won't|unable|not able|not available|no chance|not tonight|not today|tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/;
+const NOT_THE_WAY = /\bago\b|\b(job|repair|work|fix)\b.*\btakes?\b/;
+const ASKS_FOR_TIME = /\bhow (?:many minutes|soon|long|fast|quickly)\b|\bwhen (?:can|could|will) you\b|\barrival time\b/i;
+const NOT_A_TIME = /\b(apartment|apt|unit|number|floor|door|street|o'clock)\b|stra(?:ss|ß)e|\bat \d|\d\s*[:.]\s*\d/;
+const BARE_ANSWER = /^(?:(?:yes|yeah|okay|ok|sure|well|uh|um|about|around|maybe|probably|say|in)[\s,]+)*(\d{1,3})[.!]?$/;
+
+// The arrival minutes the plumber named in a call transcript, 5 to 240, from the plumber's last statement that gives a
+// time or turns the job down. A bare number only counts as the answer to a question for the time, so "Apartment 7,
+// right?" is no arrival. Anything unclear gives null: then the call counts as unconfirmed and the manager is alerted.
 const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee', 'customer', 'plumber']);
 export function minutesFromTranscript(lines) {
-  const said = (Array.isArray(lines) ? lines : []).filter((l) => PLUMBER_ROLES.has(String(l?.role || '').toLowerCase()) && typeof l.text === 'string');
-  for (const line of [...said].reverse()) {
-    const text = line.text.toLowerCase();
-    let minutes = null;
-    // Speech recognition writes "twenty minutes" as words: those count too, only right before "minutes".
-    const counted = /(\d{1,3})\s*(?:minutes?|mins?|min\b)/.exec(spelledMinutes(text));
-    if (counted) minutes = Number(counted[1]);
-    else if (/\b(an hour and a half|one and a half hours?|hour and a half)\b/.test(text)) minutes = 90;
-    else if (/\bhalf an hour\b/.test(text)) minutes = 30;
-    else if (/\b(quarter of an hour|a quarter hour)\b/.test(text)) minutes = 15;
-    else if (/\b(an|one) hour\b/.test(text)) minutes = 60;
-    else {
-      const numbers = text.match(/\b\d{1,3}\b/g) || [];
-      if (numbers.length === 1 && !/\d\s*[:.]\s*\d/.test(text)) minutes = Number(numbers[0]);
+  const said = (Array.isArray(lines) ? lines : []).filter((l) => typeof l?.text === 'string');
+  for (let i = said.length - 1; i >= 0; i -= 1) {
+    if (!PLUMBER_ROLES.has(String(said[i].role || '').toLowerCase())) continue;
+    const text = withDigits(said[i].text.toLowerCase().replace(/[\u2018\u2019]/g, "'")).trim();
+    if (REFUSAL.test(text)) return null;
+    // A question is no promise, unless it offers the time: "Is 40 minutes okay?"
+    const statements = text.split(/(?<=[.!?])\s+/).filter((t) => !NOT_THE_WAY.test(t) && (!t.includes('?') || /\b(ok|okay|fine|all ?right|good)\b/.test(t)));
+    let minutes = statements.map(durationIn).filter((m) => m !== null).at(-1) ?? null;
+    if (minutes === null && answersForTime(said, i, BARE_ANSWER.test(text)) && !NOT_A_TIME.test(text)) {
+      const numbers = statements.join(' ').match(/\b\d{1,3}\b/g) || [];
+      if (numbers.length === 1) minutes = Number(numbers[0]);
     }
-    if (minutes !== null && minutes >= 5 && minutes <= 240) return minutes;
+    if (minutes !== null) return minutes >= 5 && minutes <= 240 ? minutes : null;
   }
   return null;
+}
+
+// Whether the line at `index` answers a question for the arrival time. A line that is nothing but a number may also
+// come a little later, as long as the agent has not asked for anything else since.
+function answersForTime(said, index, bare) {
+  const agent = said.slice(0, index).filter((l) => l.role === 'agent').map((l) => l.text);
+  if (!agent.length) return bare;
+  if (ASKS_FOR_TIME.test(agent.at(-1))) return true;
+  return bare && !agent.at(-1).includes('?') && agent.some((t) => ASKS_FOR_TIME.test(t));
 }
 
 // What the agent says when the picture shows the problem: only a sentence that starts with "Yes, I can see",

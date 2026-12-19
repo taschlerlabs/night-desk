@@ -1,8 +1,6 @@
 // Every text the system writes, always in English. Facts come from the case and the building file, never from a model.
 import { categoryLabel, clockTime, shortName, viennaParts } from './rules.js';
 
-const SENDER = 'Danube View Property Management';
-
 // The demo data has no gender field, so titles come from the invented first names.
 const TITLES = { nikolas: 'Mr.', matthias: 'Mr.', lena: 'Ms.', eva: 'Ms.', mehmet: 'Mr.', thomas: 'Mr.' };
 const surname = (person) => person.name.split(' ').slice(-1)[0];
@@ -55,25 +53,25 @@ const sentence = (text) => {
 const dayMonth = (date) => new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Vienna', month: 'long', day: 'numeric' }).format(date);
 const dayMonthYear = (date) => new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Vienna', month: 'long', day: 'numeric', year: 'numeric' }).format(date);
 
-export function tenantEtaText({ contractor, etaMinutes, arrival, building, water }) {
+export function tenantEtaText({ company, contractor, etaMinutes, arrival, building, water }) {
   const valve = water ? ` If water keeps coming, the main water valve is here: ${building.main_water_valve}.` : '';
-  return `${SENDER}: ${shortName(contractor.company)} is on the way and will be with you at about ${arrival}, in around ${etaMinutes} minutes.${valve}`;
+  return `${company.name}: ${shortName(contractor.company)} is on the way and will be with you at about ${arrival}, in around ${etaMinutes} minutes.${valve}`;
 }
 
-export function tenantCostText({ contractor }) {
-  return `${SENDER}: We have called ${shortName(contractor.company)} for you. Please note that when they open your door, you pay the EUR ${contractor.callout_eur} callout fee and EUR ${contractor.hourly_eur} per hour of work yourself.`;
+export function tenantCostText({ company, contractor }) {
+  return `${company.name}: We have called ${shortName(contractor.company)} for you. Please note that when they open your door, you pay the EUR ${contractor.callout_eur} callout fee and EUR ${contractor.hourly_eur} per hour of work yourself.`;
 }
 
-export function tenantTicketText({ opening }) {
-  return `${SENDER}: We have logged your request. Because it is not an emergency, our office will take care of it on ${opening.en} and get back to you.`;
+export function tenantTicketText({ company, opening }) {
+  return `${company.name}: We have logged your request. Because it is not an emergency, our office will take care of it on ${opening.en} and get back to you.`;
 }
 
-export function neighborWarningText({ neighbor, caller, now, plumberCalled }) {
+export function neighborWarningText({ company, neighbor, caller, now, plumberCalled }) {
   const help = plumberCalled ? ' A plumber has already been called.' : '';
-  return `${SENDER}: ${greeting(now)}, ${formal(neighbor)}. Water is leaking in the apartment above you, ${unitShort(caller.unit)}. Please check your ceiling and walls for water coming through, and keep away from any wet outlets.${help} If water comes into your apartment, please call us back at this number.`;
+  return `${company.name}: ${greeting(now)}, ${formal(neighbor)}. Water is leaking in the apartment above you, ${unitShort(caller.unit)}. Please check your ceiling and walls for water coming through, and keep away from any wet outlets.${help} If water comes into your apartment, please call us back at this number.`;
 }
 
-export function ownerEmail({ caseRecord, building, tenant, contractor, estimate, ownerLimit }) {
+export function ownerEmail({ company, caseRecord, building, tenant, contractor, estimate, ownerLimit }) {
   const owner = building.owner;
   const created = new Date(caseRecord.createdAt);
   const caller = tenant ? `our tenant ${tenant.name} called us from ${unitShort(tenant.unit)}` : 'a tenant called us';
@@ -93,8 +91,8 @@ export function ownerEmail({ caseRecord, building, tenant, contractor, estimate,
     `I will send you the exact costs as soon as we have ${reportOf(contractor)}.`,
     '',
     'Best regards,',
-    'Eva Lindner',
-    SENDER,
+    company.manager,
+    company.name,
   ].join('\n');
   return {
     to: owner.email,
@@ -103,14 +101,14 @@ export function ownerEmail({ caseRecord, building, tenant, contractor, estimate,
   };
 }
 
-export function insuranceReport({ caseRecord, building, tenant, contractor }) {
+export function insuranceReport({ company, caseRecord, building, tenant, contractor }) {
   const created = new Date(caseRecord.createdAt);
   const units = [tenant?.unit, caseRecord.neighborUnit].filter(Boolean).map(unitShort);
   const report = reportOf(contractor);
   const lines = [
     ['Insurer', shortName(building.insurance.insurer)],
     ['Policy number', building.insurance.policy],
-    ['Reported by', `${SENDER}, on behalf of the owner`],
+    ['Reported by', `${company.name}, on behalf of the owner`],
     ['Property', building.address],
     ['Affected units', units.length ? units.join(' and ') : 'Common areas'],
     ['Type of damage', caseRecord.category === 'other_repair' ? 'Other damage' : categoryLabel(caseRecord.category)],
@@ -129,11 +127,11 @@ export function insuranceReport({ caseRecord, building, tenant, contractor }) {
   };
 }
 
-export function managerSummary({ caseRecord, tenant, building, contractor }) {
+export function managerSummary({ company, caseRecord, tenant, building, contractor }) {
   const where = building ? `${street(building.address)}${tenant ? `, ${unitShort(tenant.unit)} (${tenant.name})` : ''}` : 'an unknown address';
   const failed = caseRecord.actions.some((a) => a.kind === 'call_contractor' && a.state === 'failed');
   return [
-    `Good morning, Eva. ${categoryLabel(caseRecord.category)} at ${where}.`,
+    `Good morning, ${company.manager.split(' ')[0]}. ${categoryLabel(caseRecord.category)} at ${where}.`,
     sentence(caseRecord.summaryEn),
     contractor && caseRecord.eta ? `${shortName(contractor.company)} confirmed arrival at about ${caseRecord.eta.arrival}.` : '',
     contractor && !caseRecord.eta && failed ? `${shortName(contractor.company)} did not confirm an arrival time, please follow up.` : '',
@@ -148,4 +146,10 @@ export function fraudAlert({ caseRecord, knownContractor }) {
     ? `Call ${shortName(knownContractor.company)} back on the number on file, ${knownContractor.phone}, before changing anything.`
     : 'Call the company back on the number on file before changing anything.';
   return `A caller on ${caseRecord.callerPhone || 'an unknown number'} asked to change bank details. Nothing was changed. ${callback}`;
+}
+
+// The contractor declined, did not answer or gave no time: what the manager has to know at once.
+export function contractorAlert({ caseRecord, problem }) {
+  const where = [caseRecord.building?.address, caseRecord.tenant?.unit].filter(Boolean).join(', ');
+  return `${caseRecord.contractor.company} ${problem}. ${caseRecord.categoryLabel} at ${where}. Please find another firm.`;
 }

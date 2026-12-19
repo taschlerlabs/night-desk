@@ -26,7 +26,7 @@ These are the working files of the day, kept as they were. They show the plan an
 
 ## What Grok Build did
 
-Grok Build worked from the rules, the plan and the task board in this folder. It reviewed, tested and committed four of the steps, each with the full test suite:
+Grok Build worked from the rules, the plan and the task board in this folder. It reviewed, tested and committed the four steps below, each with the full test suite. Every commit also carries the line `Co-authored-by: Grok Build`, as the event asked. On the other commits, that line doesn't mean that Grok Build wrote them.
 
 - `7802c33`, the plumber dialer: a guard against dialing without an agent or a valid number, a filter that keeps the API key out of errors on the board, and two tests.
 - `9074106`, the dial limits: a bad, negative or unreadable limit keeps the safe default instead of turning the limit off.

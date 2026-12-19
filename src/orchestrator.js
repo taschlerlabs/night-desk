@@ -1,6 +1,6 @@
 // The life of a case: opens it, plans the steps, runs them, holds the drafts for approval and logs the reasons.
 import { classifyCase } from './classify.js';
-import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName } from './rules.js';
+import { CATEGORIES, buildPlan, categoryLabel, classifyByRules, clockTime, mergeClassification, demoNow, estimateCost, isOfficeOpen, nextOfficeOpening, nowMs, rulesNow, safetySteps, shortName, skipToMorning } from './rules.js';
 import * as text from './messages.js';
 import { tidyPhone } from './privacy.js';
 import { etaSystemMessage } from './prompts.js';
@@ -344,7 +344,7 @@ export function createOrchestrator({ config, store, directory }) {
 
   // What the voice agent hears back from create_case.
   function agentView(caseRecord) {
-    const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'manager_summary'];
+    const internal = ['safety_steps', 'ticket', 'fraud_flag', 'manager_alert', 'contractor_alert', 'manager_summary'];
     const mazed = caseRecord.callIds.some((id) => store.getCall(id)?.channel === 'mazed' && store.getCall(id)?.role === 'tenant');
     const fraud = caseRecord.category === 'fraud_attempt';
     const steps = caseRecord.actions.filter((a) => !internal.includes(a.kind));
@@ -420,7 +420,7 @@ export function createOrchestrator({ config, store, directory }) {
     };
   }
 
-  function notifyTenant({ kind }, ctx, by = 'agent') {
+  function notifyTenant({ kind, again = false }, ctx, by = 'agent') {
     const caseRecord = caseOf(ctx);
     if (!caseRecord?.tenant) return { status: 'not_possible', message: 'No known tenant to text.' };
     const tenant = directory.tenant(caseRecord.tenantId);
@@ -435,17 +435,17 @@ export function createOrchestrator({ config, store, directory }) {
       const action = actionOf(caseRecord, 'cost_warning');
       if (!action || !contractor) return { status: 'not_needed' };
       if (action.state === 'done') return { status: 'already_done', message: 'The cost warning is already texted.', text: action.message.body };
-      return sendText(action, text.tenantCostText({ contractor }), `Cost warning texted to ${tenant.name}`, action.reason);
+      return sendText(action, text.tenantCostText({ company: directory.company, contractor }), `Cost warning texted to ${tenant.name}`, action.reason);
     }
     const action = actionOf(caseRecord, 'notify_tenant');
     if (!action) return { status: 'not_needed' };
-    if (action.state === 'done') return { status: 'already_done', message: 'The caller already has the text.', text: action.message.body };
+    if (action.state === 'done' && !again) return { status: 'already_done', message: 'The caller already has the text.', text: action.message.body };
     if (kind === 'ticket' || !caseRecord.emergency) {
-      return sendText(action, text.tenantTicketText({ opening: caseRecord.ticketDue }), `${tenant.name} told when the office takes over`, action.reason);
+      return sendText(action, text.tenantTicketText({ company: directory.company, opening: caseRecord.ticketDue }), `${tenant.name} told when the office takes over`, action.reason);
     }
     if (!caseRecord.eta) return { status: 'pending', message: 'The text goes out by itself once the contractor confirms the arrival time.' };
-    const body = text.tenantEtaText({ contractor, etaMinutes: caseRecord.eta.minutes, arrival: caseRecord.eta.arrival, building: directory.building(caseRecord.buildingId), water: caseRecord.category === 'water_damage' });
-    return sendText(action, body, `Arrival time texted to ${tenant.name}`, 'Contractor confirmed');
+    const body = text.tenantEtaText({ company: directory.company, contractor, etaMinutes: caseRecord.eta.minutes, arrival: caseRecord.eta.arrival, building: directory.building(caseRecord.buildingId), water: caseRecord.category === 'water_damage' });
+    return sendText(action, body, `${again ? 'New arrival' : 'Arrival'} time texted to ${tenant.name}`, again ? 'The contractor named another time' : 'Contractor confirmed');
   }
 
   function notifyNeighbor(args, ctx, by = 'agent') {
@@ -454,7 +454,7 @@ export function createOrchestrator({ config, store, directory }) {
     if (!action) return { status: 'not_needed', message: 'No neighbor below to warn for this case.' };
     if (action.state === 'done') return { status: 'already_done', message: 'The neighbor below is already warned.' };
     const neighbor = directory.tenant(caseRecord.neighborId);
-    const body = text.neighborWarningText({ neighbor, caller: directory.tenant(caseRecord.tenantId), now: demoNow(), plumberCalled: Boolean(actionOf(caseRecord, 'call_contractor')) });
+    const body = text.neighborWarningText({ company: directory.company, neighbor, caller: directory.tenant(caseRecord.tenantId), now: demoNow(), plumberCalled: Boolean(actionOf(caseRecord, 'call_contractor')) });
     const unit = neighbor.unit.split(',')[0];
     setAction(caseRecord, action, 'done', { message: { to: neighbor.phone, body }, detail: `Text to ${neighbor.name}, ${neighbor.unit}`, by });
     log(caseRecord, { kind: 'text', title: `Neighbor below warned: ${neighbor.name}, ${unit}`, detail: body, reason: action.reason });
@@ -480,6 +480,7 @@ export function createOrchestrator({ config, store, directory }) {
 
   function composeDraft(caseRecord, kind) {
     const input = {
+      company: directory.company,
       caseRecord,
       building: directory.building(caseRecord.buildingId),
       tenant: directory.tenant(caseRecord.tenantId),
@@ -513,7 +514,7 @@ export function createOrchestrator({ config, store, directory }) {
   function managerSummary(caseRecord) {
     const action = actionOf(caseRecord, 'manager_summary');
     if (!action) return;
-    const body = text.managerSummary({ caseRecord, tenant: directory.tenant(caseRecord.tenantId), building: directory.building(caseRecord.buildingId), contractor: directory.contractor(caseRecord.contractorId) });
+    const body = text.managerSummary({ company: directory.company, caseRecord, tenant: directory.tenant(caseRecord.tenantId), building: directory.building(caseRecord.buildingId), contractor: directory.contractor(caseRecord.contractorId) });
     const first = action.state !== 'done';
     setAction(caseRecord, action, 'done', { message: { to: directory.company.manager_email, body }, detail: `For ${directory.company.manager}`, by: 'system' });
     if (first) log(caseRecord, { kind: 'action', title: 'Morning summary written for the manager', detail: body, reason: action.reason });
@@ -526,20 +527,27 @@ export function createOrchestrator({ config, store, directory }) {
 
   // ---- Tools for the contractor call --------------------------------------------------------
 
-  function confirmArrival({ eta_minutes: minutes, note }, ctx, { reason = 'Said on the outbound call, written back to the case' } = {}) {
+  // source: confirmed when the agent reported it with the tool, read when our server took it from the transcript.
+  function confirmArrival({ eta_minutes: minutes, note }, ctx, { source = 'confirmed', reason = 'Said on the outbound call, written back to the case' } = {}) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
     if (!caseRecord) return { recorded: false };
-    // The first arrival a contractor call gives stays: a repeat on the same call changes nothing.
-    if (caseRecord.eta && caseRecord.eta.callId === call.id) return { recorded: true, eta_minutes: caseRecord.eta.minutes, arrival: caseRecord.eta.arrival };
     const eta = Math.max(1, Math.round(Number(minutes) || 0));
+    // A confirmed arrival stays, and a repeat on the same call changes nothing. One that was only read from the
+    // transcript gives way to another time: the case, the tenant's text and the waiting drafts follow.
+    const before = caseRecord.eta?.callId === call.id ? caseRecord.eta : null;
+    if (before && (before.source === 'confirmed' || before.minutes === eta)) {
+      if (source === 'confirmed') before.source = source;
+      return { recorded: true, eta_minutes: before.minutes, arrival: before.arrival };
+    }
     const arrival = clockTime(new Date(nowMs() + eta * 60000));
-    caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null, callId: call.id };
+    caseRecord.eta = { minutes: eta, arrival, confirmedAt: demoNow().toISOString(), note: note || null, callId: call.id, source };
     const action = actionOf(caseRecord, 'call_contractor');
     if (action) setAction(caseRecord, action, 'done', { detail: `Arrives at about ${arrival}, in ${eta} minutes` });
-    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} confirmed: ${arrival} (${eta} minutes)`, reason, callId: call.id });
+    log(caseRecord, { kind: 'action', actor: contractorActor(call), title: `${who(caseRecord)} ${before ? 'corrected' : 'confirmed'}: ${arrival} (${eta} minutes)`, reason, callId: call.id });
 
-    notifyTenant({ kind: 'eta' }, { caseId: caseRecord.id }, 'system');
+    if (before && caseRecord.newsTold) delete caseRecord.newsTold.eta;
+    notifyTenant({ kind: 'eta', again: Boolean(before) }, { caseId: caseRecord.id }, 'system');
     refreshDrafts(caseRecord);
     updateSummary(caseRecord);
     scheduleEtaAnnouncement(caseRecord, { eta, arrival });
@@ -558,6 +566,7 @@ export function createOrchestrator({ config, store, directory }) {
       caseRecord.etaAnnouncedAt = demoNow().toISOString();
       store.changed();
     };
+    clearTimeout(etaAnnouncements.get(caseRecord.id)?.timer);
     const delay = config.mock ? Math.max(1, 8000 * config.mockSpeed) : 8000;
     etaAnnouncements.set(caseRecord.id, { run, timer: setTimeout(run, delay) });
   }
@@ -565,13 +574,28 @@ export function createOrchestrator({ config, store, directory }) {
   function reportUnavailable({ reason }, ctx) {
     const call = store.getCall(ctx.callId);
     const caseRecord = store.getCase(call?.caseId);
-    const action = actionOf(caseRecord, 'call_contractor');
-    if (action) setAction(caseRecord, action, 'failed', { detail: `Cannot come: ${reason}` });
-    log(caseRecord, { kind: 'warn', title: `${caseRecord?.contractor?.company} cannot come`, detail: reason, reason: 'The manager has to find another firm' });
-    if (caseRecord) updateSummary(caseRecord);
-    const tenantCall = caseRecord && calls.activeTenantCall(caseRecord.id);
-    if (tenantCall) calls.injectSystem(tenantCall.id, `Update from the system: ${caseRecord.contractor.company} cannot come. The manager is alerted and will organize another firm. Tell the caller honestly and repeat the safety steps.`);
+    if (!caseRecord) return { recorded: false };
+    contractorFailed(caseRecord, { detail: `Cannot come: ${reason}`, title: `${caseRecord.contractor.company} cannot come`, problem: `cannot come${reason ? ` (${String(reason).trim().replace(/\.$/, '')})` : ''}`, callId: call.id });
+    const tenantCall = calls.activeTenantCall(caseRecord.id);
+    if (tenantCall) calls.injectSystem(tenantCall.id, `Update from the system: ${caseRecord.contractor.company} cannot come. The manager has been alerted to find another firm. Tell the caller honestly and repeat the safety steps.`);
     return { recorded: true };
+  }
+
+  // Nobody is coming yet: the manager hears it now, as a step of its own with its time and reason.
+  function contractorFailed(caseRecord, { detail, title, problem, callId }) {
+    const action = actionOf(caseRecord, 'call_contractor');
+    if (action) setAction(caseRecord, action, 'failed', { detail });
+    log(caseRecord, { kind: 'warn', title, reason: 'Nobody is on the way yet', callId });
+    let alert = actionOf(caseRecord, 'contractor_alert');
+    if (!alert) {
+      alert = newAction({ kind: 'contractor_alert', label: `Alert the manager: no ${caseRecord.contractor.trade} yet`, reason: 'The manager has to find another firm' });
+      const summary = caseRecord.actions.findIndex((a) => a.kind === 'manager_summary');
+      caseRecord.actions.splice(summary < 0 ? caseRecord.actions.length : summary, 0, alert);
+    }
+    const body = text.contractorAlert({ caseRecord, problem });
+    setAction(caseRecord, alert, 'done', { detail: body, by: 'system' });
+    log(caseRecord, { kind: 'action', title: 'Manager alerted', detail: body, reason: alert.reason, callId });
+    updateSummary(caseRecord);
   }
 
   // ---- Lifecycle ----------------------------------------------------------------------------
@@ -627,22 +651,20 @@ export function createOrchestrator({ config, store, directory }) {
     // The plumber agent may hang up without confirm_arrival: the minutes the plumber said in the call still count.
     if (!caseRecord.eta && action?.state === 'running') {
       const minutes = minutesFromTranscript(call.transcript);
-      if (minutes) confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { reason: 'Read from the plumber call transcript' });
+      if (minutes) confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { source: 'read', reason: 'Read from the plumber call transcript' });
     }
     etaAnnouncements.get(caseRecord.id)?.run();
     if (action?.state === 'running') {
-      setAction(caseRecord, action, 'failed', { detail: 'Call ended without an arrival time' });
-      log(caseRecord, { kind: 'warn', title: `No arrival time from ${caseRecord.contractor.company}`, reason: 'The manager has to follow up', callId: call.id });
-      updateSummary(caseRecord);
+      contractorFailed(caseRecord, { detail: 'Call ended without an arrival time', title: `No arrival time from ${caseRecord.contractor.company}`, problem: 'gave no arrival time', callId: call.id });
     }
   }
 
   // Mazed's transcript can arrive after our side already ended the plumber call: its minutes still count.
   function arrivalFromTranscript(call) {
     const caseRecord = store.getCase(call?.caseId);
-    if (!caseRecord || caseRecord.eta) return null;
+    if (!caseRecord || caseRecord.eta?.source === 'confirmed') return null;
     const minutes = minutesFromTranscript(call.transcript);
-    return minutes ? confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { reason: 'Read from the plumber call transcript' }) : null;
+    return minutes ? confirmArrival({ eta_minutes: minutes }, { callId: call.id }, { source: 'read', reason: 'Read from the plumber call transcript' }) : null;
   }
 
   function onContractorAnswered(call) {
@@ -660,16 +682,20 @@ export function createOrchestrator({ config, store, directory }) {
 
   function onContractorMissed(call) {
     const caseRecord = store.getCase(call.caseId);
-    const action = actionOf(caseRecord, 'call_contractor');
-    if (action) setAction(caseRecord, action, 'failed', { detail: 'No answer' });
-    log(caseRecord, { kind: 'warn', title: `${caseRecord.contractor.company} did not answer`, reason: 'The manager has to follow up' });
-    updateSummary(caseRecord);
+    if (caseRecord) contractorFailed(caseRecord, { detail: 'No answer', title: `${caseRecord.contractor.company} did not answer`, problem: 'did not answer', callId: call.id });
   }
 
   function approve(caseId, actionId) {
     const caseRecord = store.getCase(caseId);
     const action = caseRecord?.actions.find((a) => a.id === actionId);
     if (!action || action.state !== 'waiting_approval') return null;
+    // The manager approves in the morning. In the demo, the story's clock skips the rest of the night for it, once every
+    // call is over, and the log says so. With the real clock nothing skips.
+    const callsOpen = store.state.calls.some((c) => !['ended', 'missed'].includes(c.status));
+    if (!caseRecord.officeOpen && !callsOpen && !caseRecord.actions.some((a) => a.approvedAt) && skipToMorning(config)) {
+      caseRecord.nextMorning = true;
+      log(caseRecord, { kind: 'clock', title: 'The next morning', reason: 'The demo clock skips the rest of the night' });
+    }
     // Logged before the check, so "Approved" comes before "Case closed" on the timeline.
     Object.assign(action, { state: 'done', actor: directory.company.manager, approvedAt: demoNow().toISOString(), detail: `Approved for ${action.message.to}. Simulated, nothing was sent`, updatedAt: demoNow().toISOString() });
     log(caseRecord, { kind: 'approval', actor: directory.company.manager, title: `Approved: ${action.label}`, reason: 'One click by the manager' });

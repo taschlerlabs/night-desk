@@ -33,6 +33,15 @@ export function startDemoClock(config) {
   clockOffset = config && config.clock ? new Date(config.clock).getTime() - Date.now() : 0;
   clockStarted = true;
 }
+// The story's clock can skip the rest of the night: to 07:25 on the next morning. Real time never skips.
+export function skipToMorning(config) {
+  if (!config.clock || !clockStarted) return false;
+  const { hour, minute } = viennaParts(demoNow());
+  const minutesUntil = (7 * 60 + 25 - (hour * 60 + minute) + 24 * 60) % (24 * 60);
+  if (minutesUntil > 14 * 60) return false;
+  clockOffset += minutesUntil * 60000;
+  return true;
+}
 export const nowMs = () => Date.now() + clockOffset;
 export const demoNow = () => new Date(nowMs());
 
@@ -105,6 +114,9 @@ export function detectLanguage(text, fallback = 'en') {
   return (lower.match(/\b(i|the|and|my|is|it|this|from|please)\b/g) || []).length >= 2 ? 'en' : fallback;
 }
 
+// Somebody broke in, is trying to or is inside. "The window is broken in the kitchen" is none of these.
+const BREAK_IN = /\b(a|an attempted|the) break[- ]in\b(?! (the|my|our)\b)|\bbreak-in\b|\b(break|breaking|breaks|broke|broken) into\b|\b(someone|somebody|they|he|she|burglars?|men|man|people|thieves|who)\b.{0,25}\b(break|breaking|broke|broken) in\b|burglar|intruder|crowbar|\bforced (my|the|our) (door|window|lock)\b|einbruch|einbrecher|eingebrochen/;
+
 // Keyword classifier: used in mock mode and whenever Grok is unavailable or too slow.
 export function classifyByRules(description, { language } = {}) {
   const text = String(description || '').toLowerCase();
@@ -130,13 +142,17 @@ export function classifyByRules(description, { language } = {}) {
   if (has(text, /(iban|\bbank (details|data|account|transfer)|\bchang\w*\b.{0,20}\bbanks?\b|\bnew bank\b|\bbank\b.{0,20}\bchang|account (details|number)|konto\b|bankverbindung|bankdaten|ueberweis|überweis|payment details)/)) {
     return hit({ category: 'fraud_attempt', urgency: 'immediate', notify: ['manager_alert'], summary_en: 'Caller asked to change bank or payment details', reasoning: 'Requests to change bank details by phone are a known fraud pattern, so they are never changed on a call.' });
   }
-  if (has(text, /(\bgas\b|gasgeruch|smell of gas)/)) {
+  // A question about the gas bill is no alarm, unless something smells or leaks as well.
+  const gasPaperwork = has(text, /(\bbill|invoice|meter reading|contract|supplier|gas station|rechnung)/) && !has(text, /(smell|smelt|leak|hiss|odou?r|stink|geruch|riecht|strömt)/);
+  if (has(text, /(\bgas\b|gasgeruch|smell of gas)/) && !gasPaperwork) {
     return hit({ category: 'gas', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.gas, notify: ['tenant_text', 'manager_alert'], summary_en: 'Smell of gas in the apartment', reasoning: 'A smell of gas is always an emergency under the company rules.' });
   }
   // Smoke or fire. A detector that only beeps for a new battery is not a fire, and the word battery
   // must not hide a real one ("fire in the battery room", "smoke, and the alarm is beeping").
   const withoutAlarm = text
     .replace(/\b(smoke|fire)\s*(detectors?|alarms?)\b/g, ' ')
+    .replace(/\bfire\s*(extinguishers?|escapes?|doors?|drills?|exits?|inspections?|safety|insurance)\b/g, ' ')
+    .replace(/\b(neighbou?rs?|someone|somebody|people|tenants?|he|she|they)\b.{0,20}\bsmoking\b|\bsmoking (on|in) (the|my|his|her|their) (balcony|stairwell|hallway|entrance)\b/g, ' ')
     .replace(/\b(rauchmelder|brandmelder|feueralarm)\b/g, ' ');
   if (has(withoutAlarm, /\b(fire|smoke|smoking|flames|burning|rauch|feuer|brennt)\b/)) {
     return hit({ category: 'fire', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.fire, notify: ['tenant_text', 'manager_alert'], summary_en: 'Smoke or fire in the building', reasoning: 'Fire and smoke are always an emergency under the company rules.' });
@@ -164,7 +180,13 @@ export function classifyByRules(description, { language } = {}) {
   if (has(text, /(hot water|warm water|warmwasser|warmes wasser)/) && !has(text, activeLeak)) {
     return hit({ contractor_trade: 'plumber', summary_en: 'No hot water', reasoning: 'No hot water is a repair for the next working day under the company rules.' });
   }
-  const strongLeak = has(text, /(burst pipe|pipe (has )?burst|pipe is leaking|leaking pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|overflow|rohrbruch|undicht|geplatzt|überschwemm)/);
+  // No water at all is a repair. Any sign of a leak or of wet floors in the same report still makes it an emergency.
+  const noWater = /\b(no|without any) (running |cold |tap )?water\b|\bwater (isn't|is not|doesn't|does not|won't|stopped) (com|run|flow|work)\w*|\bkein wasser\b/;
+  const realLeak = /(\bleak|\bburst|\bflood|drip|\bpipe|everywhere|pouring|gushing|spraying|overflow|tropf|geplatzt|undicht|rohr)/;
+  if (has(text, noWater) && !has(text, realLeak) && !has(text, wetPlace)) {
+    return hit({ contractor_trade: 'plumber', summary_en: 'No running water', reasoning: 'No running water is a repair for the next working day under the company rules.' });
+  }
+  const strongLeak = has(text, /(burst pipe|break in the (water )?pipe|pipe (has )?burst|pipe is leaking|leaking pipe|\bleak|\bburst|\bflood(?:ing|ed|s)?\b|overflow|rohrbruch|undicht|geplatzt|überschwemm)/);
   if ((has(text, /(water|wasser)/) && (has(text, activeLeak) || has(text, wetPlace))) || strongLeak) {
     return hit({
       category: 'water_damage',
@@ -178,15 +200,16 @@ export function classifyByRules(description, { language } = {}) {
       reasoning: 'Running water outside office hours is an emergency under the company rules.',
     });
   }
-  if (has(text, /(break[- ]in\b|\bbroken? in(to)?\b|burglar|einbruch|eingebrochen)/)) {
+  if (has(text, BREAK_IN)) {
     return hit({ category: 'break_in', emergency: true, urgency: 'immediate', safety_actions: CATEGORY_SAFETY.break_in, contractor_trade: 'locksmith', notify: ['tenant_text', 'insurance_report', 'manager_alert'], summary_en: 'Break-in at the apartment', reasoning: 'A break-in is an emergency under the company rules.' });
   }
   if (has(text, /(locked out|lock(ed)? (myself|herself|himself|themselves|ourselves) out|locked myself|lost my keys?|keys? (is|are) (still )?inside|ausgesperrt|schlüssel|schluessel)/)) {
     return hit({ category: 'locked_out', emergency: true, urgency: 'immediate', contractor_trade: 'locksmith', tenant_pays: true, summary_en: 'Tenant locked out of the apartment', reasoning: 'Being locked out is an emergency under the company rules, and the tenant pays the locksmith.' });
   }
   if (has(text, /(heating|\bheater|no heat\b|heizung|radiator|heizkörper)/)) {
-    const degrees = /(\d{1,2})\s*(°|grad|degrees)/.exec(text);
-    const cold = (degrees && Number(degrees[1]) < 15) || has(text, /(freezing|eiskalt|no heat)/);
+    const degrees = /(?<![\d.,])(\d{1,2}(?:[.,]\d+)?)\s*(°|grad|degrees)/.exec(text);
+    const spelledCold = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen) degrees\b/.test(text) && !/\b(twenty|thirty)[ -]\w+ degrees\b/.test(text);
+    const cold = (degrees && Number(degrees[1].replace(',', '.')) < 15) || spelledCold || has(text, /(freezing|eiskalt|no heat)/);
     return hit({ category: 'heating_failure', emergency: Boolean(cold), urgency: cold ? 'immediate' : 'next_working_day', contractor_trade: 'plumber', summary_en: 'Heating failure', reasoning: cold ? 'A heating failure below 15 C is an emergency under the company rules.' : 'A heating problem above 15 C waits for the next working day.' });
   }
   if (has(text, /(power|strom|socket|steckdose|electric|sparks|funken|fuse|sicherung)/)) {
