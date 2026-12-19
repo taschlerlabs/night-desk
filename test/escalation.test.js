@@ -78,7 +78,7 @@ test('a model may raise a case, never lower it', () => {
   assert.deepEqual([merged({ category: 'other_repair', emergency: false }, 'I smell gas').category, merged({ category: 'other_repair', emergency: false }, 'I smell gas').emergency], ['gas', true]);
   const raised = merged({ category: 'gas', emergency: true, safety_actions: [] }, 'There is no hot water');
   assert.deepEqual([raised.category, raised.contractor_trade, raised.safety_actions], ['gas', 'none', ['leave_building', 'ventilate_no_flames', 'call_112']]);
-  const unsure = merged({ category: 'other_repair', emergency: false }, 'The balcony railing is loose');
+  const unsure = merged({ category: 'other_repair', emergency: false }, 'The door frame is crooked');
   assert.deepEqual([unsure.category, unsure.needs_person], ['other_repair', true], 'its category stands, and the manager is alerted all the same');
   assert.equal(merged({ category: 'other_repair', emergency: true }, 'The bathroom tap drips').needs_person, true, 'an emergency without a category');
   // Whatever is combined, in whatever order, the result is at least as serious as both.
@@ -157,7 +157,7 @@ test('one harmless word makes no ticket: every part of the report has to be harm
     'The thermostat is set to 22 degrees but it is freezing in here', 'There is water in the fuse box', 'There is a power cable hanging down in the hallway', "Somebody is lying in the parking garage and doesn't move",
     'My neighbor is beating his wife, there is a lot of noise', 'There is a noise at my door, somebody is trying to open it', 'I rent apartment 12 and part of the ceiling came down', 'The door fell shut. Do you have a spare key?',
     'The tap broke off and water is running all over the kitchen', 'The toilet is clogged and water is running over the rim', 'My daughter burned herself with hot water', 'I have no hot water and there is a crack in the wall',
-    'The power is out and my mother fell in the dark', 'The power is out, my husband needs power for his dialysis', 'My husband needs power for his dialysis and the power is out', 'There is a man hiding in the laundry room', 'Someone is hiding in the laundry room', 'My neighbor fell in the dark, the light bulb is out',
+    'The power is out and my mother fell in the dark', 'The power is out, my husband needs power for his dialysis', 'My husband needs power for his dialysis and the power is out', 'There is a man hiding in the laundry room', 'Someone is hiding in the laundry room', 'Someone is crying in the laundry room', "The power is out and he can't move", 'The power is out and she needs help', 'My neighbor fell in the dark, the light bulb is out',
   ]) assert.ok(severity(classifyByRules(text)) > 0, text);
   for (const text of [
     'Can someone look at the mailbox tomorrow?', 'I live on the second floor and I have no water', 'There is no hot water, only cold water is coming out', 'Hi, I live in apartment 12 on the third floor. I need a second key for the mailbox, please.',
@@ -262,10 +262,10 @@ test('a lockout, then a burst pipe: nobody claims that the locksmith helps with 
   assert.match(byKind(c, 'insurance_report').message.body, /Contractor: Not yet assigned/);
 });
 
-test('a later line that no rule covers raises a ticket, small talk does not', async () => {
+test('a later hazard raises a ticket, an ordinary answer does not', async () => {
   const tool = await agent();
   await tool('create_case', { description: 'The bathroom tap has been dripping since yesterday.' });
-  for (const text of ['Yes, this is Nikolas Taschler from Apartment 7.', 'Okay, thanks.', 'Can you send someone tomorrow?', 'It drips all night']) {
+  for (const text of ['Yes, this is Nikolas Taschler from Apartment 7.', 'Okay, thanks.', 'Can you send someone tomorrow?', 'It drips all night', "I'll be home tomorrow.", 'The one in the bathroom.', "It's Taborstrasse 14 in Vienna.", 'You can reach me on this number.', 'No, everything else is fine.', 'Have a good night.', 'Okay, I will wait for the office']) {
     callerSays(text);
     assert.equal(byKind(await theCase(), 'ticket').state, 'done', text);
   }
@@ -293,7 +293,7 @@ test('a caller who hangs up before a case is open is not lost', async () => {
     return theCase();
   };
   for (const text of ['The balcony is falling down', 'Please help']) assert.equal(byKind(await hangUpAfter(text), 'manager_alert')?.state, 'done', text);
-  for (const text of ['Hello? Can you hear me?', 'Hello', 'Good evening. Is anybody there?', 'Okay, thanks, bye.']) assert.equal(await hangUpAfter(text), undefined, text);
+  for (const text of ['Hello? Can you hear me?', 'Hello, can anybody hear me?', 'Hi there.', 'Uh, hello?', 'Thanks a lot, bye', 'Hello', 'Good evening. Is anybody there?', 'Okay, thanks, bye.']) assert.equal(await hangUpAfter(text), undefined, text);
 });
 
 test('a medical emergency: the caller hears 144 and 112, the manager is alerted, nobody says it can wait', async () => {
@@ -317,9 +317,11 @@ test('arrival time: each clause counts for itself, and anything unclear is asked
   for (const text of ["All right, I won't be long", "Tell him he can't use the water until I'm there", "I can't park in front of the house", "I won't need the key"]) assert.deepEqual(answer(text), {}, text);
   for (const text of ["I can't say exactly, about 40 minutes", "40 minutes, I can't make it any faster", "I won't be long, 40 minutes", "I'll leave now and be there in 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
   for (const text of ["Sorry, my car broke down, I'm out", "Actually forget it, I don't have time", "I won't be able to come"]) assert.deepEqual(answer(text), { refused: true }, text);
-  for (const text of ["I can't right now, but maybe in an hour", 'An hour or two', 'An hour or more']) assert.deepEqual(answer(text), { unclear: true }, text);
+  for (const text of ['Give me 10 minutes, I will call you back', 'An hour, maybe two', "I can't get there in less than 40 minutes", 'An hour or two', 'An hour or more']) assert.deepEqual(answer(text), { unclear: true }, text);
   for (const text of ["I can't come tonight, I'll call you in 30 minutes", "I can't come, but I'll let you know in 10 minutes", "I'm not going to come after all", "I'm not going to make it tonight"]) assert.deepEqual(answer(text), { refused: true }, text);
-  assert.deepEqual(answer("I can't make it in 20 minutes"), { unclear: true, not: 20 });
+  for (const text of ["I can't make it in 20 minutes", "I can't do 20 minutes", "20 minutes won't work", '20 minutes is not possible', 'No way I can do 20 minutes']) assert.deepEqual(answer(text), { unclear: true, not: 20 }, text);
+  for (const text of ["I'll come in 40 minutes and ring the bell", "40 minutes, I'll call you when I'm close", "Text me the address and I'll come in 40 minutes", "I can't come right now. I can do 40 minutes.", "I can't come right now, give me 40 minutes", 'Let me check, yes, 40 minutes', "I'm not going to need help, 40 minutes"]) assert.deepEqual(answer(text), { minutes: 40 }, text);
+  for (const text of ["I'm not going to be able to make it", "Sorry, I'm afraid I can't"]) assert.deepEqual(answer(text), { refused: true }, text);
   assert.deepEqual(answer("I'll call you back in 30 minutes"), {}, 'no arrival time, and nothing to guess from');
   assert.deepEqual(answer("I'm not going to be long, 40 minutes"), { minutes: 40 });
   assert.deepEqual(answer('An hour or so'), { minutes: 60 });
@@ -327,6 +329,14 @@ test('arrival time: each clause counts for itself, and anything unclear is asked
   assert.equal(takesBack([p('40 minutes'), p("I'm not going to come after all"), { role: 'agent', text: 'So the 40 minutes no longer work?' }, p('Right, sorry')], 40), true, 'the agent only repeats the old time');
   assert.equal(takesBack([p('40 minutes'), p("Sorry, I can't make it in 40 minutes")], 40), true);
   assert.equal(arrivalFrom([p('40 minutes'), p("I'll call you in 10 minutes, when I'm close")]).minutes, 40);
+  // Kept: no refusal of this time, or a new agreement after it.
+  const g = (text) => ({ role: 'agent', text });
+  for (const lines of [
+    [p('40 minutes'), g('Is there any way to be faster?'), p("No, I can't get there in less than 40 minutes.")],
+    [p('40 minutes'), g('Can you see the house number?'), p("No, I can't.")],
+    [p("I can't come right now, give me 40 minutes"), g('40 minutes, right?'), p('Yes'), p('Bye.')],
+    [g('The tenant needs help within 40 minutes. Can you come?'), p("I can't come tonight."), g('Would 40 minutes be possible?'), p('Okay, yes.')],
+  ]) assert.equal(takesBack(lines, 40), false, lines.at(-1).text);
   assert.equal(takesBack([p("40 minutes, no wait, I can't")], 40), true, 'in one breath');
   assert.equal(takesBack([{ role: 'agent', text: 'In how many minutes?' }, p('40'), { role: 'agent', text: 'Great, thank you.' }, p("Oh sorry, I can't come after all")], 40), true, 'a bare number was the time');
   assert.equal(takesBack([p('40 minutes'), p("No, sorry, I can't come after all")], 40), true);

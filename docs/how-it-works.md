@@ -52,9 +52,9 @@ The plumber's agent has its own four: `get_case_brief`, `confirm_arrival`, `repo
 
 Four principles hold for every case:
 
-1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious, but never less serious. They can also add a problem, a model only one that is at least as serious as what the rules found. A disagreement between a model and the rules puts a "Manager review" badge on the case.
-2. **Danger comes first.** The rules look for danger to people before anything else, so a fire gets help first, even when the caller also asks for new bank details. Those are never changed on a call. In the same sentence as an emergency, the request isn't flagged and stays in the transcript. In a later sentence, it is flagged as well.
-3. **When in doubt, a person decides.** A report becomes a ticket only if every part of it is harmless, such as a dripping tap or a question about a bill, and only as long as nothing else comes up on the call. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger. On a case that is already more than a ticket, a later sentence that no rule covers stays in the transcript, unless it names a threat or the agent opens it with `create_case`.
+1. **A case is only ever raised.** The company rules read what the caller says. A later sentence, the camera or a model can make a case more serious, but never less serious. They can also add a problem, a model only one that is at least as serious as what the rules found. If the agent or Grok disagrees with the rules when the case opens, it gets a "Manager review" badge.
+2. **Danger comes first.** The rules look for danger to people before anything else, so a fire gets help first, even when the caller also asks for new bank details. Those are never changed on a call. A request that comes after the case is open is flagged as well. One that comes before, together with the emergency, stays in the transcript.
+3. **When in doubt, a person decides.** A report becomes a ticket only if every part of it is harmless, such as a dripping tap or a question about a bill. A report that no rule covers alerts the manager at once, and the caller hears to call 112 if anyone is in danger.
 4. **A refusal wins.** If the plumber takes back a time, it disappears from the case and from drafts that still wait. The tenant gets a new text, and the manager an alert. A draft that was already approved isn't changed, so the alert points to it.
 
 The rules in detail:
@@ -83,6 +83,7 @@ The rules in detail:
 - The rules are keyword patterns in English, with a few in German. They can miss an unusual sentence and can raise a false alarm. That is why an unclear report goes to a person.
 - The alert to the manager appears on the board only. Like the texts and emails, it isn't sent anywhere.
 - A case has one contractor. A second problem, such as a lockout during a burst pipe, alerts the manager instead of calling a second firm.
+- Once a case is open, a later sentence raises it only if it names an emergency, a threat or a hazard the rules know, such as "loose" or "coming down". Anything else stays in the transcript, unless the agent calls `create_case` again. The agent is told to do that for anything new.
 - A second harmless request on the same call stays in the transcript and gets no step of its own.
 - The board shows the newest case. An older one is still in `/api/state` and can be closed through the API.
 - On Mazed, nothing can be pushed into a running call. The agent says news with its next tool result.

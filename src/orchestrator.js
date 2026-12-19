@@ -224,8 +224,8 @@ export function createOrchestrator({ config, store, directory }) {
     return true;
   }
 
-  // Every new line of the caller, alone and together with everything before it. A ticket stays one only as long as the
-  // whole report is harmless. Any other case is raised by a company rule, not by "I turned it off".
+  // Every new line of the caller, alone and together with everything before it. Only a company rule raises the case here:
+  // "The one in the bathroom" matches none, and is no reason to wake the manager.
   function hearCaller(caseRecord, call) {
     const lines = call.transcript.filter((l) => l.role === 'caller').map((l) => l.text);
     const fresh = lines.slice(call.heard || 0);
@@ -233,8 +233,7 @@ export function createOrchestrator({ config, store, directory }) {
     for (const words of fresh) {
       caseRecord.sourceText = `${caseRecord.sourceText}. ${words}`.slice(-2000);
       for (const [found, alone] of [[classifyByRules(words), true], [classifyByRules(caseRecord.sourceText), false]]) {
-        const ticket = severity(caseRecord.classification) === 0;
-        if (found.matched || (ticket && !alone)) raise(caseRecord, found, { words, call, alone });
+        if (found.matched) raise(caseRecord, found, { words, call, alone });
       }
     }
   }

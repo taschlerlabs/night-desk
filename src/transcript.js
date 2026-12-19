@@ -50,26 +50,36 @@ function durationsIn(text) {
 
 // A refusal is about coming. "I can't park in front of the house" and "I can't make it any faster" are none.
 const COMING = String.raw`(?:come|coming|make it|be there|get there|get to you|do it|do this|do that|help|take (?:it|the job|this)|drive|go there)`;
+const NO_FASTER = String.raw`(?! (?:any |much )?(?:faster|sooner|earlier|quicker|before))`;
 const REFUSAL = new RegExp([
-  String.raw`\b(?:can't|cannot|can not|won't|will not|couldn't|(?:not|un)able to|no longer)\b(?:(?:\s+\w+){0,3}?\s+${COMING}|\s+(?:right now|tonight|today|any ?more))\b(?! (?:any |much )?(?:faster|sooner|earlier|quicker|before))`,
-  String.raw`\bnot (?:going to|gonna)\b(?:\s+\w+){0,2}?\s+${COMING}\b(?! (?:any |much )?(?:faster|sooner|earlier|quicker|before))`,
+  String.raw`\b(?:can't|cannot|can not|won't|will not|couldn't|(?:not|un)able to|no longer)\b(?:(?:\s+(?!need|want)\w+){0,3}?\s+${COMING}|\s+(?:tonight|today|any ?more))\b${NO_FASTER}`,
+  String.raw`\bnot (?:going to|gonna)\b(?:\s+(?!need|want)\w+){0,4}?\s+${COMING}\b${NO_FASTER}`,
   String.raw`\bi(?:'m| am) (?:out|not (?:coming|available|working|on duty))\b|\bnot coming\b|^(?:not available|unavailable|no chance|not tonight|not today)\b`,
-  String.raw`^(?:(?:no|oh|sorry|actually|unfortunately|then|but)\s+)*(?:i|we) (?:really |just )?(?:can't|cannot|won't)(?: (?:sorry|after all|then|actually))*$`,
   String.raw`\b(?:have to|must|need to|got to) cancel\b|\bforget it\b|\b(?:don't|do not) have (?:the |any )?time\b|\bno time (?:tonight|today)\b`,
   String.raw`\b(?:car|van|truck) (?:broke|has broken|is broken|won't start)\b|\b(?:find|call|ask|try|get|need) (?:someone|somebody|another) (?:else|plumber|firm|company)\b`,
 ].join('|'));
+// "I can't." alone answers the question before it. "I can't right now" leaves open when.
+const BARE_NO = /\b(?:i|we) (?:really |just )?(?:can't|cannot|won't)(?: (?:sorry|after all|then|actually))*$/;
+const NOT_NOW = /\b(?:right now|just now|at the moment|immediately|just yet|yet)\b/;
 // "I can come tomorrow" is a no for tonight. "I have another job tomorrow" says nothing.
 const LATER = String.raw`(?:tomorrow|next week|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b`;
 const ANOTHER_DAY = new RegExp(String.raw`^(?:(?:yes|no|maybe|only|not before|actually|sorry)[\s,]+)*${LATER}|\b(?:come|coming|be there|make it|do it|earliest|not before|better)\b.{0,20}\b${LATER}`);
-const ARRIVES = /\b(?:be there|be with you|be at|arrive|get there|at the door|at your)\b/;
-// After "I can't" in the same breath, only a clause like this names a new time. Any other time there is unclear.
-const OFFER = new RegExp(String.raw`${ARRIVES.source}|\b(?:come|make it|works?|possible)\b`);
-// "I'll call you in 30 minutes" is no arrival.
-const CALLBACK = /\b(?:call|ring|phone|text|message|let you know|get back to you)\b/;
-const OPEN_END = /\bhours? or (?:\d|more|longer)\b/;
 const NOT_THE_WAY = /\bago\b|\b(?:job|repair|work|fix)\b.*\btakes?\b/;
+
+// When a clause with a time in it is no clear arrival time.
+const ARRIVES = /\b(?:be there|i'm there|be with you|be at|arrive|get there|at the door|at your|come|coming)\b/;
+const NEGATED = /n't\b|\b(?:cannot|not|never|no way|unable|impossible|no longer)\b/;
+const RULED_OUT = /\b(?:can't|cannot|won't|not able to|no way (?:i|we) can) (?:do|make|manage|be there|get there|come)\b(?: it| there)?(?: in)?(?: the| those)? \d|\d+ (?:minutes?|mins?|hours?) (?:won't|doesn't|don't|isn't|aren't|is not|are not|is no longer|no longer)\b/;
 // Minutes until the plumber leaves, finishes or has driven are not the minutes until the arrival.
 const ONE_LEG = /\b(?:leave|leaving|head out|set off|get going|start|drive|driving|finish\w*|done here|wrap up)\b/;
+const OPEN_END = /\bhours? or (?:\d|more|longer)\b|^(?:or|maybe|perhaps|could be|even) (?:\d+|more|longer)$/;
+// "I'll call you in 30 minutes" and "I'll know in 10" are no arrival. "I'll call you when I'm close" changes nothing.
+const CALLBACK = /\b(?:call|ring|text|phone|message) (?:you|him|her|them|back)\b|\btell you\b|\bget back to\b|\blet you know\b/;
+const NOT_YET_SURE = /\b(?:know|check|ask|see)\b/;
+const COURTESY = /\b(?:when|once|before|if)\b/;
+// After "I can't come" in the same breath, only a clause like this names a new time.
+const OFFER = new RegExp(String.raw`${ARRIVES.source}|\b(?:i can|i could|we can|make it|works?|possible)\b`);
+
 const ASKS_FOR_TIME = /\bhow (?:many minutes|soon|long|fast|quickly)\b|\bwhen (?:can|could|will) you\b|\barrival time\b/i;
 const NOT_A_TIME = /\b(apartment|apt|unit|number|floor|door|street|o'clock)\b|stra(?:ss|ß)e|\bat \d|\d\s*[:.]\s*\d/;
 const BARE_ANSWER = /^(?:(?:yes|yeah|okay|ok|sure|well|uh|um|about|around|maybe|probably|say|in)[\s,]+)*(\d{1,3})[.!]?$/;
@@ -78,71 +88,92 @@ const PLUMBER_ROLES = new Set(['caller', 'contractor', 'user', 'human', 'callee'
 
 // What the plumber said about coming, from the last statement that says anything about it: { minutes } for a clear time
 // of 5 to 240 minutes, { refused: true } or { unclear: true }, each with the index of the line. not is a time the plumber
-// ruled out without naming another. null when nothing was said. Each clause counts for itself: "I can't make it in 20 minutes, but 40 works" is 40, and a refusal at the end wins.
+// ruled out without naming another. null when nothing was said. Each clause counts for itself: "I can't make it in 20
+// minutes, but 40 works" is 40, and a refusal at the end wins. Whatever isn't clearly an arrival time is unclear.
 export function arrivalFrom(lines) {
   const said = Array.isArray(lines) ? lines : [];
   for (let index = said.length - 1; index >= 0; index -= 1) {
-    if (!PLUMBER_ROLES.has(String(said[index]?.role || '').toLowerCase()) || typeof said[index].text !== 'string') continue;
-    const answer = answerIn(plainText(said[index].text), (bare) => answersForTime(said, index, bare));
+    if (!isPlumber(said[index])) continue;
+    const answer = answerIn(plainText(said[index].text), said, index);
     if (answer) return { ...answer, index };
   }
   return null;
 }
 export const minutesFromTranscript = (lines) => arrivalFrom(lines)?.minutes ?? null;
 
-const plainText = (text) => withDigits(String(text).toLowerCase().replace(/[\u2018\u2019]/g, "'")).trim();
+const isPlumber = (line) => PLUMBER_ROLES.has(String(line?.role || '').toLowerCase()) && typeof line.text === 'string';
+const plainText = (text) => withDigits(String(text).toLowerCase().replace(/[\u2018\u2019]/g, "'")).replace(/\b(?:no|not a) problem\b/g, 'okay').trim();
 
-function answerIn(text, asked) {
+function answerIn(text, said, index) {
   // A question is no promise, unless it offers the time: "Is 40 minutes okay?"
   const statements = text.split(/(?<=[.!?])\s+/).filter((t) => !NOT_THE_WAY.test(t) && (!t.includes('?') || /\b(ok|okay|fine|all ?right|good)\b/.test(t)));
-  const clauses = statements.flatMap((t) => t.split(/[;.!?]+(?=\s|$)|,\s+|\s+(?=but\b)/)).map((t) => t.trim()).filter(Boolean);
+  const clauses = statements.flatMap((t) => t.split(/[;.!?]+(?=\s|$)|,\s+|\s+(?=but\b)|\s+and (?=i'll (?:call|text|ring|phone)\b)/)).map((t) => t.trim()).filter(Boolean);
+  const callsBack = clauses.some((c) => CALLBACK.test(c) && !COURTESY.test(c) && !ARRIVES.test(c));
   let refused = false;
+  let unclear = false;
   let not = null;
   let times = [];
   for (const clause of clauses) {
     const named = durationsIn(clause);
     const bare = BARE_OFFER.exec(clause)?.[1];
     if (!named.length && bare) named.push(Number(bare));
-    const hasTime = named.length > 0;
-    if (REFUSAL.test(clause) || ANOTHER_DAY.test(clause)) {
-      // "I can't make it in 20 minutes" rules out that time only. Without a time, it takes back all of them.
-      if (hasTime) not = named[0];
-      else {
+    if (!named.length) {
+      if (OPEN_END.test(clause) && times.length) unclear = true;
+      const no = REFUSAL.test(clause) || ANOTHER_DAY.test(clause) || (BARE_NO.test(clause) && answersAboutComing(said, index));
+      if (no && !NOT_NOW.test(clause)) {
         refused = true;
+        unclear = false;
         times = [];
       }
-    } else if (hasTime && (ARRIVES.test(clause) || !CALLBACK.test(clause))) {
-      const clear = (!refused || OFFER.test(clause)) && (!ONE_LEG.test(clause) || ARRIVES.test(clause)) && !OPEN_END.test(clause);
-      // "I can't come tonight, I'm 90 minutes away" stays a refusal.
-      if (refused && !clear && !clause.startsWith('but')) continue;
+      continue;
+    }
+    const arrives = ARRIVES.test(clause);
+    if (NEGATED.test(clause)) {
+      if (RULED_OUT.test(clause)) [not] = named;
+      else unclear = true;
+    } else if ((CALLBACK.test(clause) || NOT_YET_SURE.test(clause)) && !arrives) continue;
+    else if (refused && !OFFER.test(clause)) continue;
+    else {
       refused = false;
-      times.push(...(clear ? named : [NaN]));
+      if (OPEN_END.test(clause) || (ONE_LEG.test(clause) && !arrives) || (callsBack && !arrives)) unclear = true;
+      times.push(...named);
     }
   }
   if (refused) return { refused: true };
   if (times.length) {
-    const clear = new Set(times).size === 1 && times[0] >= 5 && times[0] <= 240;
+    const clear = !unclear && new Set(times).size === 1 && times[0] >= 5 && times[0] <= 240;
     return clear ? { minutes: times[0] } : { unclear: true };
   }
   if (not !== null) return { unclear: true, not };
+  if (unclear) return { unclear: true };
   if (durationsIn(text).length) return null;
   // A bare number only counts as the answer to a question for the time, so "Apartment 7, right?" is no arrival.
-  if (NOT_A_TIME.test(text) || !asked(BARE_ANSWER.test(text))) return null;
+  if (NOT_A_TIME.test(text) || !answersForTime(said, index, BARE_ANSWER.test(text))) return null;
   const numbers = statements.join(' ').match(/\b\d{1,3}\b/g) || [];
   if (!numbers.length) return null;
   return numbers.length === 1 && numbers[0] >= 5 && numbers[0] <= 240 ? { minutes: Number(numbers[0]) } : { unclear: true };
 }
 
-// The plumber took back the arrival time: a refusal in or after the first line, by either side, that names this time. A
-// time that was named only after the refusal is a new agreement.
+// "I can't" after "Can you see the house number?" is about the number, not about coming.
+function answersAboutComing(said, index) {
+  const asked = said.slice(0, index).findLast((l) => l?.role === 'agent')?.text || '';
+  return !asked.includes('?') || /\b(?:come|coming|go there|be there|make it|get there|minutes|tonight|still|how soon)\b/i.test(asked);
+}
+
+// The plumber took back the arrival time: a refusal in or after the first line, by either side, that names this time. It
+// stands unless the agent then asks for this time again and the plumber agrees.
+const AGREES = /^(?:yes|yeah|okay|ok|sure|fine|all ?right|that works|deal|good)\b/;
 export function takesBack(lines, minutes) {
   const last = arrivalFrom(lines);
-  if (last?.not === minutes) return true;
-  if (!last?.refused) return false;
-  const names = (line, i) => line?.role !== 'system' && typeof line?.text === 'string'
-    && (durationsIn(plainText(line.text)).includes(minutes) || new RegExp(`^\\W*${minutes}\\b`).test(plainText(line.text)) || (({ index, minutes: m }) => index === i && m === minutes)(arrivalFrom(lines.slice(0, i + 1)) || {}));
+  if (!last?.refused && last?.not !== minutes) return false;
+  const names = (line) => line?.role !== 'system' && typeof line?.text === 'string' && (durationsIn(plainText(line.text)).includes(minutes) || BARE_ANSWER.exec(plainText(line.text))?.[1] === String(minutes));
   const named = lines.findIndex(names);
-  return named >= 0 && named <= last.index;
+  if (named < 0 || named > last.index) return false;
+  return !lines.some((line, i) => {
+    if (i <= last.index || line.role !== 'agent' || !names(line) || NEGATED.test(plainText(line.text))) return false;
+    const reply = plainText(lines.slice(i + 1).find(isPlumber)?.text || '');
+    return AGREES.test(reply) && !NEGATED.test(reply) && !/\bsorry\b/.test(reply);
+  });
 }
 
 // Whether the line at `index` answers a question for the arrival time. A line that is nothing but a number may also

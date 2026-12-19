@@ -248,25 +248,26 @@ const TICKETS = [
 ];
 
 // A greeting, a name, an address, thanks or a plain question around the report.
-const SMALL_TALK = /^(?:(?:and|so|well|yes|no|okay|ok|oh|sorry|but)\s+)*(?:hi|hello|hey|good (?:morning|evening|night|day)|this is|my name|i'm calling|i am calling|i live|i'm (?:in|from|the) (?:apartment|apt|tenant|unit)|(?:apartment|apt|unit) \d|the tenant in|thanks?|please|can (?:you|i|somebody|someone)|could (?:you|i|somebody|someone)|when|where|what|how|who|since|i have a question|i wanted|i think (?:it|that)|that's|it's (?:been|not|only|just)|hallo|guten|ich bin|mein name|danke|bitte)\b/;
+const SMALL_TALK = /^(?:(?:and|so|well|yes|no|okay|ok|oh|sorry|but)\s+)*(?:hi|hello|hey|good (?:morning|evening|night|day)|this is|my name|i'm calling|i am calling|i live|i'm (?:in|from|the) (?:apartment|apt|tenant|unit)|(?:apartment|apt|unit) \d|the tenant in|thanks?|please|can (?:you|i|somebody|someone)|could (?:you|i|somebody|someone)|when (?:can|could|will|do|does|is|are)|where|what|how|who (?:can|do|is)|since|i have a question|i wanted|that's|it's (?:been|not|only|just)|hallo|guten|ich bin|mein name|danke|bitte)\b/;
 
 // A report waits for the office only if every part of it is harmless. "The power is out and my father is on oxygen" has
 // a part that no reason to wait covers, so a person looks at it.
 function ticketFor(text) {
   const reasons = TICKETS.filter(({ test }) => test(text));
-  if (!reasons.length || [DISTRESS, URGENCY, ANOTHER_PERSON].some((worry) => has(text, worry))) return null;
+  const report = text.replace(/\b(?:can|could|will|would|send|have) (?:someone|somebody)\b/g, ' ');
+  if (!reasons.length || [DISTRESS, URGENCY, ANOTHER_PERSON].some((worry) => has(report, worry))) return null;
   const parts = withoutAddress(text).split(/[.,;:!?]+(?=\s|$)|\s+(?:and|but|because|und|aber)\s+/).map((p) => p.trim()).filter((p) => p.split(/\s+/).length > 3);
   return parts.every((part) => has(part, SMALL_TALK) || reasons.some(({ topic }) => has(part, topic))) ? reasons[0].ticket : null;
 }
 
 // Nothing but a greeting or a goodbye: the one thing a caller can say that needs no case.
-const GREETING = /^(?:(?:hi|hello|hey|hallo|good (?:morning|afternoon|evening|night|day)|guten \w+|thanks|thank you|danke|bye|goodbye|okay|ok|yes|no|sorry|(?:is )?(?:anybody|anyone|somebody|someone) there|can you hear me|are you there|wrong number)\b[\s,.!?-]*)+$/;
+const GREETING = /^(?:(?:hi|hello|hey|hallo|good (?:morning|afternoon|evening|night|day)|guten \w+|uh|um|there|thanks|thank you|a lot|so much|very much|danke|bye|goodbye|okay|ok|yes|no|sorry|(?:is )?(?:anybody|anyone|somebody|someone) there|can (?:you|anybody|anyone|somebody|someone) hear me|are you there|wrong number)\b[\s,.!?-]*)+$/;
 export const isGreeting = (text) => has(String(text).trim().toLowerCase(), GREETING);
 
 // Words that turn any report into one for a person, whatever else it says.
-const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|dialysis|insulin|breath\w*|fell|fallen|falling|hiding|lying|sick|dizzy|pregnant|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
+const DISTRESS = /\b(?:danger\w*|hurt|injur\w*|afraid|scared|threat\w*|attack\w*|knife|gun|weapon|scream\w*|violent|hitting|beating|trapped|oxygen|dialysis|insulin|breath\w*|fell|fallen|falling|hiding|lying|crying|sick|dizzy|pregnant|loose|crack\w*|(?:coming|came|hanging) (?:down|over|off)|broke off|locked in(?:side)?|collapsed|hilfe|gefahr)\b/;
 // Somebody else in the report: "My mother is alone in the dark" is more than a power cut.
-const ANOTHER_PERSON = /\b(?:m[ao]n|wom[ae]n|boys?|girls?|bab(?:y|ies)|child(?:ren)?|kids?|son|daughter|dad|father|mom|mum|mother|husband|wife|partner|grand\w+|brother|sister|friend|person|people|vater|mutter|mann)\b/;
+const ANOTHER_PERSON = /\b(?:m[ao]n|wom[ae]n|boys?|girls?|bab(?:y|ies)|child(?:ren)?|kids?|son|daughter|dad|father|mom|mum|mother|husband|wife|partner|grand\w+|brother|sister|friend|person|people|someone|somebody|vater|mutter|mann)\b|\b(?:he|she) (?:can't|cannot|needs|won't|isn't|is not)\b/;
 // How fast, not what is wrong. It keeps a report from waiting, but it is no problem of its own.
 const URGENCY = /\b(?:emergency|urgent\w*|quick(?:ly)?|notfall|dringend)\b/;
 
