@@ -2,7 +2,8 @@
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 
-const config = loadConfig();
+// npm run start:mock passes --mock. A flag works in every terminal, a variable in front of the command doesn't on Windows.
+const config = loadConfig({}, process.argv.includes('--mock') ? { ...process.env, NIGHTDESK_MOCK: '1' } : process.env);
 const app = createApp(config);
 const port = await app.listen();
 // The startup lines never show the real key: add your own NIGHTDESK_KEY in place of ***.
@@ -12,7 +13,7 @@ const url = (path, query = '') => `http://localhost:${port}${path}${[query, key]
 const MODE_LINE = {
   mazed: `MAZED mode: no xAI key, ${config.tenantModel} and ${config.plumberModel} on Mazed carry the calls, ${config.reasoningModel} reasons, demo buttons play scripted calls`,
   xai: 'XAI mode: live xAI voice and text API',
-  scripted: 'SCRIPTED mode: NIGHTDESK_MOCK=1, scripted calls only, nothing is phoned',
+  scripted: 'SCRIPTED mode: scripted calls only, nothing is phoned',
 };
 console.log(`Night Desk running in ${MODE_LINE[config.runMode]}`);
 console.log(`  Dashboard        ${url('/')}`);

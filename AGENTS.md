@@ -10,7 +10,7 @@ Night Desk is an after-hours emergency agent for property managers. It was prese
 
 ## Run and check
 
-- Node 22 or newer. `npm ci`, then `npm test` (about a minute, no key), `npm run mock` (the story in the terminal) and `npm run start:mock` (the board on http://localhost:3000).
+- Node 22.9 or newer. `npm ci`, then `npm test` (about a minute, no key), `npm run mock` (the story in the terminal) and `npm run start:mock` (the board on http://localhost:3000).
 - Every change ends with a green `npm test`. A fixed defect gets a test that failed before.
 - Tests never call xAI or Mazed. They run against local stand-ins, and so should you.
 

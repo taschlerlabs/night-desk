@@ -74,7 +74,7 @@ The rules in detail:
 - **Anyone can watch, but acting needs the key.** With `NIGHTDESK_KEY` set, the board stays public and read-only. Every call, approval and reset needs the key, except on the machine that runs the server. A page from another website can't use that exception.
 - **Phone numbers are masked** for everybody without the key, on the board, in the event stream and in the API.
 - **Set the key before the server is public.** Without one, everybody who reaches the server can also use it. A proxy in front has to add a header such as `X-Forwarded-For`, or its visitors look like the machine itself.
-- **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice, and a server started with `NIGHTDESK_MOCK=1` never dials at all.
+- **Real calls are limited.** Only the number in `LIVE_PLUMBER_PHONE` is ever dialed, at most once every 3 minutes and 6 times per server start. One case never dials twice, and a server started with `npm run start:mock` never dials at all.
 - **A webhook without the key is never trusted on its own.** The server asks Mazed whether the session exists, belongs to one of its agents and is over before it ends a call.
 - **Nothing is really sent.** Texts and emails appear on the board. An approved draft is marked as approved.
 

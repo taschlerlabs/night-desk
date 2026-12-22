@@ -1,5 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { startApp, post, get, collectEvents, waitUntil } from './helpers.js';
 
 let ctx;
@@ -72,6 +75,26 @@ test('with a key: the board is public and read-only, every change needs the key,
     assert.equal((await postAs('/api/reset')).status, 200, 'the machine itself needs no key');
   } finally {
     await locked.app.close();
+  }
+});
+
+test('the npm scripts work in every terminal, and start:mock never dials', async () => {
+  const { scripts } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  // Windows can't set a variable in front of a command.
+  for (const [name, command] of Object.entries(scripts)) assert.match(command, /^node /, `npm run ${name} starts with node`);
+  assert.match(scripts['start:mock'], / --mock$/);
+  // Even with live keys and a real plumber call set up, --mock keeps the server scripted.
+  const env = { ...process.env, PORT: '0', NIGHTDESK_SNAPSHOT: '', NIGHTDESK_MOCK: '0', NIGHTDESK_PLUMBER: 'mazed', MAZED_AUTH_KEY: 'k', XAI_API_KEY: 'k' };
+  const server = spawn(process.execPath, ['src/server.js', '--mock'], { cwd: fileURLToPath(new URL('..', import.meta.url)), env });
+  try {
+    let out = '';
+    for await (const chunk of server.stdout) {
+      out += chunk;
+      if (out.includes('\n')) break;
+    }
+    assert.match(out, /SCRIPTED mode/);
+  } finally {
+    server.kill();
   }
 });
 

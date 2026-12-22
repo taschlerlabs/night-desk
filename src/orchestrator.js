@@ -31,9 +31,9 @@ export function createOrchestrator({ config, store, directory }) {
     return call?.caseId ? store.getCase(call.caseId) : null;
   };
   const actionOf = (caseRecord, kind) => caseRecord?.actions.find((a) => a.kind === kind) || null;
-  // Who did a step, as the board names it: the voice agent on the call, the scripted replay, our server or the manager.
+  // Who did a step, as the board names it: the voice agent on the call, the scripted call, our server or the manager.
   const SERVER = 'Night Desk server';
-  const voiceActor = (channel) => ({ mazed: `${config.tenantModel} on Mazed`, scripted: 'Scripted replay', xai: config.voiceModel })[channel] || SERVER;
+  const voiceActor = (channel) => ({ mazed: `${config.tenantModel} on Mazed`, scripted: 'Scripted call', xai: config.voiceModel })[channel] || SERVER;
   // Timeline entries of our server carry its name. Calls and observations name their actor where they are logged.
   const log = (caseRecord, entry) => store.log({ caseId: caseRecord?.id, ...(entry.kind === 'call' ? {} : { actor: SERVER }), ...entry });
 
