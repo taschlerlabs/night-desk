@@ -1,6 +1,6 @@
 # Night Desk: instructions for coding agents
 
-Night Desk is an after-hours emergency agent for property managers. It was presented at the SpaceXSI AI Hackathon Vienna on 18 December 2026 and is finished. There is no open work list. Change it only to fix a defect or to keep it running.
+Night Desk is an after-hours emergency agent for property managers. It was presented at the SpaceXSI AI Hackathon on 18 December 2026 and is finished. There is no open work list. Change it only to fix a defect or to keep it running.
 
 ## Read first
 

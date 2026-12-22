@@ -6,7 +6,7 @@
 
 **[Watch the video](https://nightdesk.taschler.net/video)** · **[Try the demo](https://nightdesk.taschler.net/demo)** · **[Website](https://nightdesk.taschler.net)**
 
-Winner of the SpaceXSI AI Hackathon Vienna on 18 December 2026, by Taschler Labs. It is a prototype with invented data, not a service for real emergencies.
+Winner of the SpaceXSI AI Hackathon on 18 December 2026, by Taschler Labs. It is a prototype with invented data, not a service for real emergencies.
 
 ## What makes it different
 
