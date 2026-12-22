@@ -73,3 +73,7 @@ At Taschler Labs, we develop AI agents that run whole businesses.
 
 - **Nikolas Taschler** built Night Desk.
 - **Matthias Stadlinger** was responsible for the demo, networking, tests and team morale.
+
+## License
+
+[MIT](LICENSE)

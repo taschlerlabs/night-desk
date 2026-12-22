@@ -5,6 +5,7 @@
   "description": "An after-hours emergency agent for property managers: takes the tenant's video call, phones the plumber and leaves two drafts to approve",
   "homepage": "https://nightdesk.taschler.net",
   "repository": "github:taschlerlabs/night-desk",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.9"
