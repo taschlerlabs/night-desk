@@ -13,7 +13,7 @@ const { values: opts } = parseArgs({
   },
 });
 
-const config = loadConfig({ mock: true, mockSpeed: Number(opts.speed), snapshotPath: '', port: Number(process.env.PORT || 0) });
+const config = loadConfig({ mock: true, mockSpeed: Number(opts.speed), snapshotPath: '', port: Number(process.env.PORT || 0) }, { ...process.env, NIGHTDESK_MOCK: '1' });
 const app = createApp(config);
 const port = await app.listen();
 console.log(`Mock Night Desk on http://localhost:${port}/ (speed ${config.mockSpeed}), scenario ${opts.scenario}\n`);

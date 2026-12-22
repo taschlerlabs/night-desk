@@ -47,7 +47,7 @@ The pictures on this page show the demo data, played through the server with a l
 
 ## Run it in one minute
 
-You need Node.js 22 or newer. No API key is required.
+You need Node.js 22.9 or newer. No API key is required.
 
 ```bash
 git clone https://github.com/taschlerlabs/night-desk.git
@@ -60,7 +60,7 @@ Open http://localhost:3000 and click "Run scripted call". `npm run mock` plays t
 
 ## Tests
 
-`npm test` runs 159 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, how a case is raised and closed, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
+`npm test` runs 160 tests in about a minute, without a key and against local stand-ins for Mazed and xAI. They cover the company rules, how a case is raised and closed, both MCP servers, the limits on real phone calls, the masked phone numbers, the access rules and what happens when a model breaks the rules.
 
 ## Read more
 

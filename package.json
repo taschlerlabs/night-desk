@@ -7,12 +7,12 @@
   "repository": "github:taschlerlabs/night-desk",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
-    "start:mock": "NIGHTDESK_MOCK=1 node --env-file-if-exists=.env src/server.js",
-    "mock": "NIGHTDESK_MOCK=1 node scripts/mock-demo.js",
+    "start:mock": "node --env-file-if-exists=.env src/server.js --mock",
+    "mock": "node scripts/mock-demo.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {
