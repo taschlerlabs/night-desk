@@ -390,7 +390,7 @@ function renderCalls(calls, c) {
         : `Plumber${contractor?.contact ? `, ${contractor.company}` : ''} · outgoing call${voice ? `, ${voice}` : ''}`;
       const isOpen = open.includes(call);
       const ended = ['ended', 'missed'].includes(call.status);
-      // A scripted plumber stays "answered" for the whole replay. It is the same replay as a live scripted call.
+      // A scripted plumber stays "answered" for the whole call, just as in a live scripted call.
       const talking = call.status === 'live' || call.status === 'answered';
       const label = talking ? 'Live' : CALL_STATUS[call.status] || call.status;
       const status =
@@ -460,7 +460,7 @@ function render(state) {
   if (morning !== wasMorning) syncClock();
   wasMorning = morning;
   const scriptedRun = state.calls.some((call) => call.channel === 'scripted');
-  $('sim').textContent = scriptedRun ? 'Scripted replay · texts simulated' : 'Texts simulated';
+  $('sim').textContent = scriptedRun ? 'Simulated call · texts simulated' : 'Texts simulated';
   $('sim').classList.toggle('hidden', !state.calls.length);
   plumberChannel = calls.find((call) => call.role === 'contractor')?.channel || '';
   callsLive = calls.some((call) => ['ringing', 'connecting', 'answered', 'live'].includes(call.status));

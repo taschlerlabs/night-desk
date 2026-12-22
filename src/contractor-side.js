@@ -9,7 +9,7 @@ export function createContractorSide({ config, store, directory, steps }) {
   const { actionOf, addSteps, log, notifyTenant, refreshDrafts, setAction, updateSummary } = steps;
   const etaAnnouncements = new Map(); // caseId -> { timer, run }
   let calls = null;
-  const contractorActor = (call) => (call.answeredBy === 'mazed' ? `${config.plumberModel} on Mazed` : call.channel === 'xai' && call.answeredBy === 'phone' ? config.voiceModel : 'Scripted replay');
+  const contractorActor = (call) => (call.answeredBy === 'mazed' ? `${config.plumberModel} on Mazed` : call.channel === 'xai' && call.answeredBy === 'phone' ? config.voiceModel : 'Scripted call');
   // The person on the phone, as the board names them: "Matthias Stadlinger of Wagner Plumbing".
   const who = (caseRecord) => (caseRecord.contractor.contact ? `${caseRecord.contractor.contact} of ${caseRecord.contractor.company}` : caseRecord.contractor.company);
 
@@ -155,7 +155,7 @@ export function createContractorSide({ config, store, directory, steps }) {
     if (action?.state === 'running') setAction(caseRecord, action, 'running', { detail: `On the phone with ${caseRecord.contractor.company}` });
     // A script speaks the contractor's lines on auto-answer, and always without an xAI key: the board says so.
     const scripted = call.answeredBy === 'script' || (config.mock && call.answeredBy !== 'mazed');
-    const reason = scripted ? `Scripted ${caseRecord.contractor.trade || 'contractor'} (replay)` : { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the contractor line';
+    const reason = scripted ? `Scripted ${caseRecord.contractor.trade || 'contractor'}` : { phone: 'Answered on the phone', mazed: 'Mazed phone call, Grok Voice briefs the plumber' }[call.answeredBy] || 'Answered on the contractor line';
     const actor = contractorActor(call);
     if (action) action.actor = actor;
     log(caseRecord, { kind: 'call', actor, title: `${who(caseRecord)} picked up`, reason, callId: call.id });

@@ -47,16 +47,16 @@ test('main demo: the burst pipe runs end to end with live board updates', async 
   assert.equal(plumberCall.contractorId, 'plumber-1');
   assert.ok(plumberCall.transcript.some((l) => l.role === 'contractor' && l.text.includes('40 minutes')));
   assert.deepEqual(plumberCall.tools.map((t) => t.name), ['confirm_arrival']);
-  assert.deepEqual([tenantCall.channel, plumberCall.channel], ['scripted', 'scripted'], 'scripted replays say so');
+  assert.deepEqual([tenantCall.channel, plumberCall.channel], ['scripted', 'scripted'], 'scripted calls say so');
   // Who did each step
-  assert.equal(byKind(caseRecord, 'safety_steps').actor, 'Scripted replay');
-  assert.equal(byKind(caseRecord, 'call_contractor').actor, 'Scripted replay');
+  assert.equal(byKind(caseRecord, 'safety_steps').actor, 'Scripted call');
+  assert.equal(byKind(caseRecord, 'call_contractor').actor, 'Scripted call');
   for (const kind of ['notify_tenant', 'notify_neighbor', 'owner_email', 'insurance_report', 'manager_summary']) assert.equal(byKind(caseRecord, kind).actor, 'Night Desk server', kind);
   assert.equal(state.timeline.find((e) => e.kind === 'text').actor, 'Night Desk server');
   assert.equal(state.tenantModel, 'Percept 1');
   assert.equal(state.reasoningModel, 'Grok 4.5');
   assert.equal(state.plumberModel, 'Grok Voice 3.0');
-  assert.ok(state.timeline.some((e) => e.reason === 'Scripted plumber (replay)'));
+  assert.ok(state.timeline.some((e) => e.reason === 'Scripted plumber'));
   assert.ok(!state.timeline.some((e) => e.reason === 'Answered on the plumber line'));
   assert.ok(state.timeline.some((e) => e.title === 'Tenant call ended'));
 
@@ -146,7 +146,7 @@ test('backup: locked out calls the locksmith and warns about the cost', async ()
   assert.equal(byKind(caseRecord, 'owner_email'), undefined, 'no owner email, the tenant pays');
   assert.ok(tenantCall.transcript.some((l) => l.role === 'agent' && l.text.startsWith('Night Desk for Danube View')));
   const { body: after } = await get(ctx.base, '/api/state');
-  assert.ok(after.timeline.some((e) => e.reason === 'Scripted locksmith (replay)'), 'the scripted contractor is named by its trade');
+  assert.ok(after.timeline.some((e) => e.reason === 'Scripted locksmith'), 'the scripted contractor is named by its trade');
 });
 
 test('backup: the scam call is refused and flagged, nothing is called or sent', async () => {
